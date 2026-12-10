@@ -123,7 +123,7 @@ final class AppModel: ObservableObject {
         frameSize = snapshot.frameSize
         inferenceMs = snapshot.inferenceMs
         feedIntel(snapshot)
-        SessionLog.shared.record(snapshot.tracks, intelText: { [intel] in intel.vehicles[$0]?.display })
+        SessionLog.shared.record(snapshot.tracks, intel: { [intel] in intel.vehicles[$0] })
 
         detCount += 1
         let now = CACurrentMediaTime()
@@ -182,7 +182,8 @@ final class AppModel: ObservableObject {
     private lazy var sceneContext = CIContext(options: [.cacheIntermediates: false])
     /// Waiting for the next camera frame. Guarded by `sceneLock`.
     private var sceneGrabs: [(CGImage?) -> Void] = []
-    private var sentCrops: [Int: (version: Int, score: Float)] = [:]
+    /// Last gallery version handed to the intel service, by track id.
+    private var gallerySeen: [Int: Int] = [:]
     private var liveVehicleIDs: [Int: String] = [:]
 
     /// Main thread. Remembers that the next camera frame should become a scene frame.
@@ -213,24 +214,23 @@ final class AppModel: ObservableObject {
         return sceneContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: floor(w * scale), height: floor(h * scale)))
     }
 
-    /// Main thread. Sends decent vehicle crops to the intel service and asks for scene callouts.
+    /// Main thread. Hands vehicle galleries to the intel service and asks for scene callouts.
     private func feedIntel(_ snapshot: PipelineSnapshot) {
         let now = CACurrentMediaTime()
 
         var live: [Int: String] = [:]
+        let gallery = pipeline.gallery
         for t in snapshot.tracks where t.category == .veh {
             live[t.id] = t.displayID
-            guard now - t.firstSeen > 0.5, let crop = t.bestCrop, let image = crop.image,
-                  max(image.width, image.height) >= 96 else { continue }
-            let sent = sentCrops[t.id]
-            if let sent, crop.version <= sent.version { continue }
-            let better = sent.map { crop.score >= $0.score * 1.5 } ?? false
-            if intel.identifyVehicle(trackID: t.displayID, crop: image, betterView: better) {
-                sentCrops[t.id] = (crop.version, crop.score)
-            }
+            guard now - t.firstSeen > 0.4 else { continue }
+            let version = gallery.version(of: t.id)
+            guard version > 0, version != gallerySeen[t.id], let views = gallery.snapshot(of: t.id) else { continue }
+            gallerySeen[t.id] = version
+            intel.updateVehicle(trackID: t.displayID, gallery: views, colour: t.colour?.rawValue)
         }
         for (id, displayID) in liveVehicleIDs where live[id] == nil {
             intel.trackEnded(displayID)
+            gallerySeen[id] = nil
         }
         liveVehicleIDs = live
 

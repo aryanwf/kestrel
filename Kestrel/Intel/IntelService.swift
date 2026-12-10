@@ -10,26 +10,75 @@ struct VehicleIntel: Equatable {
     enum State { case pending, partial, resolved, unresolved }
 
     var state: State = .pending
+    var stage: VehicleStage = .pending
     var make = ""
     var model = ""
+    var trim = ""
+    /// Generation code such as `XV70`, may be empty.
     var generation = ""
+    /// Production years of the generation, for example `2018-24`.
+    var years = ""
     var body = ""
     var color = ""
+    /// Calibrated confidence in make and model.
     var confidence: Double = 0
+    /// At least two independent sources agree with confidence 0.85 or more.
+    var confirmed = false
     /// Badge word read on the vehicle, if any.
     var badge: String?
+    var spec: VehicleSpec?
+    /// Runner-up answers with confidences, best first (at most 3).
+    var alternatives: [VehicleAlternative] = []
+    /// Independent source groups behind the answer.
+    var agreeing = 0
+    /// Progressive HUD text: `ID PENDING`, `TOYOTA ?`, `TOYOTA CAMRY`, `TOYOTA CAMRY // XV70 // 2018-24`,
+    /// `... // CONFIRMED`, or `UNRESOLVED`.
+    var display = "ID PENDING"
+    /// One short line for the box label: `TOYOTA CAMRY // 2018-24`.
+    var boxLine = "ID PENDING"
+    /// Extra lines for the locked target and the panel: `GEN C6 // 2005-13`, `6.2L V8 // 430HP // RWD`, `ALT: HONDA ACCORD 0.34`.
+    var detailLines: [String] = []
 
-    /// HUD text: `NISSAN ROGUE SPORT // 2017-22`, `NISSAN ?`, `ID PENDING` or `UNRESOLVED`.
-    var display: String {
-        switch state {
-        case .pending: return "ID PENDING"
-        case .unresolved: return "UNRESOLVED"
-        case .partial: return "\(make.uppercased()) ?"
-        case .resolved:
-            var text = "\(make) \(model)".trimmingCharacters(in: .whitespaces).uppercased()
-            if !generation.isEmpty { text += " // \(generation.uppercased())" }
-            return text
+    init() {}
+
+    init(fused: FusedVehicleID, badge: String?) {
+        self.badge = badge
+        stage = fused.stage
+        make = fused.make
+        model = fused.model
+        trim = fused.trim
+        generation = fused.generation
+        years = fused.years
+        body = fused.body
+        color = fused.color
+        confidence = fused.confidence
+        confirmed = fused.confirmed
+        spec = fused.spec
+        alternatives = fused.alternatives
+        agreeing = fused.agreeing
+        display = fused.display
+        boxLine = fused.boxLine
+        switch fused.stage {
+        case .pending: state = .pending
+        case .unresolved: state = .unresolved
+        case .makeOnly: state = .partial
+        case .model, .generation, .confirmed: state = .resolved
         }
+
+        var lines: [String] = []
+        if fused.stage.rawValue >= VehicleStage.generation.rawValue {
+            if !generation.isEmpty {
+                lines.append("GEN " + generation + (years.isEmpty ? "" : " // " + years))
+            } else if !years.isEmpty {
+                lines.append("YEARS " + years)
+            }
+        }
+        if fused.stage.rawValue >= VehicleStage.model.rawValue, !trim.isEmpty { lines.append("TRIM " + trim) }
+        if let spec, !spec.isEmpty { lines.append(spec.line) }
+        if !fused.confirmed, let alt = fused.alternatives.first, alt.confidence >= 0.12 {
+            lines.append("ALT: " + alt.label + String(format: " %.2f", alt.confidence))
+        }
+        detailLines = lines
     }
 }
 
@@ -75,23 +124,6 @@ private struct TargetGuess: Decodable {
     let confidence: Double?
 }
 
-private struct VehicleGuess: Decodable {
-    let make: String?
-    let model: String?
-    let generation: String?
-    let body: String?
-    let color: String?
-    let confidence: Double?
-    let watchlistMatch: Int?
-    let watchlistReason: String?
-
-    enum CodingKeys: String, CodingKey {
-        case make, model, generation, body, color, confidence
-        case watchlistMatch = "watchlist_match"
-        case watchlistReason = "watchlist_reason"
-    }
-}
-
 private struct SceneItem: Decodable {
     let label: String?
     let facts: [String]?
@@ -108,7 +140,7 @@ private struct SceneItem: Decodable {
 /// Cloud + on-device vehicle intel. Call every method on the main thread; all network and OCR work
 /// runs off the main thread and results are applied back on main.
 final class IntelService: ObservableObject {
-    @Published private(set) var vehicles: [String: VehicleIntel] = [:]
+    @Published var vehicles: [String: VehicleIntel] = [:]
     @Published private(set) var target: IntelTarget?
     @Published private(set) var callouts: [SceneCallout] = []
     @Published private(set) var intelStatus = "INTEL // NO KEY"
@@ -125,9 +157,11 @@ final class IntelService: ObservableObject {
     private static let maxInFlight = 2
     private static let maxAttempts = 3
 
-    private let client = GeminiClient(timeout: 8)
+    let client = GeminiClient(timeout: 8)
+    /// Multi-image and thinking requests need longer.
+    let strongClient = GeminiClient(timeout: 16)
 
-    private struct Job {
+    struct Job {
         let priority: Int
         var attempts = 0
         let work: () async throws -> Void
@@ -137,19 +171,16 @@ final class IntelService: ObservableObject {
     private var queue: [Job] = []
     private var inFlight = 0
     private var lastStart: CFTimeInterval = 0
-    private var blockedUntil: CFTimeInterval = 0
+    var blockedUntil: CFTimeInterval = 0
     private var backoff: CFTimeInterval = 0
     private var pumpScheduled = false
     private var lastError: String?
-    private var online = true
+    var online = true
 
-    private var attempts: [String: Int] = [:]
-    private var geminiQueries: [String: Int] = [:]
-    private var busyTracks: Set<String> = []
-    private var guesses: [String: VehicleGuess] = [:]
-    private var badges: [String: BadgeHit] = [:]
-    private var watchHits: [String: IntelTarget] = [:]
-    private var lastWatchHit: String?
+    /// Per-vehicle evidence, queries and fusion state (see `IntelService+Vehicles.swift`). Main thread only.
+    var dossiers: [String: VehicleDossier] = [:]
+    var watchHits: [String: IntelTarget] = [:]
+    var lastWatchHit: String?
     private var identifiedLocks: Set<Int> = []
 
     private var sceneBusy = false
@@ -192,51 +223,6 @@ final class IntelService: ObservableObject {
     }
 
     // MARK: Public API
-
-    /// Identify a vehicle track. Runs badge OCR on device and, with an API key, one Gemini call.
-    /// Results are cached per track id; at most 2 queries per track. Pass `betterView: true` when the
-    /// new crop is clearly better than the previous one (the 2nd query only runs if confidence < 0.6).
-    /// Returns true when the crop was accepted (a query was started).
-    @discardableResult
-    func identifyVehicle(trackID: String, crop: CGImage, betterView: Bool = false) -> Bool {
-        guard Settings.intelEnabled, !busyTracks.contains(trackID) else { return false }
-        let key = Settings.geminiApiKey
-        let used = attempts[trackID] ?? 0
-        if used >= 2 { return false }
-        if used == 1 {
-            let confidence = vehicles[trackID]?.confidence ?? 0
-            let newKeyAvailable = !key.isEmpty && (geminiQueries[trackID] ?? 0) == 0
-            guard (betterView && confidence < 0.6) || newKeyAvailable else { return false }
-        }
-
-        attempts[trackID] = used + 1
-        busyTracks.insert(trackID)
-        if vehicles[trackID] == nil { vehicles[trackID] = VehicleIntel() }
-
-        let model = Settings.geminiModel
-        let watch = Settings.watchlist
-        let client = self.client
-
-        Task.detached(priority: .utility) { [weak self] in
-            let badge = BadgeOCR.read(crop)
-            await MainActor.run { self?.applyBadge(trackID: trackID, badge: badge) }
-
-            guard !key.isEmpty else {
-                await MainActor.run { self?.busyTracks.remove(trackID) }
-                return
-            }
-            await MainActor.run {
-                self?.geminiQueries[trackID, default: 0] += 1
-                self?.enqueue(Job(priority: 0, work: {
-                    let guess = try await IntelService.queryVehicle(client: client, key: key, model: model, crop: crop, watch: watch)
-                    await MainActor.run { self?.applyGuess(trackID: trackID, guess: guess, watch: watch) }
-                }, onFail: {
-                    self?.busyTracks.remove(trackID)
-                }))
-            }
-        }
-        return true
-    }
 
     /// Lock the HUD target to a track (user tapped it).
     func lock(trackID: String) {
@@ -288,6 +274,7 @@ final class IntelService: ObservableObject {
 
     /// Call when a track is gone for good. Drops its watchlist hit and manual lock.
     func trackEnded(_ trackID: String) {
+        finishVehicle(trackID)
         watchHits[trackID] = nil
         if lockedTrackID == trackID { lockedTrackID = nil }
         refreshTarget()
@@ -413,39 +400,6 @@ final class IntelService: ObservableObject {
 
     // MARK: Applying results (main thread)
 
-    private func applyBadge(trackID: String, badge: BadgeHit?) {
-        if let badge { badges[trackID] = badge }
-        if guesses[trackID] == nil, badges[trackID] == nil, (attempts[trackID] ?? 0) <= 1 {
-            // nothing known yet, keep ID PENDING
-            return
-        }
-        rebuild(trackID)
-    }
-
-    private func applyGuess(trackID: String, guess: VehicleGuess, watch: [WatchItem]) {
-        busyTracks.remove(trackID)
-        guesses[trackID] = guess
-        rebuild(trackID)
-
-        if let index = guess.watchlistMatch, watch.indices.contains(index), (guess.confidence ?? 0) >= 0.5 {
-            let item = watch[index]
-            watchHits[trackID] = IntelTarget(
-                trackID: trackID,
-                label: item.label.isEmpty ? "WATCHLIST" : item.label.uppercased(),
-                description: item.description,
-                manual: false
-            )
-            lastWatchHit = trackID
-            // A match locks on automatically, unless the user already has a target.
-            if let driver = lockDriver, !driver.hasActiveLock {
-                driver.lockTrack(displayID: trackID, watchLabel: watchHits[trackID]?.label)
-            }
-        } else if (guess.watchlistMatch ?? -1) < 0 {
-            watchHits[trackID] = nil
-        }
-        refreshTarget()
-    }
-
     private func applyScene(_ items: [SceneItem]) {
         sceneBusy = false
         sceneQueued = false
@@ -469,14 +423,7 @@ final class IntelService: ObservableObject {
         callouts = result
     }
 
-    private func rebuild(_ trackID: String) {
-        var intel = IntelService.combine(guess: guesses[trackID], badge: badges[trackID])
-        if intel.state == .pending, guesses[trackID] != nil { intel.state = .unresolved }
-        vehicles[trackID] = intel
-        if lockedTrackID == trackID || watchHits[trackID] != nil { refreshTarget() }
-    }
-
-    private func refreshTarget() {
+    func refreshTarget() {
         let next: IntelTarget?
         if let locked = lockedTrackID {
             next = IntelTarget(trackID: locked, label: "MANUAL LOCK", description: vehicles[locked]?.display ?? "ID PENDING", manual: true)
@@ -488,76 +435,7 @@ final class IntelService: ObservableObject {
         if next != target { target = next }
     }
 
-    // MARK: Combining badge + Gemini
-
-    private static func combine(guess: VehicleGuess?, badge: BadgeHit?) -> VehicleIntel {
-        var intel = VehicleIntel()
-        intel.badge = badge?.text
-
-        guard let guess else {
-            guard let badge else { return intel }
-            intel.make = badge.make
-            if let model = badge.model {
-                intel.model = model
-                intel.state = .resolved
-                intel.confidence = 0.7
-            } else {
-                intel.state = .partial
-                intel.confidence = 0.5
-            }
-            return intel
-        }
-
-        let make = BadgeTable.normalizeMake(clean(guess.make))
-        let model = clean(guess.model).uppercased()
-        var confidence = min(max(guess.confidence ?? 0, 0), 1)
-
-        if make.isEmpty {
-            if let badge {
-                intel.make = badge.make
-                intel.model = badge.model ?? ""
-                intel.state = badge.model == nil ? .partial : .resolved
-                intel.confidence = badge.model == nil ? 0.5 : 0.7
-            } else {
-                intel.state = .unresolved
-            }
-            return intel
-        }
-
-        if let badge {
-            if BadgeTable.normalizeMake(badge.make) == make {
-                confidence = min(1, confidence + 0.15)
-                if let badgeModel = badge.model {
-                    if modelsAgree(model, badgeModel) { confidence = min(1, confidence + 0.15) } else if !model.isEmpty { confidence *= 0.8 }
-                }
-            } else {
-                confidence *= 0.6
-            }
-        }
-
-        intel.make = make
-        intel.model = model
-        intel.generation = clean(guess.generation)
-        intel.body = clean(guess.body)
-        intel.color = clean(guess.color)
-        intel.confidence = confidence
-
-        if confidence < 0.4 {
-            intel.state = .unresolved
-        } else {
-            intel.state = model.isEmpty ? .partial : .resolved
-        }
-        return intel
-    }
-
-    private static func modelsAgree(_ a: String, _ b: String) -> Bool {
-        let x = BadgeTable.strip(a)
-        let y = BadgeTable.strip(b)
-        guard !x.isEmpty, !y.isEmpty else { return false }
-        return x == y || x.contains(y) || y.contains(x)
-    }
-
-    private static func clean(_ text: String?) -> String {
+    static func clean(_ text: String?) -> String {
         let value = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         switch value.lowercased() {
         case "unknown", "n/a", "none", "null", "unsure", "?": return ""
@@ -566,41 +444,6 @@ final class IntelService: ObservableObject {
     }
 
     // MARK: Requests (off main)
-
-    private static func queryVehicle(client: GeminiClient, key: String, model: String, crop: CGImage, watch: [WatchItem]) async throws -> VehicleGuess {
-        guard let jpeg = GeminiClient.jpeg(from: crop, maxDimension: 384, quality: 0.7) else { throw GeminiError.decoding }
-
-        var prompt = """
-        Identify the road vehicle in this image: make, model, generation (production years such as "2005-13"), body style and body colour.
-        Never read, guess or mention any plate text.
-        Be honest: if the view is too far, dark or blurry to tell, give a low confidence and leave unknown fields empty. Do not guess.
-        confidence is between 0 and 1.
-        """
-        if watch.isEmpty {
-            prompt += "\nThere is no watchlist: set watchlist_match to -1 and watchlist_reason to an empty string."
-        } else {
-            prompt += "\nWatchlist (index: description):\n"
-            for (index, item) in watch.enumerated() { prompt += "\(index): \(item.description)\n" }
-            prompt += "Set watchlist_match to the index of the watchlist entry this vehicle clearly matches, otherwise -1. watchlist_reason is a short reason."
-        }
-
-        let schema = Schema.object([
-            ("make", Schema.string()),
-            ("model", Schema.string()),
-            ("generation", Schema.string("production years, for example 2005-13")),
-            ("body", Schema.string()),
-            ("color", Schema.string()),
-            ("confidence", Schema.number("0 to 1")),
-            ("watchlist_match", Schema.integer("watchlist index or -1")),
-            ("watchlist_reason", Schema.string()),
-        ])
-
-        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 400)
-        guard let data = text.data(using: .utf8), let guess = try? JSONDecoder().decode(VehicleGuess.self, from: data) else {
-            throw GeminiError.decoding
-        }
-        return guess
-    }
 
     private static func queryTarget(client: GeminiClient, key: String, model: String, crop: CGImage) async throws -> TargetGuess {
         guard let jpeg = GeminiClient.jpeg(from: crop, maxDimension: 384, quality: 0.7) else { throw GeminiError.decoding }
@@ -668,7 +511,7 @@ final class IntelService: ObservableObject {
 
     // MARK: Rate limiting and queue
 
-    private func enqueue(_ job: Job) {
+    func enqueue(_ job: Job) {
         if let index = queue.firstIndex(where: { $0.priority > job.priority }) {
             queue.insert(job, at: index)
         } else {
@@ -767,6 +610,7 @@ final class IntelService: ObservableObject {
         if callouts.contains(where: { $0.expires <= now }) {
             callouts = callouts.filter { $0.expires > now }
         }
+        reconsiderVehicles()
         if lastError != nil, blockedUntil <= now, inFlight == 0, queue.isEmpty, now - lastStart > 10 {
             lastError = nil
         }
@@ -789,22 +633,5 @@ final class IntelService: ObservableObject {
             status = "INTEL // ONLINE"
         }
         if status != intelStatus { intelStatus = status }
-    }
-}
-
-// MARK: - Badge OCR
-
-enum BadgeOCR {
-    /// Fast on-device text recognition over a vehicle crop. Only badge words from
-    /// `BadgeTable` are ever returned; other text is discarded.
-    static func read(_ image: CGImage) -> BadgeHit? {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
-        request.usesLanguageCorrection = false
-        request.minimumTextHeight = 0.02
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        do { try handler.perform([request]) } catch { return nil }
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-        return BadgeTable.match(lines: lines)
     }
 }

@@ -62,6 +62,13 @@ enum Schema {
         return .object(o)
     }
 
+    /// Allows `null` for this field.
+    static func nullable(_ value: JSONValue) -> JSONValue {
+        guard case .object(var fields) = value else { return value }
+        fields["nullable"] = .bool(true)
+        return .object(fields)
+    }
+
     static func array(of items: JSONValue) -> JSONValue {
         .object(["type": .string("array"), "items": items])
     }
@@ -137,8 +144,13 @@ private struct GenerateRequest: Encodable {
         var thinkingConfig: ThinkingConfig?
     }
 
+    struct SystemInstruction: Encodable {
+        let parts: [Part]
+    }
+
     let contents: [Content]
     let generationConfig: GenerationConfig
+    var systemInstruction: SystemInstruction?
 }
 
 private struct GenerateResponse: Decodable {
@@ -201,24 +213,41 @@ struct GeminiClient {
         schema: JSONValue?,
         maxOutputTokens: Int = 512
     ) async throws -> String {
+        try await generate(apiKey: apiKey, model: model, system: nil, prompt: prompt, jpegs: jpeg.map { [$0] } ?? [],
+                           schema: schema, maxOutputTokens: maxOutputTokens, thinkingLevel: nil)
+    }
+
+    /// Full form: optional system instruction, several images (sent before the prompt) and an explicit thinking level.
+    func generate(
+        apiKey: String,
+        model: String,
+        system: String?,
+        prompt: String,
+        jpegs: [Data],
+        schema: JSONValue?,
+        maxOutputTokens: Int = 512,
+        thinkingLevel: String?
+    ) async throws -> String {
         guard !apiKey.isEmpty else { throw GeminiError.noKey }
         guard let url = URL(string: "\(Self.endpoint)/\(model):generateContent") else { throw GeminiError.decoding }
 
-        var parts = [GenerateRequest.Part(text: prompt, inlineData: nil)]
-        if let jpeg {
+        var parts: [GenerateRequest.Part] = []
+        for (index, jpeg) in jpegs.enumerated() {
+            if jpegs.count > 1 { parts.append(.init(text: "IMAGE \(index + 1) OF \(jpegs.count):", inlineData: nil)) }
             parts.append(.init(text: nil, inlineData: .init(mimeType: "image/jpeg", data: jpeg.base64EncodedString())))
         }
-        let body = GenerateRequest(
+        parts.append(GenerateRequest.Part(text: prompt, inlineData: nil))
+        var body = GenerateRequest(
             contents: [.init(role: "user", parts: parts)],
             generationConfig: .init(
                 temperature: 0.1,
                 maxOutputTokens: maxOutputTokens,
                 responseMimeType: schema == nil ? nil : "application/json",
                 responseSchema: schema,
-                thinkingConfig: .init(thinkingLevel: Self.thinkingLevel(for: model))
+                thinkingConfig: .init(thinkingLevel: thinkingLevel ?? Self.thinkingLevel(for: model))
             )
         )
-
+        if let system { body.systemInstruction = .init(parts: [.init(text: system, inlineData: nil)]) }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")

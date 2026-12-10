@@ -19,6 +19,8 @@ enum SettingsKey {
     static let hostVehicleMode = "hostVehicleMode"
     static let trackerDebug = "trackerDebug"
     static let motionShutter = "motionShutter"
+    static let escalationEnabled = "escalationEnabled"
+    static let escalationModel = "escalationModel"
 }
 
 struct WatchItem: Codable, Identifiable, Equatable {
@@ -31,7 +33,9 @@ struct WatchItem: Codable, Identifiable, Equatable {
 
 enum Settings {
     static let defaultGeminiModel = "gemini-3.5-flash-lite"
-    static let geminiModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    static let geminiModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
+    static let defaultEscalationModel = "gemini-3.8-flash"
+    static let escalationModels = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-3.6-flash"]
     static let defaultUnitName = "MOBILE UNIT 0117"
 
     private static var defaults: UserDefaults { .standard }
@@ -77,6 +81,20 @@ enum Settings {
             return value.isEmpty ? defaultGeminiModel : value
         }
         set { defaults.set(newValue, forKey: SettingsKey.geminiModel) }
+    }
+
+    /// Unsure, locked and watchlist vehicles are asked again with this stronger model.
+    static var escalationEnabled: Bool {
+        get { bool(SettingsKey.escalationEnabled, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.escalationEnabled) }
+    }
+
+    static var escalationModel: String {
+        get {
+            let value = defaults.string(forKey: SettingsKey.escalationModel) ?? ""
+            return value.isEmpty ? defaultEscalationModel : value
+        }
+        set { defaults.set(newValue, forKey: SettingsKey.escalationModel) }
     }
 
     static var unitName: String {
