@@ -64,10 +64,13 @@ struct OverlayLayer: View {
     @State private var cache = OverlayCache()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60)) { _ in
+        // Boxes only change when the camera delivers a frame, so the canvas redraws at most at the profile's camera rate.
+        TimelineView(.animation(minimumInterval: 1.0 / PerfProfile.current.hudHz)) { _ in
             let now = CACurrentMediaTime()
             Canvas { context, size in
+                let token = PerfStats.shared.begin(.hud)
                 draw(&context, size: size, now: now)
+                PerfStats.shared.end(token)
             }
         }
         .allowsHitTesting(false)

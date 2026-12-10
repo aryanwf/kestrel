@@ -2,6 +2,9 @@ import SwiftUI
 
 /// Colours, fonts and shared sizes for the HUD (reel 2 "flock camera" look).
 enum HUDStyle {
+    /// Header, panels and footer redraw at most 15 times a second. Only the box canvas runs at the camera rate.
+    static let panelRefresh = 1.0 / 15
+
     // Text
     static let fg = Color(white: 0.96)
     static let fgDim = Color(white: 0.96).opacity(0.6)

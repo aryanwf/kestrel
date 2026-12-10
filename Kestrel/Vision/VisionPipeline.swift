@@ -50,10 +50,14 @@ final class VisionPipeline {
     private var fovDegrees: Double = 0
     private var thermal = ProcessInfo.processInfo.thermalState
     private var pending = 0
-    private var adaptive = AdaptiveRate()
+    private var profile = Settings.perfProfile
+    private var wantsM = Settings.balancedUsesM
+    private var adaptive = AdaptiveRate(fps: Settings.perfProfile.cameraFPS)
     private var lastFrameTime: Double = 0
-    private var inputInterval: Double = 1.0 / 60
+    private var inputInterval: Double = 1.0 / Double(Settings.perfProfile.cameraFPS)
+    private var detCredit = 1.0
     private var frameCounter = 0
+    private var bench: BenchRun?
 
     /// Single-target lock. Runs on every camera frame, independent of the detector rate.
     let targetLock = TargetLock()
@@ -64,17 +68,18 @@ final class VisionPipeline {
     /// Multi-view crops per vehicle track for vehicle ID. Thread-safe; read it from any thread.
     let gallery = CropGallery()
     private lazy var plateFinder = PlateFinder()
-    private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+    private var ciContext: CIContext { Imaging.context }
     private var detTick = 0
     private var lastGlobalCrop: Double = 0
 
-    private static let colourEvery = 6
     private static let colourWindow = 8
     private static let signalWindow = 5
 
     init() {
         MotionService.shared.start()
-        let wanted = VisionPipeline.storedChoice()
+        Settings.migrateIfNeeded()
+        let startProfile = Settings.perfProfile
+        let wanted = startProfile.detector(thermal: ProcessInfo.processInfo.thermalState, wantsM: Settings.balancedUsesM)
         choice = wanted
         requested = wanted
 
@@ -101,27 +106,23 @@ final class VisionPipeline {
             self.lock.lock()
             self.thermal = state
             self.lock.unlock()
+            self.refreshConfig()
         }
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { [weak self] _ in
-            self?.reloadModelIfNeeded()
+            self?.refreshConfig()
         }
+        refreshConfig()
     }
 
     // MARK: Public API
 
-    /// Which object detector is active. Setting it writes UserDefaults `detectorModel` and swaps the model in the background.
+    /// Which object detector is active. It follows the performance profile and the thermal state.
     var modelChoice: DetectorChoice {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return choice
-        }
-        set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: DetectorChoice.defaultsKey)
-            reloadModelIfNeeded()
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        return choice
     }
 
     /// Horizontal field of view of the active camera format, in degrees.
@@ -136,35 +137,105 @@ final class VisionPipeline {
     func process(_ buffer: CVPixelBuffer, captureTime: Double = 0) {
         lock.lock()
         frameCounter += 1
-        let n = frameCounter
         let det = detector
         let state = thermal
         let halved = adaptive.halved
+        let current = profile
+        let benchRun = bench
         let now = CACurrentMediaTime()
         if lastFrameTime > 0, now - lastFrameTime < 0.5 {
             inputInterval += (now - lastFrameTime - inputInterval) * 0.05
         }
         lastFrameTime = now
+
+        // Detector rate: a credit accumulates by (detector Hz / camera Hz) per frame and a pass costs one. For 45 Hz
+        // from a 60 fps camera that runs 3 of 4 frames; for 30 Hz from 45 fps, 2 of 3.
+        let hz = current.detectHz(thermal: state, adaptiveHalved: halved)
+        let cameraHz = inputInterval > 0 ? min(Double(current.cameraFPS), 1 / inputInterval) : Double(current.cameraFPS)
+        detCredit = min(detCredit + Double(hz) / max(cameraHz, 1), 2)
+        var runDetector = false
+        if detCredit >= 1 {
+            detCredit -= 1
+            runDetector = true
+        }
         lock.unlock()
 
-        // The lock follows its target on every camera frame, even when the detector runs at 30 Hz or skips frames.
-        targetLock.frameStride = state.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 2 : 1
+        let scheduler = ANEScheduler.shared
+        scheduler.setPeriod(1 / Double(hz))
+        scheduler.setLockActive(targetLock.isActive)
+
+        // The lock follows its target on every camera frame, even when the detector runs at a lower rate.
+        targetLock.frameStride = current.isHot(state) ? 2 : 1
         targetLock.process(buffer, time: now, captureTime: captureTime)
 
-        guard let det else { return }
-        if (state.rawValue >= ProcessInfo.ThermalState.serious.rawValue || halved) && n % 2 == 1 { return }
+        if let benchRun {
+            benchRun.feed(buffer, captureTime: captureTime)
+            return
+        }
+        guard let det, runDetector else { return }
         det.process(buffer, time: CACurrentMediaTime(), captureTime: captureTime)
     }
 
-    // MARK: Model switching
+    // MARK: Benchmark
 
-    private static func storedChoice() -> DetectorChoice {
-        DetectorChoice(rawValue: UserDefaults.standard.string(forKey: DetectorChoice.defaultsKey) ?? "n") ?? .n
+    /// Camera frames per second measured on the frame queue.
+    var measuredCameraFPS: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return inputInterval > 0 ? 1 / inputInterval : 0
+    }
+
+    /// Loads `choice` and runs it on live frames for `seconds` (after a short warm-up). The normal detector idles
+    /// meanwhile. `completion` gets nil when the model does not load or no frames arrive.
+    func runBenchmark(_ choice: DetectorChoice, seconds: Double, completion: @escaping (BenchStats?) -> Void) {
+        loadQueue.async { [weak self] in
+            let detector = Detector(modelName: choice.modelName)
+            guard let self, detector.loadError == nil else {
+                completion(nil)
+                return
+            }
+            let run = BenchRun(detector: detector, seconds: seconds) { [weak self] stats in
+                self?.lock.lock()
+                self?.bench = nil
+                self?.lock.unlock()
+                completion(stats)
+            }
+            self.lock.lock()
+            self.bench = run
+            self.lock.unlock()
+            // No frames (camera stopped or app in the background): give up.
+            self.loadQueue.asyncAfter(deadline: .now() + seconds + 10) { run.abort() }
+        }
+    }
+
+    // MARK: Profile and model switching
+
+    /// Reads the profile and thermal state, passes the settings that depend on them to the parts that need them
+    /// and swaps the detector if another one is wanted. Called on every defaults change and thermal change.
+    private func refreshConfig() {
+        let wantedProfile = Settings.perfProfile
+        let m = Settings.balancedUsesM
+        lock.lock()
+        if wantedProfile != profile {
+            profile = wantedProfile
+            adaptive = AdaptiveRate(fps: wantedProfile.cameraFPS)
+            inputInterval = 1.0 / Double(wantedProfile.cameraFPS)
+            detCredit = 1
+        }
+        wantsM = m
+        let state = thermal
+        lock.unlock()
+
+        gallery.setMinAddInterval(wantedProfile.galleryMinAdd)
+        targetLock.setAllowsFast(!wantedProfile.lockAlwaysAccurate || wantedProfile.isHot(state))
+        ANEScheduler.shared.setClassifierLimit(wantedProfile.classifierPerWindow)
+        ANEScheduler.shared.setThermal(state)
+        reloadModelIfNeeded()
     }
 
     private func reloadModelIfNeeded() {
-        let wanted = VisionPipeline.storedChoice()
         lock.lock()
+        let wanted = profile.detector(thermal: thermal, wantsM: wantsM)
         if wanted == choice || wanted == requested {
             lock.unlock()
             return
@@ -200,8 +271,9 @@ final class VisionPipeline {
     private func handle(_ result: DetectionResult, _ buffer: CVPixelBuffer, _ time: Double) {
         lock.lock()
         // inputInterval is measured on every camera frame, including ones skipped before the detector.
-        adaptive.record(ms: result.inferenceMs, at: CACurrentMediaTime(), eligible: inputInterval < 1.0 / 45)
-        let halved = adaptive.halved
+        adaptive.record(ms: result.inferenceMs, at: CACurrentMediaTime(),
+                        eligible: profile != .maximum && inputInterval < 1.0 / (Double(profile.cameraFPS) * 0.75))
+        let reduced = adaptive.halved
         if pending >= 2 {
             lock.unlock()
             return
@@ -210,6 +282,8 @@ final class VisionPipeline {
         let fov = fovDegrees
         let thermalState = thermal
         let frameIndex = frameCounter
+        let current = profile
+        let active = choice
         lock.unlock()
 
         analysisQueue.async { [self] in
@@ -218,33 +292,47 @@ final class VisionPipeline {
                 pending -= 1
                 lock.unlock()
             }
-            analyse(result, buffer, time, fov: fov, thermal: thermalState, frameIndex: frameIndex, adaptive: halved)
+            analyse(result, buffer, time, fov: fov, thermal: thermalState, frameIndex: frameIndex, reduced: reduced,
+                    profile: current, model: active)
         }
     }
 
     private func analyse(_ result: DetectionResult, _ buffer: CVPixelBuffer, _ time: Double,
-                         fov: Double, thermal: ProcessInfo.ThermalState, frameIndex: Int, adaptive: Bool) {
+                         fov: Double, thermal: ProcessInfo.ThermalState, frameIndex: Int, reduced: Bool,
+                         profile: PerfProfile, model: DetectorChoice) {
         detTick += 1
+        let stats = PerfStats.shared
         let frameSize = result.frameSize
         let focal = Ranging.focalPixels(fovDegrees: fov, frameSize: frameSize)
         // Camera motion since the previous analysed frame: gyro rotation + image registration.
         let pts = result.captureTime > 0 ? result.captureTime : time
+        let motionToken = stats.begin(.motion)
         let motion = compensator.update(
             buffer: buffer, pts: pts, frameSize: frameSize, focal: focal,
             allowVisual: thermal.rawValue < ProcessInfo.ThermalState.serious.rawValue || detTick % 2 == 0)
+        stats.end(motionToken)
+        let trackerToken = stats.begin(.tracker)
         tracker.update(result.detections, time: time, pts: pts, motion: motion, egoSpeed: egoSpeed?())
+        stats.end(trackerToken)
 
         for s in tracker.states {
             s.track.plates.removeAll { time - $0.lastSeen > 0.7 }
         }
 
-        // Appearance embeddings for re-identification: at most two crops per frame, one batch in flight.
-        for job in tracker.nextPrintRequests(max: 2, time: time) {
-            let accepted = FeaturePrintService.shared.submit(buffer: buffer, rect: job.rect) { [weak self] observation in
-                self?.analysisQueue.async {
-                    self?.tracker.receivePrint(id: job.id, observation: observation, time: CACurrentMediaTime())
+        // Appearance embeddings for re-identification. They run on the ANE scheduler at the lowest priority, so
+        // a crop that does not fit before the next detector pass waits, and is dropped when it gets too old.
+        for job in tracker.nextPrintRequests(max: profile.printsPerFrame, time: time) {
+            let accepted = FeaturePrintService.shared.submit(
+                buffer: buffer, rect: job.rect,
+                dropped: { [weak self] in
+                    self?.analysisQueue.async { self?.tracker.cancelPrint(id: job.id) }
+                },
+                completion: { [weak self] observation in
+                    self?.analysisQueue.async {
+                        self?.tracker.receivePrint(id: job.id, observation: observation, time: CACurrentMediaTime())
+                    }
                 }
-            }
+            )
             if !accepted { tracker.cancelPrint(id: job.id) }
         }
 
@@ -254,13 +342,19 @@ final class VisionPipeline {
         _ = PixelAnalysis.withPixels(buffer) { view in
             for s in tracker.states where s.confirmed && s.track.misses == 0 {
                 analyseTrack(s, view: view, buffer: buffer, time: time, frameSize: frameSize,
-                             focal: focal, plateReady: plateReady)
+                             focal: focal, plateReady: plateReady, profile: profile)
             }
         }
 
         targetLock.fuse(tracks: tracker.confirmedTracks, detections: result.detections, time: time)
 
-        let degraded = thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        let hz = profile.detectHz(thermal: thermal, adaptiveHalved: reduced)
+        var mode = "DET \(hz)HZ \(model.letter)"
+        if profile.isHot(thermal) {
+            mode += " THERMAL"
+        } else if reduced {
+            mode += " ADAPTIVE"
+        }
         var snapshot = PipelineSnapshot(
             detections: result.detections,
             tracks: tracker.confirmedTracks,
@@ -268,7 +362,7 @@ final class VisionPipeline {
             frameSize: frameSize,
             inferenceMs: result.inferenceMs,
             frameIndex: frameIndex,
-            mode: degraded ? "DET 30HZ THERMAL" : (adaptive ? "DET 30HZ ADAPTIVE" : "DET 60HZ"),
+            mode: mode,
             plateStatus: plateFinder.formatProblem ?? plateFinder.loadError
         )
         var info = tracker.info
@@ -286,13 +380,13 @@ final class VisionPipeline {
         }
         onSnapshot?(snapshot)
 
-        runPlates(buffer, time: time, frameSize: frameSize, thermal: thermal)
+        schedulePlates(buffer, time: time, frameSize: frameSize, thermal: thermal, profile: profile)
     }
 
     // MARK: Per-track analysis
 
     private func analyseTrack(_ s: TrackState, view: PixelView, buffer: CVPixelBuffer, time: Double,
-                              frameSize: CGSize, focal: Double?, plateReady: Bool) {
+                              frameSize: CGSize, focal: Double?, plateReady: Bool, profile: PerfProfile) {
         s.ticks += 1
         let rect = s.track.rect
         let heightPx = rect.height * frameSize.height
@@ -300,7 +394,7 @@ final class VisionPipeline {
 
         switch s.track.category {
         case .veh:
-            if (s.ticks - 1) % VisionPipeline.colourEvery == 0 {
+            if (s.ticks - 1) % profile.colourEvery == 0 {
                 if heightPx >= 24, let colour = PixelAnalysis.vehicleColour(view, rect: rect),
                    let idx = VehicleColour.allCases.firstIndex(of: colour) {
                     s.colourVotes.append(idx)
@@ -404,60 +498,65 @@ final class VisionPipeline {
 
     // MARK: Plates
 
-    private func runPlates(_ buffer: CVPixelBuffer, time: Double, frameSize: CGSize, thermal: ProcessInfo.ThermalState) {
-        let interval: Int
-        switch thermal {
-        case .nominal, .fair: interval = 2
-        case .serious: interval = 6
-        default: return
-        }
-        guard detTick % interval == 0, plateFinder.isAvailable else { return }
+    /// Queues the plate detector for the nearest vehicles (the profile sets how many and how often). Each vehicle is
+    /// its own scheduler job, so what does not fit before the next detector pass waits or is dropped.
+    private func schedulePlates(_ buffer: CVPixelBuffer, time: Double, frameSize: CGSize,
+                                thermal: ProcessInfo.ThermalState, profile: PerfProfile) {
+        guard let plan = profile.platePlan(thermal: thermal), detTick % plan.every == 0, plateFinder.isAvailable else { return }
 
         let candidates = tracker.states
             .filter { $0.confirmed && $0.track.category == .veh && $0.track.misses == 0
                 && $0.track.rect.height * frameSize.height >= 50 }
             .sorted { $0.track.rect.width * $0.track.rect.height > $1.track.rect.width * $1.track.rect.height }
-            .prefix(3)
+            .prefix(plan.count)
 
+        let maxAge = min(max(2.0 * Double(plan.every) / Double(profile.detectHz(thermal: thermal, adaptiveHalved: false)), 0.06), 0.25)
         for s in candidates {
             let v = s.track.rect
-            let found = plateFinder.detect(in: buffer, vehicle: v)
-            s.track.plateChecks += 1
-            guard let (plate, conf) = found, v.width > 0, v.height > 0 else { continue }
+            ANEScheduler.shared.submit(.plates, maxAge: maxAge, work: { [self] in
+                let found = plateFinder.detect(in: buffer, vehicle: v)
+                analysisQueue.async { [self] in applyPlate(s, found: found, vehicle: v, time: time) }
+            })
+        }
+    }
 
-            var rel = CGRect(
-                x: (plate.minX - v.minX) / v.width,
-                y: (plate.minY - v.minY) / v.height,
-                width: plate.width / v.width,
-                height: plate.height / v.height
+    /// Analysis queue. Stores a plate result found by a scheduler job; `vehicle` is the box the job searched in.
+    private func applyPlate(_ s: TrackState, found: (rect: CGRect, confidence: Float)?, vehicle v: CGRect, time: Double) {
+        s.track.plateChecks += 1
+        guard let (plate, conf) = found, v.width > 0, v.height > 0 else { return }
+
+        var rel = CGRect(
+            x: (plate.minX - v.minX) / v.width,
+            y: (plate.minY - v.minY) / v.height,
+            width: plate.width / v.width,
+            height: plate.height / v.height
+        )
+        if let old = s.track.plates.first, Tracker.iou(old.relRect, rel) > 0.3 {
+            rel = CGRect(
+                x: old.relRect.minX * 0.5 + rel.minX * 0.5,
+                y: old.relRect.minY * 0.5 + rel.minY * 0.5,
+                width: old.relRect.width * 0.5 + rel.width * 0.5,
+                height: old.relRect.height * 0.5 + rel.height * 0.5
             )
-            if let old = s.track.plates.first, Tracker.iou(old.relRect, rel) > 0.3 {
-                rel = CGRect(
-                    x: old.relRect.minX * 0.5 + rel.minX * 0.5,
-                    y: old.relRect.minY * 0.5 + rel.minY * 0.5,
-                    width: old.relRect.width * 0.5 + rel.width * 0.5,
-                    height: old.relRect.height * 0.5 + rel.height * 0.5
-                )
-            }
-            s.track.plates = [PlateBox(relRect: rel, confidence: conf, lastSeen: time)]
+        }
+        s.track.plates = [PlateBox(relRect: rel, confidence: conf, lastSeen: time)]
 
-            if let idx = s.knownPlateRels.firstIndex(where: { Tracker.iou($0, rel) > 0.3 }) {
-                s.knownPlateRels[idx] = rel
-            } else {
-                s.knownPlateRels.append(rel)
-                if s.knownPlateRels.count > 3 { s.knownPlateRels.removeFirst() }
-                // Masking on: a crop made before this plate was known still shows it. Drop it until it is redrawn.
-                if Settings.maskPlates, s.track.bestCrop?.plateMasked == false {
-                    s.track.bestCrop?.image = nil
-                    s.track.bestCrop?.version += 1
-                }
+        if let idx = s.knownPlateRels.firstIndex(where: { Tracker.iou($0, rel) > 0.3 }) {
+            s.knownPlateRels[idx] = rel
+        } else {
+            s.knownPlateRels.append(rel)
+            if s.knownPlateRels.count > 3 { s.knownPlateRels.removeFirst() }
+            // Masking on: a crop made before this plate was known still shows it. Drop it until it is redrawn.
+            if Settings.maskPlates, s.track.bestCrop?.plateMasked == false {
+                s.track.bestCrop?.image = nil
+                s.track.bestCrop?.version += 1
             }
+        }
 
-            s.plateHits += 1
-            if s.plateHits >= 2 && !s.plateCounted {
-                s.plateCounted = true
-                tracker.countPlate()
-            }
+        s.plateHits += 1
+        if s.plateHits >= 2 && !s.plateCounted {
+            s.plateCounted = true
+            tracker.countPlate()
         }
     }
 }

@@ -17,7 +17,7 @@ final class AppModel: ObservableObject {
     @Published var detectFPS: Double = 0
     /// Last inference time in milliseconds.
     @Published var inferenceMs: Double = 0
-    /// Camera format summary such as "1080P60".
+    /// Camera format summary such as "1080P45".
     @Published var cameraInfo: String = ""
     /// Non-nil when something blocks the pipeline (no model, no camera permission).
     @Published var statusMessage: String?
@@ -28,8 +28,8 @@ final class AppModel: ObservableObject {
     @Published var totals = SessionTotals()
     /// Camera frame counter at the time of the latest detection.
     @Published var frameIndex: Int = 0
-    /// Detection mode, for example "DET 60HZ" or "DET 30HZ THERMAL".
-    @Published var pipelineMode: String = "DET 60HZ"
+    /// Detection mode, for example "DET 45HZ S" or "DET 30HZ S THERMAL".
+    @Published var pipelineMode: String = "DET --"
     /// Non-nil when the plate model is missing or returns an unexpected format.
     @Published var plateStatus: String?
     /// Tracker counts and camera-motion readout (debug footer).
@@ -67,6 +67,7 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+        DetectorBenchmark.shared.pipeline = pipeline
         pipeline.egoSpeed = { [context] in context.egoSpeedMps }
         pipeline.targetLock.onChange = { [weak self] state in
             DispatchQueue.main.async { self?.applyLock(state) }
@@ -179,7 +180,7 @@ final class AppModel: ObservableObject {
     // MARK: Intel feed
 
     private let sceneLock = NSLock()
-    private lazy var sceneContext = CIContext(options: [.cacheIntermediates: false])
+    private var sceneContext: CIContext { Imaging.context }
     /// Waiting for the next camera frame. Guarded by `sceneLock`.
     private var sceneGrabs: [(CGImage?) -> Void] = []
     /// Last gallery version handed to the intel service, by track id.

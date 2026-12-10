@@ -1,6 +1,6 @@
 # Kestrel
 
-Kestrel is a native iOS app (Swift / SwiftUI) that puts a live, on-device object-detection HUD over the camera feed, in the style of a licence-plate-reader "flock camera". Everything runs on the phone: camera at 1080p (60 fps where available), a YOLO26 Core ML model on the Neural Engine, and a SwiftUI Canvas overlay.
+Kestrel is a native iOS app (Swift / SwiftUI) that puts a live, on-device object-detection HUD over the camera feed, in the style of a licence-plate-reader "flock camera". Everything runs on the phone: camera at 1080p (45 fps by default, 60 or 30 with another profile), a YOLO26 Core ML model on the Neural Engine, and a SwiftUI Canvas overlay.
 
 Phase 1 (this state): working CI pipeline, camera preview, live detection boxes with `CAR 0.93` style labels, and an fps / inference footer.
 
@@ -46,7 +46,29 @@ All of these are in **Settings** (gear, top right of the HUD).
 - **Screen recording**: press the record button next to the gear. The header shows `REC // RECORDING 00:12`. Press the stop button to finish; iOS then shows its preview sheet where you can trim and **Save Video** to Photos. It uses ReplayKit (in-app capture, no special entitlement, so it works with a free Apple ID); the first time iOS asks permission. The microphone is off unless you enable **RECORD MICROPHONE**. **CLEAN RECORDING** hides the gear and record buttons while recording (they stay in place, invisible, so tap where the record button was to stop).
 - **Host vehicle mode** (needs the Gemini key): every ~4 s a downscaled camera frame is sent to Gemini to work out which car you are sitting in from interior clues. The panel shows the clue list growing, a confidence bar, and `<MAKE MODEL> // CONFIRMED` once several answers agree. When there is no key or no network and the build has the iOS 27 SDK, Apple's on-device model is used instead (needs Apple Intelligence and iOS 27).
 - **Target lock**: tap any box, tap empty space (the salient object under your finger, else a small box), or drag a rectangle to lock it. A dedicated Vision tracker follows it every camera frame (60 Hz) and is corrected by the detector's tighter box. If it is lost the HUD shows `TARGET // REACQUIRING` with dashed brackets and an edge arrow, predicts the position with gyro camera motion, and re-finds it by appearance for 5 s before `TARGET // LOST`. Tap the locked box, long-press it, or double-tap anywhere to unlock. Watchlist matches lock automatically when nothing is locked; non-vehicle targets are named by one Gemini call.
-- **Adaptive quality**: if detection takes more than ~14 ms on average for 3 s at 60 Hz, the detector drops to 30 Hz (boxes stay smooth through interpolation) and returns to 60 Hz after 10 s under ~9 ms. The footer shows `DET 30HZ ADAPTIVE`; high device temperature shows `DET 30HZ THERMAL`.
+- **Adaptive quality**: if detection takes more than 84% of a camera frame on average for 3 s (about 19 ms at 45 fps), the detector drops to 30 Hz (boxes stay smooth through interpolation) and returns to full rate after 10 s under 54% of a frame. The footer shows `DET 30HZ S ADAPTIVE`; high device temperature shows `DET 30HZ S THERMAL`. MAX never lowers the rate; it switches to YOLO26s when hot.
+
+## Performance profiles
+
+Settings > PERFORMANCE > PROFILE trades quality for heat. Switches live (the camera format and the detector change in the background).
+
+| Profile | Camera | Detector | What the time is spent on |
+| --- | --- | --- | --- |
+| FAST | 1080p60 | YOLO26n | Lowest latency and heat. Plates every 2nd detection on the 3 nearest vehicles, lock may fall back to the cheaper Vision tracker level, 1 classifier crop per window. |
+| BALANCED (default) | 1080p45 | YOLO26s (or YOLO26m, setting) | The extra 5.5 ms per frame buys plates on the 5 nearest vehicles every detection, a target lock that always stays `.accurate`, a vehicle crop every 0.3 s per car and up to 3 classifier crops per detector window. Hot phone: detection drops to 30 Hz (and YOLO26m to s). |
+| MAX | 1080p30 | YOLO26m, every frame | Plates every frame, a crop every 0.25 s per car, 3 classifier crops per window. Warm: when hot it switches to YOLO26s. |
+
+The old FAST/QUALITY detector setting is migrated: an old `n` becomes FAST, anything else BALANCED. The camera pins the frame duration to the profile's rate (so the auto-exposure time never exceeds 1/45 s in BALANCED, which helps at night) and picks, among the 1080p formats that can do that rate, the one with the lowest top frame rate. The HUD canvas redraws at most at the camera rate; header, panels and footer at 15 Hz.
+
+### Neural Engine scheduler
+
+`Perf/ANEScheduler.swift` is one queue for everything that shares the Neural Engine with the detector. Priority: detector > target lock > plates > car classifier / reranker > feature prints. The detector and lock run on their own queues and are only measured; plates, classifier, reranker and prints are jobs that start only when the detector is idle and their measured cost fits before the next detector pass (after reserving the lock's cost). Plates may take 60% of a window while lower priority work waits; a job that waited 1.5 s runs anyway (once a second at most). Under a serious thermal state the classifier and reranker are paused, under critical also prints and plates. Per-profile limits: classifier crops per window, prints per frame, plates per frame.
+
+### Timings and benchmark
+
+Settings > PERF LINE IN FOOTER (or tracker debug) adds `PRF 45FPS DET 10.4 PLT 2.1 LCK 1.8 MOT 0.6 TRK 0.3 CLS 9.7 PRT 1.1 HUD 3.2 THERM NOM`: rolling average milliseconds per stage (detector, plates, lock, motion, tracker, classifier, reranker, feature prints, main-thread HUD canvas draw), camera fps and thermal state. Every call is also an `os_signpost` interval (subsystem `com.aryanwf.kestrel`, category `perf`) for Instruments.
+
+Settings > BENCHMARK runs YOLO26n, s and m for about 3 s each on live camera frames (first results skipped), shows mean and p95 inference time and rate, recommends FAST or BALANCED (detector at most half a frame: 11 ms at 45 fps) and can apply it. Share the text it produces.
 
 ## Layout
 

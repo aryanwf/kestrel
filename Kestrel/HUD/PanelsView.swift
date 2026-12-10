@@ -27,7 +27,7 @@ struct CropThumb: View {
 // MARK: Subject
 
 /// `WATCHLIST HIT // PRIORITY 1` (or `TARGET LOCK // MANUAL`) with crop and intel rows.
-/// Reads `model` without observing it and refreshes at 20 Hz.
+/// Reads `model` without observing it and refreshes at 15 Hz.
 struct SubjectPanel: View {
     let model: AppModel
     @ObservedObject var intel: IntelService
@@ -37,11 +37,11 @@ struct SubjectPanel: View {
 
     var body: some View {
         if lock != nil {
-            TimelineView(.periodic(from: .now, by: 0.05)) { _ in
+            TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { _ in
                 lockContent(now: CACurrentMediaTime())
             }
         } else if let target = intel.target {
-            TimelineView(.periodic(from: .now, by: 0.05)) { _ in
+            TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { _ in
                 content(target, now: CACurrentMediaTime())
             }
         }
@@ -250,7 +250,7 @@ struct FooterView: View {
     private static let sessionStart = CACurrentMediaTime()
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.05)) { _ in
+        TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { _ in
             let tracks = model.tracks
             let veh = tracks.filter { $0.category == .veh }
             let plates = veh.filter { !$0.plates.isEmpty }.count
@@ -277,6 +277,10 @@ struct FooterView: View {
                                      t.confirmed, t.tentative, t.lost, t.cmcDX, t.cmcDY, t.cmcScale * 100,
                                      t.gyroOK ? "GYRO " : "NOGYRO ", t.visualOK ? "IMG" : "NOIMG", t.gyroGain, t.visualMs)
                     HUDStyle.text(cmc, size: HUDStyle.sizeTiny, colour: HUDStyle.amber)
+                }
+                if Settings.trackerDebug || Settings.perfDebug {
+                    HUDStyle.text(PerfStats.shared.line(fps: model.fps, thermal: ProcessInfo.processInfo.thermalState),
+                                  size: HUDStyle.sizeTiny, colour: HUDStyle.amber)
                 }
                 if let status = model.plateStatus {
                     HUDStyle.text("PLATE MODEL // \(status)", size: HUDStyle.sizeTiny, colour: HUDStyle.amber)

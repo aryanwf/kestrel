@@ -11,7 +11,12 @@ enum SettingsKey {
     static let sceneCalloutsEnabled = "sceneCalloutsEnabled"
     static let showPlates = "showPlates"
     static let maskPlates = "maskPlates"
+    /// Old detector setting ("n" or "s"). Only read once, to pick the first performance profile.
     static let detectorModel = "detectorModel"
+    static let perfProfile = "perfProfile"
+    static let balancedUsesM = "balancedUsesM"
+    static let perfDebug = "perfDebug"
+    static let benchmarkReport = "benchmarkReport"
     static let units = "units"
     static let cameraLens = "cameraLens"
     static let cleanRecording = "cleanRecording"
@@ -126,10 +131,31 @@ enum Settings {
         set { defaults.set(newValue, forKey: SettingsKey.maskPlates) }
     }
 
-    /// "n" or "s".
-    static var detectorModel: String {
-        get { defaults.string(forKey: SettingsKey.detectorModel) ?? "n" }
-        set { defaults.set(newValue, forKey: SettingsKey.detectorModel) }
+    /// FAST, BALANCED (default) or MAX. Without a stored value the old detector setting decides: "n" becomes FAST,
+    /// anything else BALANCED. `migrateIfNeeded` writes it once at launch.
+    static var perfProfile: PerfProfile {
+        get {
+            if let raw = defaults.string(forKey: SettingsKey.perfProfile), let value = PerfProfile(rawValue: raw) { return value }
+            return defaults.string(forKey: SettingsKey.detectorModel) == "n" ? .fast : .balanced
+        }
+        set { defaults.set(newValue.rawValue, forKey: SettingsKey.perfProfile) }
+    }
+
+    static func migrateIfNeeded() {
+        guard defaults.string(forKey: SettingsKey.perfProfile) == nil else { return }
+        defaults.set(perfProfile.rawValue, forKey: SettingsKey.perfProfile)
+    }
+
+    /// BALANCED runs YOLO26m instead of YOLO26s. The benchmark sets this when the phone is fast enough.
+    static var balancedUsesM: Bool {
+        get { bool(SettingsKey.balancedUsesM, default: false) }
+        set { defaults.set(newValue, forKey: SettingsKey.balancedUsesM) }
+    }
+
+    /// Show the per-stage timing line in the footer.
+    static var perfDebug: Bool {
+        get { bool(SettingsKey.perfDebug, default: false) }
+        set { defaults.set(newValue, forKey: SettingsKey.perfDebug) }
     }
 
     /// "imperial" or "metric".

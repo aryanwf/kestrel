@@ -15,7 +15,8 @@ enum CameraLens: String {
     }
 }
 
-/// Back wide or ultra-wide camera, 1080p, 60 fps when the device offers it (30 otherwise), BGRA frames.
+/// Back wide or ultra-wide camera, 1080p, BGRA frames, at the frame rate of the performance profile (60, 45 or 30 fps;
+/// the next lower rate the camera offers when it cannot do that).
 final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
 
@@ -47,6 +48,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var lastInfo: String?
     private var currentInput: AVCaptureDeviceInput?
     private var currentLens = CameraLens.wide
+    /// Frame rate asked for (the profile's), not necessarily the one the camera gave.
+    private var requestedFPS = PerfProfile.current.cameraFPS
 
     // Main thread only.
     private var device: AVCaptureDevice?
@@ -64,6 +67,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { [weak self] _ in
             self?.applyStoredLens()
+            self?.applyStoredProfile()
         }
         let center = NotificationCenter.default
         center.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: nil) { [weak self] _ in
@@ -173,7 +177,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         session.addOutput(output)
         session.commitConfiguration()
 
-        let fps = selectFormat(device)
+        requestedFPS = PerfProfile.current.cameraFPS
+        let fps = selectFormat(device, target: requestedFPS)
 
         if let connection = output.connection(with: .video),
            connection.isVideoStabilizationSupported {
@@ -230,7 +235,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         session.sessionPreset = .hd1920x1080
         session.commitConfiguration()
 
-        let fps = selectFormat(device)
+        requestedFPS = PerfProfile.current.cameraFPS
+        let fps = selectFormat(device, target: requestedFPS)
         if let connection = output.connection(with: .video), connection.isVideoStabilizationSupported {
             connection.preferredVideoStabilizationMode = .off
         }
@@ -248,8 +254,26 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// Picks a 1080p format at 60 fps if available, else 30. Returns the fps used.
-    private func selectFormat(_ device: AVCaptureDevice) -> Int {
+    /// Session queue. The profile changed: move the camera to its frame rate (same lens, usually a new format).
+    private func applyStoredProfile() {
+        sessionQueue.async { [self] in
+            guard configured, let device = currentInput?.device else { return }
+            let target = PerfProfile.current.cameraFPS
+            guard target != requestedFPS else { return }
+            requestedFPS = target
+            let fps = selectFormat(device, target: target)
+            onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
+            lastInfo = "1080P\(fps)"
+            onInfo?("1080P\(fps)")
+            // A new format resets the exposure cap.
+            statsQueue.async { [self] in shutterCapped = false }
+        }
+    }
+
+    /// Picks a 1080p format that can run at `target` fps (60, 45 or 30), else the next lower rate down to 30.
+    /// Among the formats that can, the one with the lowest top frame rate wins: it is the least demanding mode of the
+    /// sensor. The frame duration is pinned to the rate, so the auto-exposure time never exceeds 1/fps. Returns the fps used.
+    private func selectFormat(_ device: AVCaptureDevice, target: Int) -> Int {
         let formats1080 = device.formats.filter { format in
             let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
             return dims.width == 1920 && dims.height == 1080
@@ -257,9 +281,21 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         func supports(_ format: AVCaptureDevice.Format, _ fps: Double) -> Bool {
             format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= fps && fps <= $0.maxFrameRate }
         }
+        func topRate(_ format: AVCaptureDevice.Format) -> Double {
+            format.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0
+        }
 
-        for fps in [60, 30] {
-            guard let format = formats1080.first(where: { supports($0, Double(fps)) }) else { continue }
+        var ladder = [target]
+        for rate in [60, 45, 30] where rate < target { ladder.append(rate) }
+        for fps in ladder {
+            let candidates = formats1080.enumerated()
+                .filter { supports($0.element, Double(fps)) }
+                .sorted { a, b in
+                    let ra = topRate(a.element)
+                    let rb = topRate(b.element)
+                    return ra != rb ? ra < rb : a.offset < b.offset
+                }
+            guard let format = candidates.first?.element else { continue }
             do {
                 try device.lockForConfiguration()
                 device.activeFormat = format

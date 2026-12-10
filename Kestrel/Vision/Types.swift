@@ -192,13 +192,21 @@ struct SessionTotals {
     }
 }
 
-enum DetectorChoice: String {
+enum DetectorChoice: String, CaseIterable {
     case n
     case s
+    case m
 
-    var modelName: String { self == .n ? "ObjectDetector" : "ObjectDetectorS" }
+    var modelName: String {
+        switch self {
+        case .n: return "ObjectDetector"
+        case .s: return "ObjectDetectorS"
+        case .m: return "ObjectDetectorM"
+        }
+    }
 
-    static let defaultsKey = "detectorModel"
+    var letter: String { rawValue.uppercased() }
+    var title: String { "YOLO26" + letter }
 }
 
 struct PipelineSnapshot {

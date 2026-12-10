@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Top block: unit name, clock, context lines on the left; REC, totals, watchlist and intel status on the right.
-/// Redraws at 20 Hz at most. Reads `model` without observing it, so detection updates do not re-render this view.
+/// Redraws at 15 Hz at most. Reads `model` without observing it, so detection updates do not re-render this view.
 struct HeaderView: View {
     let model: AppModel
     let landscape: Bool
@@ -62,7 +62,7 @@ struct HeaderView: View {
             HUDStyle.text("KESTREL // \(unit)", size: HUDStyle.sizeTitle, weight: .bold)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            TimelineView(.periodic(from: .now, by: 0.05)) { timeline in
+            TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { timeline in
                 HUDStyle.text("\(context.clock(timeline.date))  LOCAL", size: HUDStyle.sizeBody + 0.5, colour: HUDStyle.fg.opacity(0.85))
                     .lineLimit(1)
             }
@@ -89,7 +89,7 @@ struct HeaderView: View {
     // MARK: Right
 
     private var recAndTotals: some View {
-        TimelineView(.periodic(from: .now, by: 0.05)) { timeline in
+        TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { timeline in
             let t = model.totals
             let blink = Int(timeline.date.timeIntervalSinceReferenceDate * 1.5) % 2 == 0
             VStack(alignment: .trailing, spacing: 2) {
