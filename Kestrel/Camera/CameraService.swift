@@ -26,7 +26,13 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     var onError: ((String) -> Void)?
     /// Called on a utility queue about 4 times per second.
     var onStats: ((CameraStats) -> Void)?
+    /// Our speed in m/s (nil when unknown). Used for the motion shutter. Called on a utility queue.
+    var egoSpeed: (() -> Double?)?
+    /// Presentation timestamp of the frame being delivered to `onFrame` (host clock, same as CACurrentMediaTime).
+    /// Only valid inside `onFrame`, on the frame queue.
+    private(set) var lastCaptureTime: Double = 0
     private let statsQueue = DispatchQueue(label: "kestrel.camera.stats", qos: .utility)
+    private var shutterCapped = false
     private var statsTimer: DispatchSourceTimer?
     /// Horizontal field of view (degrees) of the active format, called once after configuration.
     var onFieldOfView: ((Double) -> Void)?
@@ -231,6 +237,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
         lastInfo = "1080P\(fps)"
         onInfo?("1080P\(fps)")
+        // A new format resets the exposure cap.
+        statsQueue.async { [self] in shutterCapped = false }
         startStatsTimer(device)
         DispatchQueue.main.async { [self] in
             self.device = device
@@ -274,10 +282,45 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let timer = DispatchSource.makeTimerSource(queue: statsQueue)
         timer.schedule(deadline: .now() + 0.5, repeating: 0.25)
         timer.setEventHandler { [weak self] in
-            self?.onStats?(CameraStats.sample(device))
+            let stats = CameraStats.sample(device)
+            self?.onStats?(stats)
+            self?.updateMotionShutter(device, stats: stats)
         }
         statsTimer = timer
         timer.resume()
+    }
+
+    // MARK: Motion shutter (utility queue, 4 Hz)
+
+    /// While driving (> 5 m/s) in good light, limit the auto-exposure time to 1/250 s so frames are sharper for the
+    /// detector. Released when slower, when the light drops (ISO high), or when the setting is off.
+    private func updateMotionShutter(_ device: AVCaptureDevice, stats: CameraStats) {
+        let speed = egoSpeed?() ?? 0
+        let enabled = Settings.motionShutter
+        let want: Bool
+        if shutterCapped {
+            want = enabled && speed > 3 && stats.iso < 1000
+        } else {
+            want = enabled && speed > 5 && stats.iso > 0 && stats.iso <= 320
+        }
+        guard want != shutterCapped else { return }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if want {
+                let format = device.activeFormat
+                let wanted = CMTime(value: 1, timescale: 250)
+                let low = format.minExposureDuration
+                let high = format.maxExposureDuration
+                guard CMTimeCompare(wanted, low) >= 0, CMTimeCompare(wanted, high) <= 0 else { return }
+                device.activeMaxExposureDuration = wanted
+            } else {
+                device.activeMaxExposureDuration = .invalid
+            }
+            shutterCapped = want
+        } catch {
+            return
+        }
     }
 
     // MARK: Preview + rotation (main thread)
@@ -286,6 +329,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         previewLayer = layer
         layer.session = session
         layer.videoGravity = .resizeAspectFill
+        disablePreviewStabilization()
         setupRotationIfReady()
     }
 
@@ -303,7 +347,16 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
+    /// Video stabilisation adds latency and shifts the picture, so boxes would no longer line up. Keep it off.
+    private func disablePreviewStabilization() {
+        if let connection = previewLayer?.connection, connection.isVideoStabilizationSupported {
+            connection.preferredVideoStabilizationMode = .off
+        }
+    }
+
     private func applyRotation(preview: CGFloat, capture: CGFloat) {
+        MotionService.shared.setCaptureAngle(Double(capture))
+        disablePreviewStabilization()
         if let connection = previewLayer?.connection, connection.isVideoRotationAngleSupported(preview) {
             connection.videoRotationAngle = preview
         }
@@ -320,6 +373,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
         frameCount += 1
         let now = CACurrentMediaTime()
+        let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        lastCaptureTime = (pts.isFinite && abs(now - pts) < 1.0) ? pts : now
         if now - windowStart >= 1 {
             onFPS?(Double(frameCount) / (now - windowStart))
             frameCount = 0

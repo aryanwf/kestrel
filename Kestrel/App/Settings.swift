@@ -17,6 +17,8 @@ enum SettingsKey {
     static let cleanRecording = "cleanRecording"
     static let recordMic = "recordMic"
     static let hostVehicleMode = "hostVehicleMode"
+    static let trackerDebug = "trackerDebug"
+    static let motionShutter = "motionShutter"
 }
 
 struct WatchItem: Codable, Identifiable, Equatable {
@@ -140,6 +142,18 @@ enum Settings {
     static var hostVehicleMode: Bool {
         get { bool(SettingsKey.hostVehicleMode, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.hostVehicleMode) }
+    }
+
+    /// Show tentative / lost tracks, raw detections and the camera-motion readout.
+    static var trackerDebug: Bool {
+        get { bool(SettingsKey.trackerDebug, default: false) }
+        set { defaults.set(newValue, forKey: SettingsKey.trackerDebug) }
+    }
+
+    /// Cap the exposure time while driving in good light, to reduce motion blur.
+    static var motionShutter: Bool {
+        get { bool(SettingsKey.motionShutter, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.motionShutter) }
     }
 
     static var isMetric: Bool { units == "metric" }

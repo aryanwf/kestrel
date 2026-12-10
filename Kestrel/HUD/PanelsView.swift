@@ -259,6 +259,13 @@ struct FooterView: View {
                     HUDStyle.text(left, size: HUDStyle.sizeSmall)
                     HUDStyle.text(right, size: HUDStyle.sizeSmall, colour: HUDStyle.fgDim)
                 }
+                if Settings.trackerDebug {
+                    let t = model.trackerInfo
+                    let cmc = String(format: "TRK %d (+%d T, %d L)  CMC %+.1f,%+.1f S%+.1f%%  %@%@ G%.2f  VIS %.1fMS",
+                                     t.confirmed, t.tentative, t.lost, t.cmcDX, t.cmcDY, t.cmcScale * 100,
+                                     t.gyroOK ? "GYRO " : "NOGYRO ", t.visualOK ? "IMG" : "NOIMG", t.gyroGain, t.visualMs)
+                    HUDStyle.text(cmc, size: HUDStyle.sizeTiny, colour: HUDStyle.amber)
+                }
                 if let status = model.plateStatus {
                     HUDStyle.text("PLATE MODEL // \(status)", size: HUDStyle.sizeTiny, colour: HUDStyle.amber)
                 }

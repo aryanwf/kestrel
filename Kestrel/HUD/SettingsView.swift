@@ -16,6 +16,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
     @AppStorage(SettingsKey.recordMic) private var recordMic = false
     @AppStorage(SettingsKey.hostVehicleMode) private var hostVehicleMode = false
+    @AppStorage(SettingsKey.motionShutter) private var motionShutter = true
+    @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
     @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
 
     @State private var watchlist: [WatchItem] = []
@@ -124,6 +126,16 @@ struct SettingsView: View {
                     Text("CAMERA")
                 } footer: {
                     Text("Ultra-wide fits more cars in frame but shortens detection range. Switches live.")
+                        .font(small)
+                }
+
+                Section {
+                    Toggle("MOTION SHUTTER", isOn: $motionShutter)
+                    Toggle("TRACKER DEBUG", isOn: $trackerDebug)
+                } header: {
+                    Text("TRACKING")
+                } footer: {
+                    Text("Motion shutter caps the exposure at 1/250 s above 11 MPH in good light to cut motion blur. Tracker debug shows tentative and lost tracks, raw detections and the camera-motion readout (TRK n CMC dx,dy).")
                         .font(small)
                 }
 

@@ -60,6 +60,7 @@ final class VisionPipeline {
 
     // Analysis queue only.
     private let tracker = Tracker()
+    private let compensator = MotionCompensator()
     /// Multi-view crops per vehicle track for vehicle ID. Thread-safe; read it from any thread.
     let gallery = CropGallery()
     private lazy var plateFinder = PlateFinder()
@@ -72,6 +73,7 @@ final class VisionPipeline {
     private static let signalWindow = 5
 
     init() {
+        MotionService.shared.start()
         let wanted = VisionPipeline.storedChoice()
         choice = wanted
         requested = wanted
@@ -130,7 +132,8 @@ final class VisionPipeline {
     }
 
     /// Call for every camera frame (frame queue).
-    func process(_ buffer: CVPixelBuffer) {
+    /// `captureTime` is the frame's presentation timestamp (camera clock = CACurrentMediaTime clock); 0 if unknown.
+    func process(_ buffer: CVPixelBuffer, captureTime: Double = 0) {
         lock.lock()
         frameCounter += 1
         let n = frameCounter
@@ -150,7 +153,7 @@ final class VisionPipeline {
 
         guard let det else { return }
         if (state.rawValue >= ProcessInfo.ThermalState.serious.rawValue || halved) && n % 2 == 1 { return }
-        det.process(buffer, time: CACurrentMediaTime())
+        det.process(buffer, time: CACurrentMediaTime(), captureTime: captureTime)
     }
 
     // MARK: Model switching
@@ -223,14 +226,20 @@ final class VisionPipeline {
                          fov: Double, thermal: ProcessInfo.ThermalState, frameIndex: Int, adaptive: Bool) {
         detTick += 1
         let frameSize = result.frameSize
-        tracker.update(result.detections, time: time, egoSpeed: egoSpeed?())
+        let focal = Ranging.focalPixels(fovDegrees: fov, frameSize: frameSize)
+        // Camera motion since the previous analysed frame: gyro rotation + image registration.
+        let pts = result.captureTime > 0 ? result.captureTime : time
+        let motion = compensator.update(
+            buffer: buffer, pts: pts, frameSize: frameSize, focal: focal,
+            allowVisual: thermal.rawValue < ProcessInfo.ThermalState.serious.rawValue || detTick % 2 == 0)
+        tracker.update(result.detections, time: time, pts: pts, motion: motion, egoSpeed: egoSpeed?())
 
         for s in tracker.states {
             s.track.plates.removeAll { time - $0.lastSeen > 0.7 }
         }
+
         if detTick % 60 == 0 { gallery.prune(keeping: Set(tracker.states.map { $0.track.id })) }
 
-        let focal = Ranging.focalPixels(fovDegrees: fov, frameSize: frameSize)
         let plateReady = plateFinder.isAvailable
         _ = PixelAnalysis.withPixels(buffer) { view in
             for s in tracker.states where s.confirmed && s.track.misses == 0 {
@@ -242,7 +251,7 @@ final class VisionPipeline {
         targetLock.fuse(tracks: tracker.confirmedTracks, detections: result.detections, time: time)
 
         let degraded = thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let snapshot = PipelineSnapshot(
+        var snapshot = PipelineSnapshot(
             detections: result.detections,
             tracks: tracker.confirmedTracks,
             totals: tracker.totals,
@@ -252,6 +261,19 @@ final class VisionPipeline {
             mode: degraded ? "DET 30HZ THERMAL" : (adaptive ? "DET 30HZ ADAPTIVE" : "DET 60HZ"),
             plateStatus: plateFinder.formatProblem ?? plateFinder.loadError
         )
+        var info = tracker.info
+        let centre = motion.map(CGPoint(x: 0.5, y: 0.5))
+        info.cmcDX = (Double(centre.x) - 0.5) * Double(frameSize.width)
+        info.cmcDY = (Double(centre.y) - 0.5) * Double(frameSize.height)
+        info.cmcScale = motion.scale
+        info.gyroOK = motion.gyroOK
+        info.visualOK = motion.visualOK
+        info.gyroGain = compensator.gyroGain
+        info.visualMs = compensator.visualMs
+        snapshot.tracker = info
+        if UserDefaults.standard.bool(forKey: SettingsKey.trackerDebug) {
+            snapshot.debugTracks = tracker.allTracks.filter { $0.lifecycle != .confirmed }
+        }
         onSnapshot?(snapshot)
 
         runPlates(buffer, time: time, frameSize: frameSize, thermal: thermal)

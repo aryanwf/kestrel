@@ -6,6 +6,7 @@ struct HUDRootView: View {
     @EnvironmentObject var intel: IntelService
     @StateObject private var reads = ReadsLog()
     @State private var showSettings = false
+    @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
 
     // Touch state for the lock gestures.
     @State private var touchStart: CGPoint?
@@ -34,6 +35,10 @@ struct HUDRootView: View {
                          lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() },
                          lockIdents: intel.targetIdents)
                 .ignoresSafeArea()
+            if trackerDebug {
+                TrackerDebugLayer(tracks: model.tracks, debugTracks: model.debugTracks, frameSize: model.frameSize)
+                    .ignoresSafeArea()
+            }
 
             GeometryReader { geo in
                 ZStack {

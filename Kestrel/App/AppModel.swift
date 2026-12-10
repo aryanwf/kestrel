@@ -32,6 +32,10 @@ final class AppModel: ObservableObject {
     @Published var pipelineMode: String = "DET 60HZ"
     /// Non-nil when the plate model is missing or returns an unexpected format.
     @Published var plateStatus: String?
+    /// Tracker counts and camera-motion readout (debug footer).
+    @Published var trackerInfo = TrackerInfo()
+    /// Tentative and lost tracks, only filled while Settings > tracker debug is on.
+    @Published var debugTracks: [Track] = []
 
     /// The locked target, if any. Updated on lock changes and about 10 times a second while it moves. The HUD reads the
     /// live value from `pipeline.targetLock.snapshot()` for smooth drawing.
@@ -68,9 +72,10 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async { self?.applyLock(state) }
         }
         intel.lockDriver = self
+        camera.egoSpeed = { [context] in context.egoSpeedMps }
         camera.onFrame = { [pipeline, weak self] buffer in
             self?.serviceSceneRequest(buffer)
-            pipeline.process(buffer)
+            pipeline.process(buffer, captureTime: self?.camera.lastCaptureTime ?? 0)
         }
         camera.onFieldOfView = { [pipeline] degrees in
             pipeline.setFieldOfView(degrees)
@@ -113,6 +118,8 @@ final class AppModel: ObservableObject {
         frameIndex = snapshot.frameIndex
         pipelineMode = snapshot.mode
         plateStatus = snapshot.plateStatus
+        trackerInfo = snapshot.tracker
+        if !debugTracks.isEmpty || !snapshot.debugTracks.isEmpty { debugTracks = snapshot.debugTracks }
         frameSize = snapshot.frameSize
         inferenceMs = snapshot.inferenceMs
         feedIntel(snapshot)
