@@ -149,7 +149,7 @@ final class VisionPipeline {
 
         // The lock follows its target on every camera frame, even when the detector runs at 30 Hz or skips frames.
         targetLock.frameStride = state.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 2 : 1
-        targetLock.process(buffer, time: now)
+        targetLock.process(buffer, time: now, captureTime: captureTime)
 
         guard let det else { return }
         if (state.rawValue >= ProcessInfo.ThermalState.serious.rawValue || halved) && n % 2 == 1 { return }

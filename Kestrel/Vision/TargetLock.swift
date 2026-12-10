@@ -49,14 +49,29 @@ struct TargetLockState {
     /// Average cost of one tracking frame in milliseconds, and the Vision tracking level in use.
     var trackMs: Double = 0
     var accurate = true
+    /// Capture time of the frame `rect` was measured on (EgoMotion clock). 0 until the first measured frame.
+    var motionTime: Double = 0
+    /// Centre velocity of the target itself, with the camera's motion taken out (frame units per second).
+    var ownVelocity: CGVector = .zero
 
     var idText: String { "LCK " + Format.pad(id) }
 
-    /// Rect extrapolated to time `t`, capped to a few frames ahead so it glides between camera frames.
+    /// Rect at time `t`, for drawing between camera frames. The target's own motion (capped to 0.25 s ahead), then the
+    /// camera's ego-motion since the frame the box was measured on, so a fixed object stays under the brackets while
+    /// the phone moves.
     func predictedRect(at t: Double) -> CGRect {
         guard phase != .lost else { return rect }
-        let dt = CGFloat(min(max(t - rectTime, 0), 0.05))
-        return rect.offsetBy(dx: velocity.dx * dt, dy: velocity.dy * dt)
+        guard motionTime > 0 else {
+            let dt = CGFloat(min(max(t - rectTime, 0), 0.05))
+            return rect.offsetBy(dx: velocity.dx * dt, dy: velocity.dy * dt)
+        }
+        let elapsed = min(max(t - motionTime, 0), 0.25)
+        guard elapsed > 0 else { return rect }
+        let dt = CGFloat(elapsed)
+        let moved = rect.offsetBy(dx: ownVelocity.dx * dt, dy: ownVelocity.dy * dt)
+        let warped = EgoMotion.shared.warp(moved, from: motionTime, elapsed: elapsed)
+        guard warped.midX.isFinite, warped.midY.isFinite, warped.width > 0, warped.height > 0 else { return moved }
+        return warped
     }
 }
 
@@ -207,6 +222,7 @@ final class TargetLock {
             origin: origin, watchLabel: watchLabel, linkedTrackID: nil, linkedDisplayID: nil,
             category: nil, label: nil, startedAt: now, acquiredAt: now, searchingSince: nil
         )
+        s.motionTime = now
         refRange = nil
         refSize = 0
         everLinked = false
@@ -262,7 +278,7 @@ final class TargetLock {
     }
 
     /// Camera frame queue, every frame. Cheap unless a lock is active.
-    func process(_ buffer: CVPixelBuffer, time: Double) {
+    func process(_ buffer: CVPixelBuffer, time: Double, captureTime: Double = 0) {
         lock.lock()
         latestBuffer = buffer
         frameCount += 1
@@ -274,7 +290,7 @@ final class TargetLock {
         lock.unlock()
 
         trackQueue.async { [self] in
-            trackFrame(buffer, time)
+            trackFrame(buffer, time, pts: captureTime > 0 ? captureTime : time)
             lock.lock()
             tracking = false
             lock.unlock()
@@ -381,6 +397,8 @@ final class TargetLock {
         s.phase = .locked
         s.rect = r
         s.rectTime = time
+        s.motionTime = time
+        s.ownVelocity = .zero
         s.acquiredAt = time
         s.searchingSince = nil
         s.confidence = 0.6
@@ -398,7 +416,7 @@ final class TargetLock {
 
     // MARK: Per-frame tracking (track queue)
 
-    private func trackFrame(_ buffer: CVPixelBuffer, _ time: Double) {
+    private func trackFrame(_ buffer: CVPixelBuffer, _ time: Double, pts: Double) {
         lock.lock()
         guard let s = state, s.phase != .lost else {
             lock.unlock()
@@ -470,8 +488,25 @@ final class TargetLock {
                 let raw = CGVector(dx: (n.midX - previous.midX) / CGFloat(dt), dy: (n.midY - previous.midY) / CGFloat(dt))
                 v = CGVector(dx: v.dx * 0.75 + raw.dx * 0.25, dy: v.dy * 0.75 + raw.dy * 0.25)
             }
+            // Own motion: what is left of the movement once the camera's part (gyro + registration) is removed.
+            let lastMotion = state!.motionTime
+            var own = state!.ownVelocity
+            let span = pts - lastMotion
+            if lastMotion > 0, span > 0.002, span < 0.1 {
+                let expected = EgoMotion.shared.warp(previous, from: lastMotion, elapsed: span)
+                if expected.midX.isFinite, expected.midY.isFinite {
+                    let rawX = (n.midX - expected.midX) / CGFloat(span)
+                    let rawY = (n.midY - expected.midY) / CGFloat(span)
+                    own = CGVector(dx: own.dx * 0.75 + min(max(rawX, -1.5), 1.5) * 0.25,
+                                   dy: own.dy * 0.75 + min(max(rawY, -1.5), 1.5) * 0.25)
+                }
+            } else if lastMotion <= 0 {
+                own = .zero
+            }
             state!.rect = n
             state!.rectTime = time
+            state!.motionTime = pts
+            state!.ownVelocity = own
             state!.velocity = v
             state!.confidence = state!.confidence * 0.7 + conf * 0.3
             history.append((time, n))
@@ -530,6 +565,8 @@ final class TargetLock {
         let predicted = motion.predict(origin, at: time)
         state!.rect = predicted.rect
         state!.rectTime = time
+        state!.motionTime = time
+        state!.ownVelocity = predicted.velocity
         state!.velocity = predicted.velocity
         let elapsed = time - since
 
