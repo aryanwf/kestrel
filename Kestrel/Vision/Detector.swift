@@ -9,6 +9,9 @@ final class Detector {
     var onResult: ((DetectionResult) -> Void)?
     private(set) var loadError: String?
 
+    /// Lowest confidence the model reports. The tracker decides what to do with weak detections.
+    static let minConfidence = 0.1
+
     private let queue = DispatchQueue(label: "kestrel.detector", qos: .userInteractive)
     private let lock = NSLock()
     private var busy = false
@@ -24,6 +27,13 @@ final class Detector {
             config.computeUnits = .cpuAndNeuralEngine
             let mlModel = try MLModel(contentsOf: url, configuration: config)
             let vnModel = try VNCoreMLModel(for: mlModel)
+            // Exported detectors with built-in NMS take the confidence threshold as an input (default 0.25). Lower it so
+            // the tracker also sees weak detections (blur, occlusion); it filters them itself.
+            let inputs = mlModel.modelDescription.inputDescriptionsByName
+            if inputs["confidenceThreshold"] != nil,
+               let provider = try? MLDictionaryFeatureProvider(dictionary: ["confidenceThreshold": Detector.minConfidence]) {
+                vnModel.featureProvider = provider
+            }
             let request = VNCoreMLRequest(model: vnModel)
             request.imageCropAndScaleOption = .scaleFill
             self.request = request
@@ -35,7 +45,7 @@ final class Detector {
     /// Like `onResult`, but also hands over the frame and its capture-side timestamp (CACurrentMediaTime clock).
     var onFrame: ((DetectionResult, CVPixelBuffer, Double) -> Void)?
 
-    func process(_ buffer: CVPixelBuffer, time: Double = CACurrentMediaTime()) {
+    func process(_ buffer: CVPixelBuffer, time: Double = CACurrentMediaTime(), captureTime: Double = 0) {
         guard let request else { return }
 
         lock.lock()
@@ -70,7 +80,7 @@ final class Detector {
                 return Detection(id: UUID(), label: top.identifier, confidence: top.confidence, rect: rect)
             }
             let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-            let result = DetectionResult(detections: detections, frameSize: size, inferenceMs: ms)
+            let result = DetectionResult(detections: detections, frameSize: size, inferenceMs: ms, captureTime: captureTime)
             onResult?(result)
             onFrame?(result, buffer, time)
         }

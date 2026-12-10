@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import Vision
 
 struct Detection: Identifiable, Equatable {
     let id: UUID
@@ -15,6 +16,8 @@ struct DetectionResult {
     /// Pixel size of the upright frame the detections were made on.
     let frameSize: CGSize
     let inferenceMs: Double
+    /// Capture timestamp of the frame (CACurrentMediaTime clock), or 0 when unknown.
+    var captureTime: Double = 0
 }
 
 // MARK: Tracks
@@ -26,6 +29,15 @@ enum TrackCategory: String, CaseIterable {
     case sig = "SIG"
     case sgn = "SGN"
     case anm = "ANM"
+    /// Everything else the detector knows (bench, chair, potted plant, backpack, ...).
+    case obj = "OBJ"
+}
+
+enum TrackLifecycle {
+    case tentative
+    case confirmed
+    /// Not matched for a while; hidden but kept so it can be found again.
+    case lost
 }
 
 enum SignalState: String {
@@ -101,19 +113,45 @@ struct Track: Identifiable {
     /// Parked / stopped / moving for vehicles; nil until there is enough evidence (and for non-vehicles).
     var status: VehicleStatus?
 
+    /// Capture time of the frame `rect` belongs to (camera clock), used for ego-motion between detections.
+    var motionTime: Double = 0
+    /// Fractional size growth per second (about the box centre), in the ego-stabilised frame.
+    var growth: Double = 0
+    var lifecycle: TrackLifecycle = .confirmed
+    /// Raw detection that was matched last (debug only).
+    var measured: CGRect?
+    /// Latest appearance embedding (may be nil until the first one is computed).
+    var featurePrint: VNFeaturePrintObservation?
+
     var displayID: String {
         let n = String(number)
         return "\(category.rawValue) \(String(repeating: "0", count: max(0, 3 - n.count)))\(n)"
     }
 
-    var isCoasting: Bool { misses > 0 }
+    /// Unmatched for a few detections in a row (a single missed frame does not count).
+    var isCoasting: Bool { misses > 3 }
 
     var closingMph: Double? { closingMps.map { $0 * 2.236_936 } }
 
-    /// Rect extrapolated to time `t` (CACurrentMediaTime clock), capped to 0.25 s ahead.
+    /// Rect extrapolated to time `t` (CACurrentMediaTime clock), capped to 0.25 s ahead. Includes the object's own
+    /// motion and growth, then the camera's ego-motion (gyro + image registration) since the detection.
     func predictedRect(at t: Double) -> CGRect {
-        let dt = CGFloat(min(max(t - rectTime, 0), 0.25))
-        return rect.offsetBy(dx: velocity.dx * dt, dy: velocity.dy * dt)
+        let elapsed = min(max(t - rectTime, 0), 0.25)
+        let dt = CGFloat(elapsed)
+        var r = rect.offsetBy(dx: velocity.dx * dt, dy: velocity.dy * dt)
+        if growth != 0 {
+            let k = CGFloat(exp(max(-1, min(2, growth)) * elapsed))
+            r = CGRect(x: r.midX - r.width * k / 2, y: r.midY - r.height * k / 2, width: r.width * k, height: r.height * k)
+        }
+        guard elapsed > 0, motionTime > 0 else { return r }
+        return EgoMotion.shared.warp(r, from: motionTime, elapsed: elapsed)
+    }
+
+    /// 1 while matched; fades to 0 between 0.2 s and 0.5 s after the last match.
+    func opacity(at t: Double) -> Double {
+        if misses == 0 { return 1 }
+        let age = t - lastSeen
+        return max(0, min(1, 1 - (age - 0.2) / 0.3))
     }
 
     /// Plate rects in full-frame normalized coordinates at time `t`.
@@ -137,6 +175,7 @@ struct SessionTotals {
     var sig = 0
     var sgn = 0
     var anm = 0
+    var obj = 0
     /// Unique plates (one per vehicle track).
     var plates = 0
 
@@ -148,6 +187,7 @@ struct SessionTotals {
         case .sig: sig += 1
         case .sgn: sgn += 1
         case .anm: anm += 1
+        case .obj: obj += 1
         }
     }
 }
@@ -171,4 +211,24 @@ struct PipelineSnapshot {
     var mode: String
     /// Non-nil when the plate model returned something unexpected or failed to load.
     var plateStatus: String?
+    /// Tracker and camera-motion readout for the debug footer.
+    var tracker = TrackerInfo()
+    /// Unconfirmed and lost tracks, only filled while the tracker debug overlay is on.
+    var debugTracks: [Track] = []
+}
+
+/// Readout of the tracker and camera motion compensation for the debug overlay.
+struct TrackerInfo: Equatable {
+    var confirmed = 0
+    var tentative = 0
+    var lost = 0
+    /// Camera motion between the last two detections at the frame centre, in frame pixels.
+    var cmcDX = 0.0
+    var cmcDY = 0.0
+    var cmcScale = 0.0
+    var gyroOK = false
+    var visualOK = false
+    /// Measured / predicted gyro motion ratio (1 is perfect).
+    var gyroGain = 0.0
+    var visualMs = 0.0
 }

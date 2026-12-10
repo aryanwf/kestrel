@@ -216,7 +216,7 @@ final class VisionPipeline {
                          fov: Double, thermal: ProcessInfo.ThermalState, frameIndex: Int, adaptive: Bool) {
         detTick += 1
         let frameSize = result.frameSize
-        tracker.update(result.detections, time: time)
+        tracker.update(result.detections, time: time, egoSpeed: egoSpeed?())
 
         for s in tracker.states {
             s.track.plates.removeAll { time - $0.lastSeen > 0.7 }

@@ -173,7 +173,8 @@ struct FooterView: View {
             let plates = veh.filter { !$0.plates.isEmpty }.count
             let sig = tracks.filter { $0.category == .sig }.count
             let ped = tracks.filter { $0.category == .ped }.count
-            let left = "LPR DETECT // VEH \(veh.count) PLATE \(plates) SIG \(sig) PED \(ped)  F\(Format.pad(model.frameIndex, 4))"
+            let obj = tracks.filter { $0.category == .obj }.count
+            let left = "LPR DETECT // VEH \(veh.count) PLATE \(plates) SIG \(sig) PED \(ped) OBJ \(obj)  F\(Format.pad(model.frameIndex, 4))"
             let right = "\(model.pipelineMode)  INF \(String(format: "%.1f", model.inferenceMs))MS  \(Int(model.fps.rounded()))FPS  \(Format.hms(CACurrentMediaTime() - Self.sessionStart))"
 
             VStack(alignment: .leading, spacing: 1) {

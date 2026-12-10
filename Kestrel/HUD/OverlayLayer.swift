@@ -84,23 +84,32 @@ struct OverlayLayer: View {
         for track in tracks {
             let rect = toView(track.predictedRect(at: now))
             guard rect.intersects(visible) else { continue }
+            // Boxes that lost their detection fade out instead of vanishing.
+            let fade = track.opacity(at: now)
+            guard fade > 0.02 else { continue }
+            var tc = context
+            tc.opacity = fade
             switch track.category {
             case .veh:
-                drawVehicle(&context, track: track, rect: rect, now: now, size: size, plateRects: track.plateRects(at: now).map(toView))
+                drawVehicle(&tc, track: track, rect: rect, now: now, size: size, plateRects: track.plateRects(at: now).map(toView))
             case .sig:
                 let colour = HUDStyle.signalColour(track.signal)
-                drawThinBox(&context, rect: rect, colour: colour)
+                drawThinBox(&tc, rect: rect, colour: colour)
                 let text = track.signal == .unknown ? track.displayID : "\(track.displayID) \(track.signal.rawValue)"
-                drawTab(&context, text, x: rect.minX, bottom: rect.minY - 1, size: 8, weight: .medium, fg: colour,
+                drawTab(&tc, text, x: rect.minX, bottom: rect.minY - 1, size: 8, weight: .medium, fg: colour,
                         bg: Color.black.opacity(0.55), bounds: size)
             case .ped, .cyc:
-                drawThinBox(&context, rect: rect, colour: HUDStyle.fg.opacity(0.7))
-                drawTab(&context, track.displayID, x: rect.minX, bottom: rect.minY - 1, size: 8, weight: .medium,
+                drawThinBox(&tc, rect: rect, colour: HUDStyle.fg.opacity(0.7))
+                drawTab(&tc, track.displayID, x: rect.minX, bottom: rect.minY - 1, size: 8, weight: .medium,
                         fg: HUDStyle.fg.opacity(0.85), bg: Color.black.opacity(0.4), bounds: size)
             case .sgn, .anm:
-                drawThinBox(&context, rect: rect, colour: HUDStyle.fg.opacity(0.8))
-                drawTab(&context, "\(track.displayID) \(track.label)", x: rect.minX, bottom: rect.minY - 1, size: 8,
+                drawThinBox(&tc, rect: rect, colour: HUDStyle.fg.opacity(0.8))
+                drawTab(&tc, "\(track.displayID) \(track.label)", x: rect.minX, bottom: rect.minY - 1, size: 8,
                         weight: .medium, fg: HUDStyle.fg, bg: HUDStyle.tab, bounds: size)
+            case .obj:
+                drawThinBox(&tc, rect: rect, colour: HUDStyle.fg.opacity(0.45))
+                drawTab(&tc, "\(track.displayID) \(track.label)", x: rect.minX, bottom: rect.minY - 1, size: 7.5,
+                        weight: .medium, fg: HUDStyle.fg.opacity(0.7), bg: Color.black.opacity(0.4), bounds: size)
             }
         }
 
@@ -116,7 +125,7 @@ struct OverlayLayer: View {
         let texts = texts(for: track, isTarget: isTarget, now: now)
         let wide = rect.width >= 70
         var ctx = context
-        if track.isCoasting { ctx.opacity = 0.6 }
+        if track.isCoasting { ctx.opacity *= 0.7 }
 
         if isTarget {
             drawBrackets(&ctx, rect: rect, colour: HUDStyle.red, width: 2)

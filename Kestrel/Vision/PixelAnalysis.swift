@@ -195,7 +195,7 @@ enum Ranging {
             case "HYDRANT": return (.height, 0.75)
             default: return (.height, 1.2)
             }
-        case .anm: return nil
+        case .anm, .obj: return nil
         }
     }
 
