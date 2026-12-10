@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.intelEnabled) private var intelEnabled = true
     @AppStorage(SettingsKey.sceneCalloutsEnabled) private var sceneCallouts = true
     @AppStorage(SettingsKey.showPlates) private var showPlates = true
+    @AppStorage(SettingsKey.maskPlates) private var maskPlates = false
     @AppStorage(SettingsKey.detectorModel) private var detectorModel = "n"
     @AppStorage(SettingsKey.units) private var units = "imperial"
     @AppStorage(SettingsKey.cameraLens) private var cameraLens = "wide"
@@ -51,7 +52,7 @@ struct SettingsView: View {
                 } header: {
                     Text("INTEL // GEMINI")
                 } footer: {
-                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plates are always masked before upload. Host vehicle mode sends a masked frame every few seconds to identify the car you are sitting in.")
+                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plate text is never requested. Host vehicle mode sends a camera frame every few seconds to identify the car you are sitting in.")
                         .font(small)
                 }
 
@@ -77,6 +78,7 @@ struct SettingsView: View {
                     TextField("UNIT NAME", text: $unitName)
                         .textInputAutocapitalization(.characters)
                     Toggle("SHOW PLATES", isOn: $showPlates)
+                    Toggle("MASK PLATES", isOn: $maskPlates)
                     Picker("UNITS", selection: $units) {
                         Text("IMPERIAL").tag("imperial")
                         Text("METRIC").tag("metric")

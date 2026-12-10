@@ -45,6 +45,7 @@ struct OverlayLayer: View {
     var callouts: [SceneCallout] = []
     var metric = Settings.isMetric
     var showPlates = Settings.showPlates
+    var maskPlates = Settings.maskPlates
 
     @State private var cache = OverlayCache()
 
@@ -144,11 +145,11 @@ struct OverlayLayer: View {
         }
 
         guard showPlates else { return }
-        for plate in plateRects where plate.width > 2 {
-            ctx.fill(Path(plate), with: .color(.black))
+        for (i, plate) in plateRects.enumerated() where plate.width > 2 {
+            if maskPlates { ctx.fill(Path(plate), with: .color(.black)) }
             ctx.stroke(Path(plate), with: .color(HUDStyle.amber), lineWidth: 1)
-            if wide {
-                let label = prepare(&ctx, "PLATE ▮▮▮▮▮▮▮ MASKED", size: 7.5, weight: .medium, colour: HUDStyle.amber)
+            if wide, i < track.plates.count {
+                let label = prepare(&ctx, String(format: "PLATE %.2f", track.plates[i].confidence), size: 7.5, weight: .medium, colour: HUDStyle.amber)
                 ctx.draw(label.text, at: CGPoint(x: plate.minX, y: plate.maxY + 2), anchor: .topLeading)
             }
         }

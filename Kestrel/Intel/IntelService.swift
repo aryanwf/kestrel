@@ -237,8 +237,7 @@ final class IntelService: ObservableObject {
     }
 
     /// Cheap to call every frame. Only when scene callouts are due does it call `requestFrame`, once.
-    /// The requester must call `deliver` (from any thread) with an already masked image (plates and
-    /// vehicles blacked out, at most 768 px), or with nil to skip this attempt; it must not keep the camera
+    /// The requester must call `deliver` (from any thread) with a camera image (at most 768 px), or with nil to skip this attempt; it must not keep the camera
     /// buffer. Skipped attempts are retried after about 0.5 s.
     func sceneTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
         guard Settings.intelEnabled, Settings.sceneCalloutsEnabled, !sceneBusy else { return }
@@ -256,7 +255,7 @@ final class IntelService: ObservableObject {
         }
     }
 
-    /// Host vehicle mode. Same contract as `sceneTick` (the frame is already masked). Sends a frame about every
+    /// Host vehicle mode. Same contract as `sceneTick` (same frame format). Sends a frame about every
     /// 4 s until the car is confirmed, then every 20 s to keep it confirmed. Shares the request queue and
     /// back-off with everything else.
     func hostTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
@@ -347,7 +346,7 @@ final class IntelService: ObservableObject {
         let model = Settings.geminiModel
         let client = self.client
         enqueue(Job(priority: 1, work: { [weak self] in
-            let items = try await IntelService.queryScene(client: client, key: key, model: model, frame: image, mask: [])
+            let items = try await IntelService.queryScene(client: client, key: key, model: model, frame: image)
             await MainActor.run { self?.applyScene(items) }
         }, onFail: { [weak self] in
             self?.sceneBusy = false
@@ -512,7 +511,7 @@ final class IntelService: ObservableObject {
 
         var prompt = """
         Identify the road vehicle in this image: make, model, generation (production years such as "2005-13"), body style and body colour.
-        Licence plates are deliberately blacked out. Never read, guess or mention any plate text.
+        Never read, guess or mention any plate text.
         Be honest: if the view is too far, dark or blurry to tell, give a low confidence and leave unknown fields empty. Do not guess.
         confidence is between 0 and 1.
         """
@@ -547,7 +546,7 @@ final class IntelService: ObservableObject {
 
         let prompt = """
         This frame comes from a phone mounted INSIDE a car, looking forward through the windshield. Identify the car the phone is sitting in, using only interior and cabin clues: dashboard shape, steering wheel and its logo, gauge cluster, infotainment screen, air vents, gear shifter, door panel, seats, and any part of the hood or A-pillars you can see.
-        Ignore every other vehicle seen outside. Black rectangles are deliberately masked areas: ignore them.
+        Ignore every other vehicle seen outside.
         Give make, model and generation (production years such as "2015-23"). clues are up to 4 short observations visible in this frame, each like "PART // DETAIL" in capitals, at most 28 characters, for example "STEERING WHEEL // DODGE BADGE".
         confidence is between 0 and 1. If the interior is not visible or you cannot tell, leave make and model empty, give no clues you cannot see, and use confidence 0. Do not guess.
         """
@@ -565,8 +564,8 @@ final class IntelService: ObservableObject {
         return guess
     }
 
-    private static func queryScene(client: GeminiClient, key: String, model: String, frame: CGImage, mask: [CGRect]) async throws -> [SceneItem] {
-        guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7, mask: mask) else { throw GeminiError.decoding }
+    private static func queryScene(client: GeminiClient, key: String, model: String, frame: CGImage) async throws -> [SceneItem] {
+        guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw GeminiError.decoding }
 
         let prompt = """
         You are the scene analysis module of a heads-up display. Pick up to 4 distinct, interesting things in this image that are NOT vehicles and NOT people: trees, sky or sun, buildings, signs, street furniture, animals.
@@ -714,7 +713,7 @@ final class IntelService: ObservableObject {
 // MARK: - Badge OCR
 
 enum BadgeOCR {
-    /// Fast on-device text recognition over a (plate-masked) vehicle crop. Only badge words from
+    /// Fast on-device text recognition over a vehicle crop. Only badge words from
     /// `BadgeTable` are ever returned; other text is discarded.
     static func read(_ image: CGImage) -> BadgeHit? {
         let request = VNRecognizeTextRequest()

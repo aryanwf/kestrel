@@ -56,7 +56,7 @@ struct PlateBox {
     var lastSeen: Double
 }
 
-/// Best view of a vehicle so far. `image` is at most 384 px on the long side, plates blacked out.
+/// Best view of a vehicle so far. `image` is at most 384 px on the long side, plates blacked out when the maskPlates setting is on.
 struct BestCrop {
     var time: Double
     /// Normalized rect (top-left origin) in the full frame the crop was taken from.

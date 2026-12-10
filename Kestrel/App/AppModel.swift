@@ -125,8 +125,6 @@ final class AppModel: ObservableObject {
     private lazy var sceneContext = CIContext(options: [.cacheIntermediates: false])
     /// Waiting for the next camera frame. Guarded by `sceneLock`.
     private var sceneGrabs: [(CGImage?) -> Void] = []
-    /// Recent vehicle and plate rects (normalized), newest last, at most 0.5 s old. Guarded by `sceneLock`.
-    private var sceneHistory: [(t: Double, vehicles: [CGRect], plates: [CGRect])] = []
     private var sentCrops: [Int: (version: Int, score: Float)] = [:]
     private var liveVehicleIDs: [Int: String] = [:]
 
@@ -143,34 +141,21 @@ final class AppModel: ObservableObject {
         sceneLock.lock()
         let grabs = sceneGrabs
         sceneGrabs = []
-        let history = sceneHistory
         sceneLock.unlock()
         guard !grabs.isEmpty else { return }
-        guard let masks = Self.sceneMasks(history, now: CACurrentMediaTime()) else {
-            grabs.forEach { $0(nil) }
-            return
-        }
-        let image = renderSceneFrame(buffer, masks: masks)
-        grabs.forEach { $0(image) }
+        grabs.forEach { $0(renderSceneFrame(buffer)) }
     }
 
-    /// Camera frame scaled to at most 768 px on the long side, with `masks` blacked out.
-    private func renderSceneFrame(_ buffer: CVPixelBuffer, masks: [CGRect]) -> CGImage? {
+    /// Camera frame scaled to at most 768 px on the long side.
+    private func renderSceneFrame(_ buffer: CVPixelBuffer) -> CGImage? {
         let w = CGFloat(CVPixelBufferGetWidth(buffer))
         let h = CGFloat(CVPixelBufferGetHeight(buffer))
-        let bounds = CGRect(x: 0, y: 0, width: w, height: h)
-        var image = CIImage(cvPixelBuffer: buffer)
-        for m in masks {
-            // Core Image uses a bottom-left origin.
-            let r = CGRect(x: m.minX * w, y: (1 - m.maxY) * h, width: m.width * w, height: m.height * h)
-                .integral.intersection(bounds)
-            if r.isNull || r.isEmpty { continue }
-            image = CIImage(color: .black).cropped(to: r).composited(over: image)
-        }
+        let image = CIImage(cvPixelBuffer: buffer)
         let scale = min(1, 768 / max(w, h))
-        image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        return sceneContext.createCGImage(image, from: CGRect(x: 0, y: 0, width: floor(w * scale), height: floor(h * scale)))
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return sceneContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: floor(w * scale), height: floor(h * scale)))
     }
+
     /// Main thread. Sends decent vehicle crops to the intel service and asks for scene callouts.
     private func feedIntel(_ snapshot: PipelineSnapshot) {
         let now = CACurrentMediaTime()
@@ -180,8 +165,6 @@ final class AppModel: ObservableObject {
             live[t.id] = t.displayID
             guard now - t.firstSeen > 0.5, let crop = t.bestCrop, let image = crop.image,
                   max(image.width, image.height) >= 96 else { continue }
-            // Plates must be masked before anything leaves the device.
-            guard t.plateChecks >= 2 else { continue }
             let sent = sentCrops[t.id]
             if let sent, crop.version <= sent.version { continue }
             let better = sent.map { crop.score >= $0.score * 1.5 } ?? false
@@ -194,77 +177,7 @@ final class AppModel: ObservableObject {
         }
         liveVehicleIDs = live
 
-        // Scene frames: black out every vehicle and plate seen in the last 0.5 s.
-        recordSceneRects(snapshot, now: now)
         intel.sceneTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
         intel.hostTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
-    }
-
-    /// Main thread, every snapshot.
-    private func recordSceneRects(_ snapshot: PipelineSnapshot, now: Double) {
-        var vehicles: [CGRect] = []
-        var plates: [CGRect] = []
-        for t in snapshot.tracks {
-            if t.category == .veh { vehicles.append(t.predictedRect(at: now)) }
-            plates.append(contentsOf: t.plateRects(at: now))
-        }
-        for d in snapshot.detections {
-            let label = d.label.lowercased()
-            switch label {
-            case "car", "truck", "bus", "motorcycle", "train": vehicles.append(d.rect)
-            default: if label.contains("plate") { plates.append(d.rect) }
-            }
-        }
-        sceneLock.lock()
-        if let last = sceneHistory.last, now - last.t < 0.04 {
-            sceneHistory[sceneHistory.count - 1] = (now, vehicles, plates)
-        } else {
-            sceneHistory.append((now, vehicles, plates))
-        }
-        sceneHistory.removeAll { now - $0.t > 0.5 }
-        sceneLock.unlock()
-    }
-
-    /// Rects to black out, or nil when the frame must not be sent (no recent detector result, or a
-    /// recently seen vehicle would not be covered).
-    private static func sceneMasks(_ history: [(t: Double, vehicles: [CGRect], plates: [CGRect])], now: Double) -> [CGRect]? {
-        let recent = history.filter { now - $0.t <= 0.5 }
-        // The detector has gone quiet, so we cannot know what is in view.
-        guard let newest = recent.last, now - newest.t <= 0.5 else { return nil }
-
-        let vehicles = recent.flatMap { $0.vehicles }
-        let plates = recent.flatMap { $0.plates }
-        var masks = vehicles.map { $0.insetBy(dx: -$0.width * 0.1, dy: -$0.height * 0.1) }
-        masks += plates.map { $0.insetBy(dx: -$0.width * 0.5, dy: -$0.height * 0.5) }
-        masks = merged(masks)
-
-        for v in vehicles where !masks.contains(where: { $0.insetBy(dx: -0.0005, dy: -0.0005).contains(v) }) {
-            return nil
-        }
-        return masks
-    }
-
-    /// Unions overlapping rects so the mask list stays short.
-    private static func merged(_ rects: [CGRect]) -> [CGRect] {
-        var out = rects
-        var changed = true
-        while changed && out.count > 1 {
-            changed = false
-            var i = 0
-            while i < out.count {
-                var j = i + 1
-                while j < out.count {
-                    if out[i].intersects(out[j]) {
-                        out[i] = out[i].union(out[j])
-                        out.remove(at: j)
-                        changed = true
-                    } else {
-                        j += 1
-                    }
-                }
-                i += 1
-            }
-        }
-        return out
     }
 }

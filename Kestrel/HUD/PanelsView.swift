@@ -44,7 +44,7 @@ struct SubjectPanel: View {
     private func content(_ target: IntelTarget, now: Double) -> some View {
         let track = model.tracks.first { $0.displayID == target.trackID }
         let info = intel.vehicles[target.trackID]
-        let masked = track.map { !$0.plates.isEmpty || ($0.bestCrop?.plateMasked ?? false) } ?? false
+        let plateSeen = track.map { !$0.plates.isEmpty } ?? false
 
         var vehicle: String
         if let info, info.state == .resolved || info.state == .partial {
@@ -56,7 +56,7 @@ struct SubjectPanel: View {
         }
         if let colour = track?.colour { vehicle += " // \(colour.rawValue)" }
 
-        let plate = (masked ? "▮▮▮▮▮▮▮ MASKED" : "NO READ") + (target.manual ? "" : " // MATCH")
+        let plate = (plateSeen ? "PLATE // VISIBLE" : "PLATE // NONE") + (target.manual ? "" : " // MATCH")
         let tracked = track.map { "\(Format.track(now - $0.firstSeen))  READS \(Format.pad($0.hits))" } ?? "--:--.-"
 
         let status: String
@@ -146,8 +146,8 @@ struct RecentReadsPanel: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             if let entry {
-                HUDStyle.text(entry.plateMasked ? "PLATE MASKED" : "PLATE NO READ", size: HUDStyle.sizeTiny,
-                              colour: entry.plateMasked ? HUDStyle.amber : HUDStyle.fgFaint)
+                HUDStyle.text(entry.plateSeen ? "PLATE // SEEN" : "PLATE // NONE", size: HUDStyle.sizeTiny,
+                              colour: entry.plateSeen ? HUDStyle.amber : HUDStyle.fgFaint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             } else {

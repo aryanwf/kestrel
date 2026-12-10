@@ -10,6 +10,7 @@ enum SettingsKey {
     static let intelEnabled = "intelEnabled"
     static let sceneCalloutsEnabled = "sceneCalloutsEnabled"
     static let showPlates = "showPlates"
+    static let maskPlates = "maskPlates"
     static let detectorModel = "detectorModel"
     static let units = "units"
     static let cameraLens = "cameraLens"
@@ -97,6 +98,12 @@ enum Settings {
     static var showPlates: Bool {
         get { bool(SettingsKey.showPlates, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.showPlates) }
+    }
+
+    /// Black out plates on the HUD plate box and vehicle crops. Off by default.
+    static var maskPlates: Bool {
+        get { bool(SettingsKey.maskPlates, default: false) }
+        set { defaults.set(newValue, forKey: SettingsKey.maskPlates) }
     }
 
     /// "n" or "s".

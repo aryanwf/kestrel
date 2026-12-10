@@ -10,7 +10,7 @@ struct ReadEntry: Identifiable {
     var imageVersion: Int
     /// `CAR BLACK 0.49`
     var label: String
-    var plateMasked: Bool
+    var plateSeen: Bool
 }
 
 /// Small ring buffer of the newest vehicle tracks, for the RECENT READS panel.
@@ -32,22 +32,22 @@ final class ReadsLog: ObservableObject {
 
         for track in tracks where track.category == .veh {
             guard let crop = track.bestCrop, crop.image != nil else { continue }
-            let masked = crop.plateMasked || !track.plates.isEmpty
+            let seen = !track.plates.isEmpty
 
             if !seen.contains(track.id) {
                 seen.insert(track.id)
                 count += 1
                 list.insert(ReadEntry(id: track.id, number: count, time: Format.clock(), image: crop.image,
-                                      imageVersion: crop.version, label: Self.label(track), plateMasked: masked), at: 0)
+                                      imageVersion: crop.version, label: Self.label(track), plateSeen: seen), at: 0)
                 if list.count > Self.capacity { list.removeLast() }
                 changed = true
             } else if let index = list.firstIndex(where: { $0.id == track.id }) {
                 var entry = list[index]
-                if entry.imageVersion != crop.version || entry.plateMasked != masked {
+                if entry.imageVersion != crop.version || entry.plateSeen != seen {
                     entry.image = crop.image
                     entry.imageVersion = crop.version
                     entry.label = Self.label(track)
-                    entry.plateMasked = masked
+                    entry.plateSeen = seen
                     list[index] = entry
                     changed = true
                 }

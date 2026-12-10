@@ -275,8 +275,8 @@ struct GeminiClient {
         }
     }
 
-    /// Downscales to `maxDimension`, optionally blacks out normalized rects (top-left origin), encodes JPEG.
-    static func jpeg(from image: CGImage, maxDimension: CGFloat, quality: CGFloat = 0.7, mask: [CGRect] = []) -> Data? {
+    /// Downscales to `maxDimension`, encodes JPEG.
+    static func jpeg(from image: CGImage, maxDimension: CGFloat, quality: CGFloat = 0.7) -> Data? {
         let w = CGFloat(image.width)
         let h = CGFloat(image.height)
         guard w > 0, h > 0 else { return nil }
@@ -288,16 +288,6 @@ struct GeminiClient {
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let rendered = renderer.image { ctx in
             UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: size))
-            ctx.cgContext.setFillColor(UIColor.black.cgColor)
-            for r in mask {
-                let pad: CGFloat = 0.005
-                ctx.cgContext.fill(CGRect(
-                    x: (r.minX - pad) * size.width,
-                    y: (r.minY - pad) * size.height,
-                    width: (r.width + pad * 2) * size.width,
-                    height: (r.height + pad * 2) * size.height
-                ))
-            }
         }
         return rendered.jpegData(compressionQuality: quality)
     }

@@ -299,23 +299,25 @@ final class VisionPipeline {
         let edge: CGFloat = 0.01
         guard widthPx >= 90, heightPx >= 90,
               rect.minX > edge, rect.minY > edge, rect.maxX < 1 - edge, rect.maxY < 1 - edge else { return }
-        // Wait until the plate detector has had a couple of looks, so plates can be masked.
-        guard !plateReady || s.track.plateChecks >= 2 else { return }
+        let mask = Settings.maskPlates
+        // With masking on, wait until the plate detector has had a couple of looks.
+        guard !(mask && plateReady) || s.track.plateChecks >= 2 else { return }
         guard time - s.lastCropRender >= 0.8, time - lastGlobalCrop >= 0.08 else { return }
 
         let sharp = PixelAnalysis.sharpness(view, rect: rect)
         let score = Float(rect.width * rect.height) * (sharp + 0.02) * 1000
         let best = s.track.bestCrop
-        let needsMask = best != nil && best?.plateMasked == false && !s.knownPlateRels.isEmpty
+        let needsMask = mask && best != nil && best?.plateMasked == false && !s.knownPlateRels.isEmpty
         let better = best == nil || score > (best?.score ?? 0) * 1.2
         guard better || needsMask else { return }
 
-        guard let image = renderCrop(buffer, rect: rect, plateRels: s.knownPlateRels) else { return }
+        let plateRels = mask ? s.knownPlateRels : []
+        guard let image = renderCrop(buffer, rect: rect, plateRels: plateRels) else { return }
         s.lastCropRender = time
         lastGlobalCrop = time
         s.track.bestCrop = BestCrop(
             time: time, rect: rect, score: score, image: image,
-            plateMasked: !s.knownPlateRels.isEmpty, version: (best?.version ?? 0) + 1
+            plateMasked: !plateRels.isEmpty, version: (best?.version ?? 0) + 1
         )
     }
 
@@ -399,9 +401,8 @@ final class VisionPipeline {
             } else {
                 s.knownPlateRels.append(rel)
                 if s.knownPlateRels.count > 3 { s.knownPlateRels.removeFirst() }
-                // A crop made before this plate was known still shows it. Drop it until it is redrawn with the mask,
-                // so it cannot be shown or sent anywhere. The version bump makes the HUD drop its copy too.
-                if s.track.bestCrop?.plateMasked == false {
+                // Masking on: a crop made before this plate was known still shows it. Drop it until it is redrawn.
+                if Settings.maskPlates, s.track.bestCrop?.plateMasked == false {
                     s.track.bestCrop?.image = nil
                     s.track.bestCrop?.version += 1
                 }

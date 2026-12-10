@@ -37,14 +37,14 @@ Make and model ID, the watchlist and scene callouts use the Gemini API (optional
 1. Get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
 2. In Kestrel tap the gear (top right), paste it into **GEMINI API KEY** and press **TEST KEY**.
 
-The key is kept in the app's UserDefaults on the phone (fine for a sideloaded personal app). Licence plates are blacked out before any image is sent, and plate text is never requested.
+The key is kept in the app's UserDefaults on the phone (fine for a sideloaded personal app). Plates are shown as detected boxes (`PLATE 0.82`); plate text is never read or requested. The **MASK PLATES** setting (off by default) blacks out the plate box and vehicle crops.
 ## Features beyond the core HUD
 
 All of these are in **Settings** (gear, top right of the HUD).
 
 - **Camera lens**: 1X wide or 0.5X ultra-wide. Switches live; the CAM line shows `LENS 0.5X` and range estimates use the new lens' field of view.
 - **Screen recording**: press the record button next to the gear. The header shows `REC // RECORDING 00:12`. Press the stop button to finish; iOS then shows its preview sheet where you can trim and **Save Video** to Photos. It uses ReplayKit (in-app capture, no special entitlement, so it works with a free Apple ID); the first time iOS asks permission. The microphone is off unless you enable **RECORD MICROPHONE**. **CLEAN RECORDING** hides the gear and record buttons while recording (they stay in place, invisible, so tap where the record button was to stop).
-- **Host vehicle mode** (needs the Gemini key): every ~4 s a masked camera frame (other vehicles and plates blacked out) is sent to Gemini to work out which car you are sitting in from interior clues. The panel shows the clue list growing, a confidence bar, and `<MAKE MODEL> // CONFIRMED` once several answers agree. When there is no key or no network and the build has the iOS 27 SDK, Apple's on-device model is used instead (needs Apple Intelligence and iOS 27).
+- **Host vehicle mode** (needs the Gemini key): every ~4 s a downscaled camera frame is sent to Gemini to work out which car you are sitting in from interior clues. The panel shows the clue list growing, a confidence bar, and `<MAKE MODEL> // CONFIRMED` once several answers agree. When there is no key or no network and the build has the iOS 27 SDK, Apple's on-device model is used instead (needs Apple Intelligence and iOS 27).
 - **Adaptive quality**: if detection takes more than ~14 ms on average for 3 s at 60 Hz, the detector drops to 30 Hz (boxes stay smooth through interpolation) and returns to 60 Hz after 10 s under ~9 ms. The footer shows `DET 30HZ ADAPTIVE`; high device temperature shows `DET 30HZ THERMAL`.
 
 ## Layout

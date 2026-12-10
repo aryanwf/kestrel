@@ -31,7 +31,7 @@ enum OnDeviceVehicleID {
         return false
     }
 
-    /// Runs on device. `frame` must already be masked (plates and other vehicles blacked out).
+    /// Runs on device.
     static func identify(_ frame: CGImage) async throws -> HostGuess? {
         #if canImport(FoundationModels) && KESTREL_FM_IMAGE
         if #available(iOS 27.0, *) {
@@ -41,7 +41,7 @@ enum OnDeviceVehicleID {
                 This frame comes from a phone mounted inside a car, looking forward through the windshield. \
                 Identify the car the phone is sitting in using only interior clues: dashboard, steering wheel and \
                 its logo, gauge cluster, infotainment screen, vents, shifter, door panel, seats. \
-                Ignore other vehicles outside. Black rectangles are masked areas. \
+                Ignore other vehicles outside. \
                 If the interior is not visible, leave make and model empty and use confidence 0. Do not guess.
                 """
                 Attachment(frame)
