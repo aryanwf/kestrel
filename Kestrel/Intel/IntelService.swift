@@ -52,7 +52,28 @@ struct SceneCallout: Identifiable, Equatable {
     let expires: CFTimeInterval
 }
 
+/// What the target lock reports about a non-vehicle (or unidentified) target, from one Gemini call.
+struct TargetIdent: Equatable {
+    var label: String
+    var detail: String
+    var confidence: Double
+}
+
+/// Implemented by the app model so `IntelService` can create and drop target locks (main thread).
+protocol TargetLockDriving: AnyObject {
+    var hasActiveLock: Bool { get }
+    /// Locks the live track with this `Track.displayID`. Returns false if the track is gone.
+    @discardableResult func lockTrack(displayID: String, watchLabel: String?) -> Bool
+    func unlockTarget()
+}
+
 // MARK: - Gemini response shapes
+
+private struct TargetGuess: Decodable {
+    let label: String?
+    let detail: String?
+    let confidence: Double?
+}
 
 private struct VehicleGuess: Decodable {
     let make: String?
@@ -92,6 +113,9 @@ final class IntelService: ObservableObject {
     @Published private(set) var callouts: [SceneCallout] = []
     @Published private(set) var intelStatus = "INTEL // NO KEY"
     @Published private(set) var lockedTrackID: String?
+    /// Gemini's answer for the locked object, by lock id (`TargetLockState.id`).
+    @Published private(set) var targetIdents: [Int: TargetIdent] = [:]
+    weak var lockDriver: TargetLockDriving?
     /// Host vehicle mode: evidence about the car the phone is in.
     @Published private(set) var host = HostVehicleState()
 
@@ -126,6 +150,7 @@ final class IntelService: ObservableObject {
     private var badges: [String: BadgeHit] = [:]
     private var watchHits: [String: IntelTarget] = [:]
     private var lastWatchHit: String?
+    private var identifiedLocks: Set<Int> = []
 
     private var sceneBusy = false
     private var sceneQueued = false
@@ -217,11 +242,43 @@ final class IntelService: ObservableObject {
     func lock(trackID: String) {
         lockedTrackID = trackID
         refreshTarget()
+        lockDriver?.lockTrack(displayID: trackID, watchLabel: nil)
     }
 
     func unlock() {
+        let had = lockedTrackID != nil
         lockedTrackID = nil
         refreshTarget()
+        if had { lockDriver?.unlockTarget() }
+    }
+
+    /// Identify the locked object (street furniture, signs, buildings, anything that is not a known vehicle) with one
+    /// Gemini call per lock. Skipped for people. Returns true when a request was queued.
+    @discardableResult
+    func identifyTarget(lockID: Int, crop: CGImage) -> Bool {
+        guard Settings.intelEnabled, online, !identifiedLocks.contains(lockID) else { return false }
+        let key = Settings.geminiApiKey
+        guard !key.isEmpty else { return false }
+        identifiedLocks.insert(lockID)
+
+        let model = Settings.geminiModel
+        let client = self.client
+        enqueue(Job(priority: 0, work: { [weak self] in
+            let guess = try await IntelService.queryTarget(client: client, key: key, model: model, crop: crop)
+            await MainActor.run { self?.applyTargetGuess(lockID: lockID, guess: guess) }
+        }, onFail: {}))
+        return true
+    }
+
+    private func applyTargetGuess(lockID: Int, guess: TargetGuess) {
+        let label = IntelService.clean(guess.label).uppercased()
+        guard !label.isEmpty else { return }
+        targetIdents[lockID] = TargetIdent(
+            label: label,
+            detail: IntelService.clean(guess.detail).uppercased(),
+            confidence: min(max(guess.confidence ?? 0, 0), 1)
+        )
+        if targetIdents.count > 8, let oldest = targetIdents.keys.min() { targetIdents[oldest] = nil }
     }
 
     /// Tap on a track: locks it, or unlocks if it is already locked.
@@ -379,6 +436,10 @@ final class IntelService: ObservableObject {
                 manual: false
             )
             lastWatchHit = trackID
+            // A match locks on automatically, unless the user already has a target.
+            if let driver = lockDriver, !driver.hasActiveLock {
+                driver.lockTrack(displayID: trackID, watchLabel: watchHits[trackID]?.label)
+            }
         } else if (guess.watchlistMatch ?? -1) < 0 {
             watchHits[trackID] = nil
         }
@@ -536,6 +597,27 @@ final class IntelService: ObservableObject {
 
         let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 400)
         guard let data = text.data(using: .utf8), let guess = try? JSONDecoder().decode(VehicleGuess.self, from: data) else {
+            throw GeminiError.decoding
+        }
+        return guess
+    }
+
+    private static func queryTarget(client: GeminiClient, key: String, model: String, crop: CGImage) async throws -> TargetGuess {
+        guard let jpeg = GeminiClient.jpeg(from: crop, maxDimension: 384, quality: 0.7) else { throw GeminiError.decoding }
+
+        let prompt = """
+        Identify the single main object in this image, which a heads-up display has locked onto. It may be street furniture, a sign, a pole, a building part, a tree, a vehicle, an animal or anything else.
+        label is a short name in 1 to 3 words, for example "street lamp", "bus shelter", "stop sign", "parked van".
+        detail is at most 3 words about type or material, for example "cast iron", "red brick", "white, high roof".
+        Never read licence plates or identify people. If the image is too small, blurry or unclear, leave label empty and use confidence 0. confidence is between 0 and 1.
+        """
+        let schema = Schema.object([
+            ("label", Schema.string()),
+            ("detail", Schema.string()),
+            ("confidence", Schema.number("0 to 1")),
+        ])
+        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 200)
+        guard let data = text.data(using: .utf8), let guess = try? JSONDecoder().decode(TargetGuess.self, from: data) else {
             throw GeminiError.decoding
         }
         return guess

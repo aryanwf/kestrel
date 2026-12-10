@@ -33,6 +33,10 @@ final class AppModel: ObservableObject {
     /// Non-nil when the plate model is missing or returns an unexpected format.
     @Published var plateStatus: String?
 
+    /// The locked target, if any. Updated on lock changes and about 10 times a second while it moves. The HUD reads the
+    /// live value from `pipeline.targetLock.snapshot()` for smooth drawing.
+    @Published var lock: TargetLockState?
+
     let camera = CameraService()
     let context = ContextModel()
     let intel = IntelService()
@@ -60,6 +64,10 @@ final class AppModel: ObservableObject {
             }
         }
         pipeline.egoSpeed = { [context] in context.egoSpeedMps }
+        pipeline.targetLock.onChange = { [weak self] state in
+            DispatchQueue.main.async { self?.applyLock(state) }
+        }
+        intel.lockDriver = self
         camera.onFrame = { [pipeline, weak self] buffer in
             self?.serviceSceneRequest(buffer)
             pipeline.process(buffer)
@@ -117,6 +125,48 @@ final class AppModel: ObservableObject {
             detCount = 0
             detWindowStart = now
         }
+    }
+
+    // MARK: Target lock
+
+    /// Tap on a tracked box: lock that object.
+    func lockTrack(id: Int) {
+        guard let t = tracks.first(where: { $0.id == id }) else { return }
+        if t.category == .veh {
+            intel.lock(trackID: t.displayID)
+        } else {
+            if intel.lockedTrackID != nil { intel.unlock() }
+            pipeline.targetLock.start(rect: t.predictedRect(at: CACurrentMediaTime()), track: t, origin: .manual)
+        }
+    }
+
+    /// Tap on empty space (normalized frame point): lock the object under the finger.
+    func lockPoint(_ point: CGPoint) {
+        if intel.lockedTrackID != nil { intel.unlock() }
+        pipeline.targetLock.start(atFramePoint: point)
+    }
+
+    /// Drag-to-draw: lock exactly this region (normalized frame rect).
+    func lockRect(_ rect: CGRect) {
+        if intel.lockedTrackID != nil { intel.unlock() }
+        pipeline.targetLock.start(rect: rect, track: nil, origin: .manual)
+    }
+
+    func unlock() {
+        pipeline.targetLock.unlock()
+        intel.unlock()
+    }
+
+    private var identRequested: Set<Int> = []
+
+    private func applyLock(_ state: TargetLockState?) {
+        lock = state
+        guard let state, state.phase == .locked, let crop = state.referenceCrop,
+              !identRequested.contains(state.id), CACurrentMediaTime() - state.startedAt > 0.5,
+              max(crop.width, crop.height) >= 48 else { return }
+        // Vehicles are identified from their own best crop; people are never sent.
+        if let category = state.category, category == .veh || category == .ped || category == .cyc { return }
+        if intel.identifyTarget(lockID: state.id, crop: crop) { identRequested.insert(state.id) }
     }
 
     // MARK: Intel feed
@@ -179,5 +229,25 @@ final class AppModel: ObservableObject {
 
         intel.sceneTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
         intel.hostTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
+    }
+}
+
+// MARK: - Target lock driver
+
+extension AppModel: TargetLockDriving {
+    var hasActiveLock: Bool { pipeline.targetLock.isActive }
+
+    @discardableResult
+    func lockTrack(displayID: String, watchLabel: String?) -> Bool {
+        guard let t = tracks.first(where: { $0.displayID == displayID }) else { return false }
+        pipeline.targetLock.start(
+            rect: t.predictedRect(at: CACurrentMediaTime()), track: t,
+            origin: watchLabel == nil ? .manual : .watchlist, watchLabel: watchLabel
+        )
+        return true
+    }
+
+    func unlockTarget() {
+        pipeline.targetLock.unlock()
     }
 }
