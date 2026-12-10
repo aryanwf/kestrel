@@ -13,7 +13,7 @@ struct HUDRootView: View {
             Color.black.ignoresSafeArea()
             CameraPreview(camera: model.camera)
                 .ignoresSafeArea()
-            OverlayLayer(detections: model.detections, frameSize: model.frameSize)
+            OverlayLayer(tracks: model.tracks, frameSize: model.frameSize)
                 .ignoresSafeArea()
 
             GeometryReader { geo in

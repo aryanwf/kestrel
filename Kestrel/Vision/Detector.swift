@@ -32,7 +32,10 @@ final class Detector {
         }
     }
 
-    func process(_ buffer: CVPixelBuffer) {
+    /// Like `onResult`, but also hands over the frame and its capture-side timestamp (CACurrentMediaTime clock).
+    var onFrame: ((DetectionResult, CVPixelBuffer, Double) -> Void)?
+
+    func process(_ buffer: CVPixelBuffer, time: Double = CACurrentMediaTime()) {
         guard let request else { return }
 
         lock.lock()
@@ -67,7 +70,9 @@ final class Detector {
                 return Detection(id: UUID(), label: top.identifier, confidence: top.confidence, rect: rect)
             }
             let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-            onResult?(DetectionResult(detections: detections, frameSize: size, inferenceMs: ms))
+            let result = DetectionResult(detections: detections, frameSize: size, inferenceMs: ms)
+            onResult?(result)
+            onFrame?(result, buffer, time)
         }
     }
 }

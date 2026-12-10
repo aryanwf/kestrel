@@ -1,39 +1,107 @@
 import SwiftUI
+import QuartzCore
 
 enum HUDStyle {
     static let amber = Color(red: 1.0, green: 0.75, blue: 0.0)
 }
 
-/// Draws detection boxes over an aspect-fill camera preview.
+/// Draws tracks over an aspect-fill camera preview, redrawn every display frame with boxes
+/// extrapolated from each track's velocity so they glide between detections.
 struct OverlayLayer: View {
-    let detections: [Detection]
+    let tracks: [Track]
     /// Pixel size of the upright frame the normalized rects refer to.
     let frameSize: CGSize
 
     var body: some View {
-        Canvas { context, size in
-            guard frameSize.width > 0, frameSize.height > 0 else { return }
-
-            // Aspect fill: scale so the frame covers the view, centre it, crop the overflow.
-            let scale = max(size.width / frameSize.width, size.height / frameSize.height)
-            let shown = CGSize(width: frameSize.width * scale, height: frameSize.height * scale)
-            let origin = CGPoint(x: (size.width - shown.width) / 2, y: (size.height - shown.height) / 2)
-
-            for det in detections {
-                let rect = CGRect(
-                    x: origin.x + det.rect.minX * shown.width,
-                    y: origin.y + det.rect.minY * shown.height,
-                    width: det.rect.width * shown.width,
-                    height: det.rect.height * shown.height
-                )
-                drawBrackets(in: &context, rect: rect)
-                drawLabel(in: &context, rect: rect, text: "\(det.label.uppercased()) \(String(format: "%.2f", det.confidence))")
+        TimelineView(.animation) { _ in
+            let now = CACurrentMediaTime()
+            Canvas { context, size in
+                draw(&context, size: size, now: now)
             }
         }
         .allowsHitTesting(false)
     }
 
-    private func drawBrackets(in context: inout GraphicsContext, rect: CGRect) {
+    // MARK: Drawing
+
+    private func draw(_ context: inout GraphicsContext, size: CGSize, now: Double) {
+        guard frameSize.width > 0, frameSize.height > 0 else { return }
+
+        // Aspect fill: scale so the frame covers the view, centre it, crop the overflow.
+        let scale = max(size.width / frameSize.width, size.height / frameSize.height)
+        let shown = CGSize(width: frameSize.width * scale, height: frameSize.height * scale)
+        let origin = CGPoint(x: (size.width - shown.width) / 2, y: (size.height - shown.height) / 2)
+
+        func toView(_ r: CGRect) -> CGRect {
+            CGRect(
+                x: origin.x + r.minX * shown.width,
+                y: origin.y + r.minY * shown.height,
+                width: r.width * shown.width,
+                height: r.height * shown.height
+            )
+        }
+
+        for track in tracks {
+            let rect = toView(track.predictedRect(at: now))
+            let colour = boxColour(track)
+            drawBrackets(in: &context, rect: rect, colour: colour)
+            drawLabel(in: &context, rect: rect, text: label(track), colour: colour)
+
+            if track.category == .veh {
+                if let sub = rangeText(track) {
+                    drawBelow(in: &context, rect: rect, text: sub, colour: colour)
+                }
+                for plate in track.plateRects(at: now) {
+                    drawPlate(in: &context, rect: toView(plate))
+                }
+            }
+        }
+    }
+
+    private func label(_ t: Track) -> String {
+        switch t.category {
+        case .veh:
+            var parts = [t.displayID, t.label]
+            if let c = t.colour { parts.append(c.rawValue) }
+            parts.append(String(format: "%.2f", t.confidence))
+            return parts.joined(separator: " ")
+        case .sig:
+            return t.signal == .unknown ? t.displayID : "\(t.displayID) \(t.signal.rawValue)"
+        case .ped, .cyc:
+            return t.displayID
+        case .sgn, .anm:
+            return "\(t.displayID) \(t.label)"
+        }
+    }
+
+    private func rangeText(_ t: Track) -> String? {
+        guard let range = t.rangeM else { return nil }
+        var text = "RNG~ " + String(format: "%.1f", range) + "M"
+        if let mph = t.closingMph {
+            let rounded = Int(abs(mph).rounded())
+            if rounded >= 1 {
+                text += (mph > 0 ? " CLOSING " : " OPENING ") + "\(rounded)MPH"
+            }
+        }
+        return text
+    }
+
+    private func boxColour(_ t: Track) -> Color {
+        switch t.category {
+        case .veh: return HUDStyle.amber
+        case .ped, .cyc: return .cyan
+        case .sig:
+            switch t.signal {
+            case .red: return .red
+            case .amber: return .orange
+            case .green: return .green
+            case .unknown: return .white
+            }
+        case .sgn, .anm: return .white
+        }
+    }
+
+    private func drawBrackets(in context: inout GraphicsContext, rect: CGRect, colour: Color) {
         let len = max(6, min(rect.width, rect.height) * 0.25)
         var path = Path()
         // top-left
@@ -52,14 +120,14 @@ struct OverlayLayer: View {
         path.move(to: CGPoint(x: rect.minX + len, y: rect.maxY))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - len))
-        context.stroke(path, with: .color(HUDStyle.amber), lineWidth: 2)
+        context.stroke(path, with: .color(colour), lineWidth: 2)
     }
 
-    private func drawLabel(in context: inout GraphicsContext, rect: CGRect, text: String) {
+    private func drawLabel(in context: inout GraphicsContext, rect: CGRect, text: String, colour: Color, size: CGFloat = 11) {
         let resolved = context.resolve(
             Text(text)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundColor(HUDStyle.amber)
+                .font(.system(size: size, weight: .semibold, design: .monospaced))
+                .foregroundColor(colour)
         )
         let textSize = resolved.measure(in: CGSize(width: 400, height: 40))
         let pad: CGFloat = 3
@@ -71,5 +139,24 @@ struct OverlayLayer: View {
         )
         context.fill(Path(bg), with: .color(.black.opacity(0.75)))
         context.draw(resolved, at: CGPoint(x: bg.minX + pad, y: bg.minY + pad), anchor: .topLeading)
+    }
+
+    private func drawBelow(in context: inout GraphicsContext, rect: CGRect, text: String, colour: Color) {
+        let resolved = context.resolve(
+            Text(text)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundColor(colour)
+        )
+        let textSize = resolved.measure(in: CGSize(width: 400, height: 40))
+        let pad: CGFloat = 3
+        let bg = CGRect(x: rect.minX, y: rect.maxY + 2, width: textSize.width + pad * 2, height: textSize.height + pad * 2)
+        context.fill(Path(bg), with: .color(.black.opacity(0.75)))
+        context.draw(resolved, at: CGPoint(x: bg.minX + pad, y: bg.minY + pad), anchor: .topLeading)
+    }
+
+    private func drawPlate(in context: inout GraphicsContext, rect: CGRect) {
+        context.fill(Path(rect), with: .color(.black))
+        context.stroke(Path(rect), with: .color(HUDStyle.amber), lineWidth: 1.5)
+        drawLabel(in: &context, rect: rect, text: "PLATE ▮▮▮▮▮▮▮ MASKED", colour: HUDStyle.amber, size: 9)
     }
 }

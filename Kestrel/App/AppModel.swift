@@ -20,10 +20,21 @@ final class AppModel: ObservableObject {
     /// Non-nil when something blocks the pipeline (no model, no camera permission).
     @Published var statusMessage: String?
 
+    /// Confirmed tracks from the latest detection pass. Use `Track.predictedRect(at:)` to draw smoothly.
+    @Published var tracks: [Track] = []
+    /// Running session totals per category, plus unique plates.
+    @Published var totals = SessionTotals()
+    /// Camera frame counter at the time of the latest detection.
+    @Published var frameIndex: Int = 0
+    /// Detection mode, for example "DET 60HZ" or "DET 30HZ THERMAL".
+    @Published var pipelineMode: String = "DET 60HZ"
+    /// Non-nil when the plate model is missing or returns an unexpected format.
+    @Published var plateStatus: String?
+
     let camera = CameraService()
-    let detector = Detector()
     let context = ContextModel()
     let intel = IntelService()
+    let pipeline = VisionPipeline()
 
     private var started = false
     private var detCount = 0
@@ -33,12 +44,15 @@ final class AppModel: ObservableObject {
         guard !started else { return }
         started = true
 
-        if let error = detector.loadError {
+        if let error = pipeline.loadError {
             statusMessage = error
         }
 
-        camera.onFrame = { [detector] buffer in
-            detector.process(buffer)
+        camera.onFrame = { [pipeline] buffer in
+            pipeline.process(buffer)
+        }
+        camera.onFieldOfView = { [pipeline] degrees in
+            pipeline.setFieldOfView(degrees)
         }
         camera.onFPS = { [weak self] value in
             DispatchQueue.main.async { self?.fps = value }
@@ -49,17 +63,22 @@ final class AppModel: ObservableObject {
         camera.onError = { [weak self] text in
             DispatchQueue.main.async { self?.statusMessage = text }
         }
-        detector.onResult = { [weak self] result in
-            DispatchQueue.main.async { self?.handle(result) }
+        pipeline.onSnapshot = { [weak self] snapshot in
+            DispatchQueue.main.async { self?.handle(snapshot) }
         }
         context.start(camera: camera)
         camera.start()
     }
 
-    private func handle(_ result: DetectionResult) {
-        detections = result.detections
-        frameSize = result.frameSize
-        inferenceMs = result.inferenceMs
+    private func handle(_ snapshot: PipelineSnapshot) {
+        detections = snapshot.detections
+        tracks = snapshot.tracks
+        totals = snapshot.totals
+        frameIndex = snapshot.frameIndex
+        pipelineMode = snapshot.mode
+        plateStatus = snapshot.plateStatus
+        frameSize = snapshot.frameSize
+        inferenceMs = snapshot.inferenceMs
 
         detCount += 1
         let now = CACurrentMediaTime()

@@ -14,6 +14,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     var onStats: ((CameraStats) -> Void)?
     private let statsQueue = DispatchQueue(label: "kestrel.camera.stats", qos: .utility)
     private var statsTimer: DispatchSourceTimer?
+    /// Horizontal field of view (degrees) of the active format, called once after configuration.
+    var onFieldOfView: ((Double) -> Void)?
 
     private let sessionQueue = DispatchQueue(label: "kestrel.camera.session")
     private let frameQueue = DispatchQueue(label: "kestrel.camera.frames", qos: .userInteractive)
@@ -101,6 +103,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             connection.preferredVideoStabilizationMode = .off
         }
 
+        onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
         onInfo?("1080P\(fps)")
         startStatsTimer(device)
         DispatchQueue.main.async { [self] in
