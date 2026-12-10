@@ -267,7 +267,9 @@ final class IntelService: ObservableObject {
         hostActive = true
         guard Settings.intelEnabled, !hostBusy else { return }
         let key = Settings.geminiApiKey
-        guard !key.isEmpty, online else { return }
+        // The on-device model is only used when the cloud is not an option.
+        let local = (key.isEmpty || !online) && OnDeviceVehicleID.isAvailable
+        guard local || (!key.isEmpty && online) else { return }
         let now = CACurrentMediaTime()
         let interval = host.confirmed ? Self.hostConfirmedInterval : Self.hostInterval
         guard now - lastHostAt >= interval, blockedUntil <= now else { return }
@@ -278,7 +280,7 @@ final class IntelService: ObservableObject {
         hostGrabID += 1
         let grabID = hostGrabID
         requestFrame { [weak self] image in
-            DispatchQueue.main.async { self?.hostFrameArrived(image, grabID: grabID, key: key) }
+            DispatchQueue.main.async { self?.hostFrameArrived(image, grabID: grabID, key: key, local: local) }
         }
     }
 
@@ -292,7 +294,7 @@ final class IntelService: ObservableObject {
         host = HostVehicleState()
     }
 
-    private func hostFrameArrived(_ image: CGImage?, grabID: Int, key: String) {
+    private func hostFrameArrived(_ image: CGImage?, grabID: Int, key: String, local: Bool) {
         guard grabID == hostGrabID, hostBusy, !hostQueued else { return }
         guard let image else {
             hostBusy = false
@@ -300,6 +302,20 @@ final class IntelService: ObservableObject {
             return
         }
         hostQueued = true
+        if local {
+            Task { [weak self] in
+                let guess = try? await OnDeviceVehicleID.identify(image)
+                await MainActor.run {
+                    if let guess {
+                        self?.applyHost(guess, onDevice: true)
+                    } else {
+                        self?.hostBusy = false
+                        self?.hostQueued = false
+                    }
+                }
+            }
+            return
+        }
         let model = Settings.geminiModel
         let client = self.client
         enqueue(Job(priority: 1, work: { [weak self] in
@@ -311,11 +327,13 @@ final class IntelService: ObservableObject {
         }))
     }
 
-    private func applyHost(_ guess: HostGuess) {
+    private func applyHost(_ guess: HostGuess, onDevice: Bool = false) {
         hostBusy = false
         hostQueued = false
         guard hostActive else { return }
-        host = evidence.add(guess, elapsed: max(0, CACurrentMediaTime() - hostStart))
+        var next = evidence.add(guess, elapsed: max(0, CACurrentMediaTime() - hostStart))
+        next.onDevice = onDevice
+        host = next
     }
 
     private func sceneFrameArrived(_ image: CGImage?, grabID: Int, key: String) {

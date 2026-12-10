@@ -31,6 +31,8 @@ struct HostVehicleState: Equatable {
     var confirmed = false
     /// Number of answers received.
     var answers = 0
+    /// The latest answer came from the on-device model.
+    var onDevice = false
 }
 
 /// Accumulates evidence from repeated answers: a confidence-weighted vote over the last `window` answers.
@@ -136,7 +138,7 @@ struct HostVehiclePanel: View {
 
     private var statusWord: String {
         if intel.host.confirmed { return "CONFIRMED" }
-        if intel.host.answers == 0 {
+        if intel.host.answers == 0, !OnDeviceVehicleID.isAvailable {
             if intel.intelStatus.hasSuffix("NO KEY") { return "NO KEY" }
             if intel.intelStatus.hasSuffix("OFFLINE") { return "OFFLINE" }
         }
@@ -150,7 +152,7 @@ struct HostVehiclePanel: View {
             HStack {
                 HUDStyle.text("HOST VEHICLE // \(statusWord)", size: HUDStyle.sizeSmall, weight: .bold, colour: HUDStyle.red)
                 Spacer(minLength: 6)
-                HUDStyle.text(state.confirmed ? "MATCH" : "ID IN PROGRESS", size: HUDStyle.sizeTiny,
+                HUDStyle.text(state.confirmed ? "MATCH" : (state.onDevice ? "ON-DEVICE" : "ID IN PROGRESS"), size: HUDStyle.sizeTiny,
                               colour: state.confirmed ? HUDStyle.green : HUDStyle.amber)
             }
             .lineLimit(1)
