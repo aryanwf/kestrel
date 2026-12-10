@@ -134,7 +134,7 @@ struct SettingsView: View {
                 } header: {
                     Text("DETECTOR")
                 } footer: {
-                    Text("Takes effect on next launch.")
+                    Text("Switches live. The new model loads in the background.")
                         .font(small)
                 }
             }
