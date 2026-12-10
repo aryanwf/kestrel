@@ -58,8 +58,6 @@ jobs:
     needs: models
     # Xcode 27 image: the iOS 27 SDK is needed for the on-device model fallback (Foundation Models image input).
     runs-on: xcode-27
-    permissions:
-      contents: ${{ github.event_name == 'push' && 'write' || 'read' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -140,10 +138,21 @@ jobs:
           name: Kestrel-ipa
           path: Kestrel.ipa
 
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Kestrel-ipa
+
       - name: Publish rolling release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           retry() {
             for i in 1 2 3 4 5; do
