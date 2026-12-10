@@ -136,8 +136,14 @@ struct HostVehiclePanel: View {
         if enabled { content(intel.host) }
     }
 
+    /// Strict mode hides the top match until its confidence passes the vehicle ID threshold.
+    private func shownName(_ state: HostVehicleState) -> String {
+        let policy = DisplayPolicy.current
+        return policy.strict && state.confidence < policy.idThreshold ? "" : state.name
+    }
+
     private var statusWord: String {
-        if intel.host.confirmed { return "CONFIRMED" }
+        if intel.host.confirmed, !shownName(intel.host).isEmpty { return "CONFIRMED" }
         if intel.host.answers == 0, !OnDeviceVehicleID.isAvailable {
             if intel.intelStatus.hasSuffix("NO KEY") { return "NO KEY" }
             if intel.intelStatus.hasSuffix("OFFLINE") { return "OFFLINE" }
@@ -175,7 +181,7 @@ struct HostVehiclePanel: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 HUDStyle.text("TOP MATCH", size: HUDStyle.sizeSmall, colour: HUDStyle.fgDim)
-                HUDStyle.text(state.name.isEmpty ? "--" : "\(state.name) // \(state.confirmed ? "CONFIRMED" : "ANALYSING")",
+                HUDStyle.text(shownName(state).isEmpty ? "--" : "\(shownName(state)) // \(state.confirmed ? "CONFIRMED" : "ANALYSING")",
                               size: HUDStyle.sizeSmall + 1, weight: .bold)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)

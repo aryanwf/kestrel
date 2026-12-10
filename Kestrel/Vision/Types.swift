@@ -123,6 +123,23 @@ struct Track: Identifiable {
     /// Latest appearance embedding (may be nil until the first one is computed).
     var featurePrint: VNFeaturePrintObservation?
 
+    /// Set by the tracker from the display policy: confident, big enough and stable. Always true when strict mode is off.
+    var displayable = true
+    /// Strict mode was on when `displayable` was set.
+    var strictVisibility = false
+    /// The smoothed class vote is clearly dominated by `label`.
+    var labelDominant = true
+    /// Range and closing speed are steady enough to show.
+    var rangeStable = true
+
+    /// Whether the HUD should draw this track at `t`. In strict mode a track that lost its detection for more than
+    /// `DisplayPolicy.fadeSeconds` is no longer visible (the tracker still coasts it internally for re-ID).
+    func isVisible(at t: Double) -> Bool {
+        guard displayable else { return false }
+        if strictVisibility, misses > 0, t - lastSeen > DisplayPolicy.fadeSeconds { return false }
+        return true
+    }
+
     var displayID: String {
         let n = String(number)
         return "\(category.rawValue) \(String(repeating: "0", count: max(0, 3 - n.count)))\(n)"

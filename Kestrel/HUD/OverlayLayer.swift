@@ -12,6 +12,7 @@ final class OverlayCache {
         var intel: VehicleIntel?
         var targetLabel: String?
         var status: VehicleStatus?
+        var policy = DisplayPolicy()
 
         var tab = ""
         var range: String?
@@ -60,6 +61,7 @@ struct OverlayLayer: View {
     var metric = Settings.isMetric
     var showPlates = Settings.showPlates
     var maskPlates = Settings.maskPlates
+    var policy = DisplayPolicy.current
 
     @State private var cache = OverlayCache()
 
@@ -103,7 +105,7 @@ struct OverlayLayer: View {
 
         for track in tracks {
             let rect = toView(track.predictedRect(at: now))
-            guard rect.intersects(visible) else { continue }
+            guard rect.intersects(visible), track.isVisible(at: now) else { continue }
             if track.id == lockedID, track.category != .veh { continue }
             // Boxes that lost their detection fade out instead of vanishing.
             let fade = track.opacity(at: now)
@@ -126,16 +128,16 @@ struct OverlayLayer: View {
                         fg: HUDStyle.fg.opacity(0.85), bg: Color.black.opacity(0.4), bounds: size)
             case .sgn, .anm:
                 drawThinBox(&tc, rect: rect, colour: HUDStyle.fg.opacity(0.8))
-                drawTab(&tc, "\(track.displayID) \(track.label)", x: rect.minX, bottom: rect.minY - 1, size: 8,
+                drawTab(&tc, shortTab(track), x: rect.minX, bottom: rect.minY - 1, size: 8,
                         weight: .medium, fg: HUDStyle.fg, bg: HUDStyle.tab, bounds: size)
             case .obj:
                 drawThinBox(&tc, rect: rect, colour: HUDStyle.fg.opacity(0.45))
-                drawTab(&tc, "\(track.displayID) \(track.label)", x: rect.minX, bottom: rect.minY - 1, size: 7.5,
+                drawTab(&tc, shortTab(track), x: rect.minX, bottom: rect.minY - 1, size: 7.5,
                         weight: .medium, fg: HUDStyle.fg.opacity(0.7), bg: Color.black.opacity(0.4), bounds: size)
             }
         }
 
-        for callout in callouts {
+        for callout in callouts where !policy.strict || callout.confidence >= Double(policy.threshold) {
             drawCallout(&context, callout: callout, rect: toView(callout.rect), size: size, now: now)
         }
 
@@ -167,6 +169,8 @@ struct OverlayLayer: View {
         guard showPlates else { return }
         for (i, plate) in plateRects.enumerated() where plate.width > 2 {
             if maskPlates { ctx.fill(Path(plate), with: .color(.black)) }
+            // Strict mode draws a plate box only when the plate detector itself is confident.
+            if policy.strict, i < track.plates.count, track.plates[i].confidence < policy.threshold(for: .veh) { continue }
             ctx.stroke(Path(plate), with: .color(HUDStyle.amber), lineWidth: 1)
             if wide, i < track.plates.count {
                 let label = prepare(&ctx, String(format: "PLATE %.2f", track.plates[i].confidence), size: 7.5, weight: .medium, colour: HUDStyle.amber)
@@ -180,25 +184,26 @@ struct OverlayLayer: View {
         let info = intel[t.displayID]
         let label: String? = nil
         if let c = cache.texts[t.id], c.rectTime == t.rectTime, c.metric == metric, c.isTarget == isTarget,
-           c.tenths == tenths, c.intel == info, c.targetLabel == label, c.status == t.status {
+           c.tenths == tenths, c.intel == info, c.targetLabel == label, c.status == t.status, c.policy == policy {
             return c
         }
 
         var out = OverlayCache.Texts(rectTime: t.rectTime, metric: metric, isTarget: isTarget, tenths: tenths,
-                                     intel: info, targetLabel: label, status: t.status)
+                                     intel: info, targetLabel: label, status: t.status, policy: policy)
 
-        var tab = "\(t.displayID) \(t.label)"
+        var tab = t.displayID
+        if let name = t.shownLabel(policy) { tab += " \(name)" }
         if let colour = t.colour { tab += " \(colour.rawValue)" }
         tab += String(format: " %.2f", t.confidence)
         if let status = t.status, status != .unknown { tab += " \(status.label)" }
         out.tab = tab
 
-        if let range = t.rangeM {
+        if let range = t.rangeM, !policy.strict || t.rangeStable {
             var text = Format.range(range, metric: metric)
             if let mps = t.closingMps, let closing = Format.closing(mps: mps, metric: metric) { text += " " + closing }
             out.range = text
         }
-        if let info { out.intelLine = info.boxLine }
+        if let info { out.intelLine = info.shownBoxLine(policy) }
 
         cache.texts[t.id] = out
         return out
@@ -213,6 +218,12 @@ struct OverlayLayer: View {
     }
 
     // MARK: Primitives
+
+    /// Tab text for non-vehicle boxes: category number plus the class name when the class vote is clear.
+    private func shortTab(_ track: Track) -> String {
+        guard let name = track.shownLabel(policy) else { return track.displayID }
+        return "\(track.displayID) \(name)"
+    }
 
     private func prepare(_ context: inout GraphicsContext, _ string: String, size: CGFloat, weight: Font.Weight, colour: Color)
         -> (text: GraphicsContext.ResolvedText, size: CGSize) {
@@ -385,7 +396,7 @@ extension OverlayLayer {
         let info = lock.linkedDisplayID.flatMap { intel[$0] }
         let ident = lockIdents[lock.id].flatMap { $0.confidence >= 0.4 ? $0 : nil }
         let key = "\(lock.id)|\(lock.phase.rawValue)|\(lock.linkedDisplayID ?? "")|\(lock.watchLabel ?? "")|"
-            + "\(ident?.label ?? "")|\(info?.display ?? "")|\(info?.detailLines.joined(separator: "/") ?? "")|\(Int(now * 10))|\(metric)"
+            + "\(ident?.label ?? "")|\(info?.shownDisplay(policy) ?? "")|\(info?.shownDetailLines(policy).joined(separator: "/") ?? "")|\(policy.strict)|\(policy.idThreshold)|\(Int(now * 10))|\(metric)"
         if cache.lockTexts.key == key { return cache.lockTexts }
 
         var out = OverlayCache.LockTexts()
@@ -404,8 +415,8 @@ extension OverlayLayer {
 
         var sub: [String] = [lock.idText]
         if let id = lock.linkedDisplayID, id != name { sub.append(id) }
-        if let info, info.state == .resolved || info.state == .partial {
-            sub.append(info.display)
+        if let info, info.passes(policy) {
+            sub.append(info.shownDisplay(policy))
         } else if let ident {
             if ident.label != name { sub.append(ident.label) }
             if !ident.detail.isEmpty { sub.append(ident.detail) }
@@ -423,7 +434,7 @@ extension OverlayLayer {
         if let mps = lock.closingMps, let closing = Format.closing(mps: mps, metric: metric) { parts.append(closing) }
         out.track = parts.joined(separator: " ")
         out.readout = Format.pixelRect(lock.rect, frameSize: frameSize)
-        if let info, info.state == .resolved { out.details = info.detailLines }
+        if let info, info.state == .resolved || policy.strict { out.details = info.shownDetailLines(policy) }
 
         cache.lockTexts = out
         return out

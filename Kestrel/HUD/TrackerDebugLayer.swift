@@ -32,9 +32,11 @@ struct TrackerDebugLayer: View {
 
         for t in debugTracks {
             let r = HUDGeometry.viewRect(t.predictedRect(at: now), viewSize: size, frameSize: frameSize)
-            let colour: Color = t.lifecycle == .lost ? .orange : .cyan
-            context.stroke(Path(r), with: .color(colour.opacity(0.9)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-            let tag = t.lifecycle == .lost ? "L\(t.id)" : "T\(t.id)"
+            // Confirmed tracks the display policy hides (strict mode) are grey and dim, with their confidence.
+            let hidden = t.lifecycle == .confirmed
+            let colour: Color = hidden ? .white : (t.lifecycle == .lost ? .orange : .cyan)
+            context.stroke(Path(r), with: .color(colour.opacity(hidden ? 0.45 : 0.9)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            let tag = hidden ? String(format: "H%d %.2f", t.id, t.confidence) : (t.lifecycle == .lost ? "L\(t.id)" : "T\(t.id)")
             let text = context.resolve(Text(tag).font(.system(size: 8, weight: .medium, design: .monospaced)).foregroundColor(colour))
             context.draw(text, at: CGPoint(x: r.minX + 2, y: r.minY + 2), anchor: .topLeading)
         }

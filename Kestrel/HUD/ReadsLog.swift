@@ -63,8 +63,9 @@ final class ReadsLog: ObservableObject {
 
     /// The vehicle ID when there is one (`TOYOTA CAMRY // 2018-24`), else `CAR BLACK 0.49`.
     private static func label(_ track: Track, _ info: VehicleIntel?) -> String {
-        if let info, info.stage.rawValue >= VehicleStage.model.rawValue { return info.boxLine }
-        var parts = [track.label]
+        let policy = DisplayPolicy.current
+        if let info, info.stage.rawValue >= VehicleStage.model.rawValue, let line = info.shownBoxLine(policy) { return line }
+        var parts = [track.shownLabel(policy) ?? track.category.rawValue]
         if let colour = track.colour { parts.append(colour.rawValue) }
         parts.append(String(format: "%.2f", track.confidence))
         return parts.joined(separator: " ")

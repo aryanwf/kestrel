@@ -22,7 +22,7 @@ struct HUDRootView: View {
     /// Tracked boxes that can be tapped to lock. Normalized rects, top-left origin.
     private var tapTargets: [(id: String, rect: CGRect)] {
         let now = CACurrentMediaTime()
-        return model.tracks.map { (id: String($0.id), rect: $0.predictedRect(at: now)) }
+        return model.tracks.filter { $0.isVisible(at: now) }.map { (id: String($0.id), rect: $0.predictedRect(at: now)) }
     }
 
     var body: some View {

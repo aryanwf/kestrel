@@ -94,3 +94,7 @@ If `Models/CarClassifier.mlmodelc` is in the app, it runs on every gallery crop 
 - Class label: `make|model|generation|years`, for example `toyota|camry|xv70|2018-2024`. Underscores are spaces; generation may be empty (`bmw|3_series||2019-2025`); years may be `2018`, `2018-24` or `2018-2024`.
 - `CarClassifier.labels.json` (optional unless the model has no embedded class labels): `["toyota|camry|xv70|2018-2024", ...]` or `{"labels": [...], "preprocess": "stretch"}`.
 - CI picks it up from a GitHub release tagged `car-classifier` (attach `CarClassifier.mlpackage.zip` or `CarClassifier.mlmodelc.zip`, plus optionally `CarClassifier.labels.json`).
+## Strict display
+
+Settings > CONFIDENCE (on by default) shows only what the app is sure about. A box needs 4 confident detections in a row, a smoothed confidence of at least 0.60 (signs and signals 0.65, other objects 0.70) and a minimum size (vehicles 0.6% of the frame); it stays until the confidence drops 0.1 below. A box with no new detection disappears after 0.2 s, while the tracker keeps coasting it internally. Class names need a 70% vote, colours and signal states 70% agreement, range a steady estimate. Car make and model appear at 0.75 fusion confidence (generation, years and spec at 0.85 or CONFIRMED); no TOYOTA ?, ALT: or per-box UNRESOLVED. Scene callouts and the host vehicle need Gemini confidence at the threshold. Tracker debug draws hidden tracks dim and dashed. Turn strict display off for everything the tracker keeps.
+

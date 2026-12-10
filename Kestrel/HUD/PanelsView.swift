@@ -55,13 +55,14 @@ struct SubjectPanel: View {
         let ident = intel.targetIdents[s.id].flatMap { $0.confidence >= 0.4 ? $0 : nil }
         let name = s.watchLabel ?? s.linkedDisplayID ?? ident?.label ?? "OBJECT"
 
+        let policy = DisplayPolicy.current
         var object = "--"
-        if let info, info.state == .resolved || info.state == .partial {
-            object = info.display
+        if let info, info.passes(policy) {
+            object = info.shownDisplay(policy)
         } else if let ident {
             object = ident.detail.isEmpty ? ident.label : "\(ident.label) // \(ident.detail)"
         } else if s.linkedDisplayID != nil {
-            object = info?.display ?? "ID PENDING"
+            object = info?.shownDisplay(policy) ?? "ID PENDING"
         }
 
         let title: String
@@ -97,7 +98,7 @@ struct SubjectPanel: View {
                         row("TARGET", name)
                         row("ID", id)
                         row("OBJECT", object)
-                        if let info, info.state == .resolved { idRows(info) }
+                        if let info, info.state == .resolved { idRows(info, policy) }
                         row("RANGE", range)
                         row("TRACKED", tracked)
                         row("STATE", state, colour: stateColour)
@@ -118,13 +119,14 @@ struct SubjectPanel: View {
         let info = intel.vehicles[target.trackID]
         let plateSeen = track.map { !$0.plates.isEmpty } ?? false
 
+        let policy = DisplayPolicy.current
         var vehicle: String
-        if let info, info.state == .resolved || info.state == .partial {
-            vehicle = info.display
+        if let info, info.passes(policy) {
+            vehicle = info.shownDisplay(policy)
         } else if !target.manual {
             vehicle = target.description.uppercased()
         } else {
-            vehicle = info?.display ?? "ID PENDING"
+            vehicle = info?.shownDisplay(policy) ?? "ID PENDING"
         }
         if let colour = track?.colour { vehicle += " // \(colour.rawValue)" }
 
@@ -156,7 +158,7 @@ struct SubjectPanel: View {
                         row("SUBJECT", target.label)
                     }
                     row("VEHICLE", vehicle)
-                    if let info, info.state == .resolved { idRows(info) }
+                    if let info, info.state == .resolved { idRows(info, policy) }
                     row("PLATE", plate)
                     row("TRACKED", tracked)
                     row("STATUS", status, colour: statusColour)
@@ -172,10 +174,12 @@ struct SubjectPanel: View {
 
     /// Confidence and the vehicle ID detail lines (generation, spec, alternative).
     @ViewBuilder
-    private func idRows(_ info: VehicleIntel) -> some View {
-        row("ID CONF", String(format: "%.2f // %d SRC", info.confidence, max(info.agreeing, 1)),
-            colour: info.confirmed ? HUDStyle.green : HUDStyle.fg)
-        ForEach(Array(info.detailLines.enumerated()), id: \.offset) { item in
+    private func idRows(_ info: VehicleIntel, _ policy: DisplayPolicy) -> some View {
+        if info.passes(policy) {
+            row("ID CONF", String(format: "%.2f // %d SRC", info.confidence, max(info.agreeing, 1)),
+                colour: info.confirmed ? HUDStyle.green : HUDStyle.fg)
+        }
+        ForEach(Array(info.shownDetailLines(policy).enumerated()), id: \.offset) { item in
             row(item.offset == 0 ? "SPEC" : "", item.element, colour: item.element.hasPrefix("ALT") ? HUDStyle.amber : HUDStyle.fg)
         }
     }

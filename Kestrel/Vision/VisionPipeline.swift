@@ -72,6 +72,7 @@ final class VisionPipeline {
     private lazy var plateFinder = PlateFinder()
     private var ciContext: CIContext { Imaging.context }
     private var detTick = 0
+    private var policy = DisplayPolicy.current
     private var lastGlobalCrop: Double = 0
 
     private static let colourWindow = 8
@@ -338,6 +339,8 @@ final class VisionPipeline {
             allowVisual: thermal.rawValue < ProcessInfo.ThermalState.serious.rawValue || detTick % 2 == 0)
         stats.end(motionToken)
         let trackerToken = stats.begin(.tracker)
+        policy = DisplayPolicy.current
+        tracker.policy = policy
         tracker.update(result.detections, time: time, pts: pts, motion: motion, egoSpeed: egoSpeed?())
         stats.end(trackerToken)
 
@@ -383,7 +386,7 @@ final class VisionPipeline {
         }
         var snapshot = PipelineSnapshot(
             detections: result.detections,
-            tracks: tracker.confirmedTracks,
+            tracks: tracker.confirmedTracks.filter { $0.displayable },
             totals: tracker.totals,
             frameSize: frameSize,
             inferenceMs: result.inferenceMs,
@@ -402,7 +405,7 @@ final class VisionPipeline {
         info.visualMs = compensator.visualMs
         snapshot.tracker = info
         if UserDefaults.standard.bool(forKey: SettingsKey.trackerDebug) {
-            snapshot.debugTracks = tracker.allTracks.filter { $0.lifecycle != .confirmed }
+            snapshot.debugTracks = tracker.allTracks.filter { $0.lifecycle != .confirmed || !$0.displayable }
         }
         onSnapshot?(snapshot)
 
@@ -428,7 +431,12 @@ final class VisionPipeline {
                     var counts = [Int](repeating: 0, count: VehicleColour.allCases.count)
                     for v in s.colourVotes { counts[v] += 1 }
                     if let best = counts.indices.max(by: { counts[$0] < counts[$1] }) {
-                        s.track.colour = VehicleColour.allCases[best]
+                        // Strict mode names a colour only when most recent samples agree.
+                        if !policy.strict || DisplayPolicy.decisive(best: counts[best], total: s.colourVotes.count, minVotes: 3) {
+                            s.track.colour = VehicleColour.allCases[best]
+                        } else {
+                            s.track.colour = nil
+                        }
                     }
                 }
                 updateBestCrop(s, view: view, buffer: buffer, time: time, frameSize: frameSize,
@@ -441,7 +449,13 @@ final class VisionPipeline {
                 if s.signalVotes.count > VisionPipeline.signalWindow { s.signalVotes.removeFirst() }
                 var counts: [SignalState: Int] = [:]
                 for v in s.signalVotes where v != .unknown { counts[v, default: 0] += 1 }
-                s.track.signal = counts.max(by: { $0.value < $1.value })?.key ?? .unknown
+                let best = counts.max(by: { $0.value < $1.value })
+                if let best, policy.strict,
+                   !DisplayPolicy.decisive(best: best.value, total: counts.values.reduce(0, +), minVotes: 2) {
+                    s.track.signal = .unknown
+                } else {
+                    s.track.signal = best?.key ?? .unknown
+                }
             }
         default:
             break
@@ -449,6 +463,9 @@ final class VisionPipeline {
 
         if let focal, let r = Ranging.range(for: s.track, focal: focal, frameSize: frameSize) {
             Ranging.update(s, rawRange: r, time: time)
+        } else {
+            // Clipped by the frame edge or implausible.
+            s.track.rangeStable = false
         }
 
         if s.track.category == .veh {

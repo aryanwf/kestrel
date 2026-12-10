@@ -18,6 +18,8 @@ struct VehicleIntel: Equatable {
     var generation = ""
     /// Production years of the generation, for example `2018-24`.
     var years = ""
+    /// Confidence in the generation / years alone.
+    var generationConfidence: Double = 0
     var body = ""
     var color = ""
     /// Calibrated confidence in make and model.
@@ -49,6 +51,7 @@ struct VehicleIntel: Equatable {
         trim = fused.trim
         generation = fused.generation
         years = fused.years
+        generationConfidence = fused.generationConfidence
         body = fused.body
         color = fused.color
         confidence = fused.confidence
@@ -99,6 +102,8 @@ struct SceneCallout: Identifiable, Equatable {
     let rect: CGRect
     let created: CFTimeInterval
     let expires: CFTimeInterval
+    /// Gemini's own confidence, 0...1 (0 when it gave none).
+    var confidence: Double = 0
 }
 
 /// What the target lock reports about a non-vehicle (or unidentified) target, from one Gemini call.
@@ -128,9 +133,10 @@ private struct SceneItem: Decodable {
     let label: String?
     let facts: [String]?
     let box: [Double]?
+    let confidence: Double?
 
     enum CodingKeys: String, CodingKey {
-        case label, facts
+        case label, facts, confidence
         case box = "box_2d"
     }
 }
@@ -417,7 +423,8 @@ final class IntelService: ObservableObject {
                 facts: Array((item.facts ?? []).prefix(2)).map { $0.uppercased() },
                 rect: CGRect(x: xmin, y: ymin, width: xmax - xmin, height: ymax - ymin),
                 created: now,
-                expires: now + Self.calloutLifetime
+                expires: now + Self.calloutLifetime,
+                confidence: min(max(item.confidence ?? 0, 0), 1)
             ))
         }
         callouts = result
@@ -494,13 +501,14 @@ final class IntelService: ObservableObject {
 
         let prompt = """
         You are the scene analysis module of a heads-up display. Pick up to 4 distinct, interesting things in this image that are NOT vehicles and NOT people: trees, sky or sun, buildings, signs, street furniture, animals.
-        For each give: label as "CATEGORY // TYPE" in capitals (for example "NATURE // DECIDUOUS"), exactly 2 short facts (at most 28 characters each), and box_2d as [ymin, xmin, ymax, xmax] on a 0 to 1000 scale.
+        For each give: label as "CATEGORY // TYPE" in capitals (for example "NATURE // DECIDUOUS"), exactly 2 short facts (at most 28 characters each), and box_2d as [ymin, xmin, ymax, xmax] on a 0 to 1000 scale, and confidence from 0 to 1 for how sure you are of the label. Skip anything you are not sure about.
         Never read licence plates or identify people.
         """
         let item = Schema.object([
             ("label", Schema.string()),
             ("facts", Schema.array(of: Schema.string())),
             ("box_2d", Schema.array(of: Schema.integer())),
+            ("confidence", Schema.number("0 to 1")),
         ])
         let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: Schema.array(of: item), maxOutputTokens: 700)
         guard let data = text.data(using: .utf8), let items = try? JSONDecoder().decode([SceneItem].self, from: data) else {

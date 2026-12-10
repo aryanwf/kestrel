@@ -24,6 +24,10 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.motionShutter) private var motionShutter = true
     @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
     @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
+    @AppStorage(SettingsKey.strictDisplay) private var strictDisplay = true
+    @AppStorage(SettingsKey.displayThreshold) private var displayThreshold = Settings.defaultDisplayThreshold
+    @AppStorage(SettingsKey.vehicleIDThreshold) private var vehicleIDThreshold = Settings.defaultVehicleIDThreshold
+    @AppStorage(SettingsKey.ignoreTiny) private var ignoreTiny = true
 
     @State private var watchlist: [WatchItem] = []
     @State private var testResult: String?
@@ -97,6 +101,26 @@ struct SettingsView: View {
                         Text("METRIC").tag("metric")
                     }
                     .pickerStyle(.segmented)
+                }
+
+                Section {
+                    Toggle("STRICT DISPLAY", isOn: $strictDisplay)
+                    if strictDisplay {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(format: "DISPLAY CONFIDENCE %.2f", displayThreshold))
+                            Slider(value: $displayThreshold, in: 0.3...0.9, step: 0.05)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(format: "VEHICLE ID CONFIDENCE %.2f", vehicleIDThreshold))
+                            Slider(value: $vehicleIDThreshold, in: 0.5...0.95, step: 0.05)
+                        }
+                        Toggle("IGNORE TINY OBJECTS", isOn: $ignoreTiny)
+                    }
+                } header: {
+                    Text("CONFIDENCE")
+                } footer: {
+                    Text("Strict display shows only objects the app is sure about: a box needs 4 confident detections in a row and a smoothed confidence at the threshold (signs and signals +0.05, other objects +0.10), then stays until it drops 0.1 below. Class, colour, signal state and range are omitted unless steady. Car make and model appear only above the vehicle ID confidence; generation, years and spec need 0.85 or a CONFIRMED ID. Scene callouts and the host vehicle need Gemini's confidence at the threshold. Off shows everything. Tracker debug still draws hidden tracks (dim, dashed).")
+                        .font(small)
                 }
 
                 Section {

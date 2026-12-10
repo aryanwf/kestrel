@@ -230,6 +230,29 @@ enum Ranging {
         }
     }
 
+    /// True when the last samples (about 0.5 s) lie close to a straight line: at least 4 samples over 0.25 s and the
+    /// residual under 4 % of the range.
+    private static func isSteady(_ h: [(t: Double, r: Double)]) -> Bool {
+        guard h.count >= 4, let first = h.first, let last = h.last, last.t - first.t >= 0.25 else { return false }
+        let n = Double(h.count)
+        let tm = h.reduce(0.0) { $0 + $1.t } / n
+        let rm = h.reduce(0.0) { $0 + $1.r } / n
+        var num = 0.0
+        var den = 0.0
+        for p in h {
+            num += (p.t - tm) * (p.r - rm)
+            den += (p.t - tm) * (p.t - tm)
+        }
+        guard den > 1e-6, rm > 0 else { return false }
+        let slope = num / den
+        var sum = 0.0
+        for p in h {
+            let e = p.r - (rm + slope * (p.t - tm))
+            sum += e * e
+        }
+        return (sum / n).squareRoot() / rm < 0.04
+    }
+
     private static func clamp(_ v: Double) -> Double? {
         (v >= 1 && v <= 250) ? v : nil
     }
@@ -248,6 +271,7 @@ enum Ranging {
         state.rangeHistory.removeAll { time - $0.t > 1.0 }
 
         state.track.rangeM = range
+        state.track.rangeStable = isSteady(state.rangeHistory.filter { time - $0.t <= 0.5 })
 
         let h = state.rangeHistory
         guard h.count >= 6, let first = h.first, let last = h.last, last.t - first.t >= 0.4 else { return }

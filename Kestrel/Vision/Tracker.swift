@@ -22,6 +22,10 @@ final class TrackState {
     var knownPlateRels: [CGRect] = []
     var lastCropRender: Double = 0
     var statusMemory = StatusMemory()
+    /// Consecutive detections that were confident enough to count towards showing the box.
+    var hitStreak = 0
+    /// Strict display state with hysteresis.
+    var displayed = false
 
     // Association / re-identification bookkeeping.
     var matched = false
@@ -66,6 +70,8 @@ final class Tracker {
     var highMaxCost = 0.8
     var lowMaxCost = 0.55
     var lowMinIoU: CGFloat = 0.3
+    /// What may be shown. Set by the pipeline before each update.
+    var policy = DisplayPolicy()
 
     private(set) var states: [TrackState] = []
     private(set) var totals = SessionTotals()
@@ -210,6 +216,7 @@ final class Tracker {
         for s in states where !s.matched {
             s.track.misses += 1
             s.consecutiveMisses += 1
+            s.hitStreak = 0
             switch s.lifecycle {
             case .tentative:
                 if s.consecutiveMisses >= tentativeMaxMisses || time - s.track.lastSeen > 0.2 { dead.insert(ObjectIdentifier(s)) }
@@ -353,6 +360,11 @@ final class Tracker {
         s.track.misses = 0
         s.track.measured = det.rect
         s.consecutiveMisses = 0
+        if det.confidence >= policy.threshold(for: s.track.category) - DisplayPolicy.hysteresis {
+            s.hitStreak += 1
+        } else {
+            s.hitStreak = 0
+        }
 
         switch s.lifecycle {
         case .lost:
@@ -387,7 +399,44 @@ final class Tracker {
         let g = 0.5 * (s.kf.w.v / max(s.kf.w.p, 0.003) + s.kf.h.v / max(s.kf.h.p, 0.003))
         s.track.growth = max(-1.5, min(3, g))
         s.track.lifecycle = s.lifecycle
+        updateDisplay(s, time: time)
         if s.lifecycle == .tentative && s.reidPending && time - s.birthTime >= 0.35 { s.reidPending = false }
+    }
+
+    /// Decides whether the HUD may draw this track. Strict mode needs a confirmed track with a few confident hits in a
+    /// row, a smoothed confidence at the threshold (kept until it drops 0.1 below) and a box that is not tiny.
+    private func updateDisplay(_ s: TrackState, time: Double) {
+        let t = s.track
+        s.track.strictVisibility = policy.strict
+
+        let total = s.labelScores.values.reduce(0, +)
+        let best = s.labelScores.values.max() ?? 0
+        s.track.labelDominant = total <= 0 || best / total >= DisplayPolicy.labelDominance
+
+        guard policy.strict else {
+            s.displayed = false
+            s.track.displayable = true
+            return
+        }
+        guard s.lifecycle == .confirmed else {
+            s.displayed = false
+            s.track.displayable = false
+            return
+        }
+
+        let limit = policy.threshold(for: t.category)
+        let rect = s.kf.rect
+        let area = rect.width * rect.height
+        let minArea = policy.minArea(for: t.category)
+        if s.displayed {
+            if t.confidence < limit - DisplayPolicy.hysteresis || area < minArea * 0.8
+                || (t.misses > 0 && time - t.lastSeen > DisplayPolicy.fadeSeconds) {
+                s.displayed = false
+            }
+        } else if s.hitStreak >= DisplayPolicy.minHits && t.misses == 0 && t.confidence >= limit && area >= minArea {
+            s.displayed = true
+        }
+        s.track.displayable = s.displayed
     }
 
     /// Two confirmed tracks on the same thing: keep the older one.

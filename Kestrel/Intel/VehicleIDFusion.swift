@@ -106,6 +106,8 @@ struct FusedVehicleID: Equatable {
     var trim = ""
     var generation = ""
     var years = ""
+    /// Confidence in the generation / years alone (0 when there is none).
+    var generationConfidence: Double = 0
     var body = ""
     var color = ""
     var spec: VehicleSpec?
@@ -425,6 +427,7 @@ enum VehicleIDFusion {
                 if bestCluster == nil || conf > bestCluster!.confidence { bestCluster = (cluster, conf) }
             }
             if let bestCluster, bestCluster.confidence >= generationThreshold {
+                out.generationConfidence = bestCluster.confidence
                 let items = bestCluster.cluster.items.sorted { $0.weight > $1.weight }
                 out.generation = items.first(where: { !$0.generation.isEmpty })?.generation ?? ""
                 if let range = items.first(where: { $0.years != nil })?.years {

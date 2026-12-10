@@ -26,6 +26,10 @@ enum SettingsKey {
     static let motionShutter = "motionShutter"
     static let escalationEnabled = "escalationEnabled"
     static let escalationModel = "escalationModel"
+    static let strictDisplay = "strictDisplay"
+    static let displayThreshold = "displayThreshold"
+    static let vehicleIDThreshold = "vehicleIDThreshold"
+    static let ignoreTiny = "ignoreTiny"
 }
 
 struct WatchItem: Codable, Identifiable, Equatable {
@@ -198,6 +202,39 @@ enum Settings {
     static var motionShutter: Bool {
         get { bool(SettingsKey.motionShutter, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.motionShutter) }
+    }
+
+    /// Strict display: only show objects and IDs the app is confident about. Off shows everything the tracker keeps.
+    static var strictDisplay: Bool {
+        get { bool(SettingsKey.strictDisplay, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.strictDisplay) }
+    }
+
+    static let defaultDisplayThreshold = 0.60
+    static let defaultVehicleIDThreshold = 0.75
+
+    /// Smoothed track confidence needed to show a box (0.30...0.90).
+    static var displayThreshold: Double {
+        get {
+            guard defaults.object(forKey: SettingsKey.displayThreshold) != nil else { return defaultDisplayThreshold }
+            return min(max(defaults.double(forKey: SettingsKey.displayThreshold), 0.3), 0.9)
+        }
+        set { defaults.set(newValue, forKey: SettingsKey.displayThreshold) }
+    }
+
+    /// Fused vehicle ID confidence needed to show a make and model (0.50...0.95).
+    static var vehicleIDThreshold: Double {
+        get {
+            guard defaults.object(forKey: SettingsKey.vehicleIDThreshold) != nil else { return defaultVehicleIDThreshold }
+            return min(max(defaults.double(forKey: SettingsKey.vehicleIDThreshold), 0.5), 0.95)
+        }
+        set { defaults.set(newValue, forKey: SettingsKey.vehicleIDThreshold) }
+    }
+
+    /// Strict display hides very small (far away) boxes.
+    static var ignoreTiny: Bool {
+        get { bool(SettingsKey.ignoreTiny, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.ignoreTiny) }
     }
 
     static var isMetric: Bool { units == "metric" }
