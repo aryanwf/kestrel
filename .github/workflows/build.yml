@@ -79,6 +79,27 @@ jobs:
           done
           ls -la Models
 
+      - name: Fetch car classifier (optional)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p Models classifier-dl
+          if gh release download car-classifier --repo "$GITHUB_REPOSITORY" --dir classifier-dl 2>/dev/null; then
+            ls -la classifier-dl
+            for z in classifier-dl/*.zip; do
+              if [ -f "$z" ]; then unzip -q -o "$z" -d classifier-dl; fi
+            done
+            pkg=$(find classifier-dl -name 'CarClassifier.mlpackage' | head -1)
+            if [ -n "$pkg" ]; then xcrun coremlcompiler compile "$pkg" Models/; fi
+            compiled=$(find classifier-dl -name 'CarClassifier.mlmodelc' | head -1)
+            if [ -n "$compiled" ]; then cp -R "$compiled" Models/; fi
+            labels=$(find classifier-dl -name 'CarClassifier.labels.json' | head -1)
+            if [ -n "$labels" ]; then cp "$labels" Models/; fi
+          else
+            echo "No car-classifier release yet; building without CarClassifier"
+          fi
+          ls -la Models
+
       - name: Generate Xcode project
         run: |
           brew install xcodegen
