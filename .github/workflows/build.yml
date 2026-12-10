@@ -50,7 +50,8 @@ jobs:
 
   build:
     needs: models
-    runs-on: macos-latest
+    # Xcode 27 image: the iOS 27 SDK is needed for the on-device model fallback (Foundation Models image input).
+    runs-on: xcode-27
     permissions:
       contents: write
     steps:
@@ -86,9 +87,14 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
+          SDK_MAJOR=$(xcrun --show-sdk-version -sdk iphoneos | cut -d. -f1)
+          FLAGS='$(inherited)'
+          if [ "$SDK_MAJOR" -ge 27 ]; then FLAGS="$FLAGS KESTREL_FM_IMAGE"; fi
+          echo "iOS SDK $SDK_MAJOR, flags: $FLAGS"
           xcodebuild -project Kestrel.xcodeproj -scheme Kestrel -sdk iphoneos \
             -configuration Release -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log | tail -n 80
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="$FLAGS" build | tee build.log | tail -n 80
 
       - name: Package IPA
         run: |
