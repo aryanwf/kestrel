@@ -52,7 +52,7 @@ final class AppModel: ObservableObject {
 
         pipeline.egoSpeed = { [context] in context.egoSpeedMps }
         camera.onFrame = { [pipeline, weak self] buffer in
-            self?.storeFrame(buffer)
+            self?.serviceSceneRequest(buffer)
             pipeline.process(buffer)
         }
         camera.onFieldOfView = { [pipeline] degrees in
@@ -96,32 +96,51 @@ final class AppModel: ObservableObject {
 
     // MARK: Intel feed
 
-    private let frameLock = NSLock()
-    private var latestBuffer: CVPixelBuffer?
-    private lazy var sceneContext = CIContext()
+    private let sceneLock = NSLock()
+    private lazy var sceneContext = CIContext(options: [.cacheIntermediates: false])
+    /// Waiting for the next camera frame. Guarded by `sceneLock`.
+    private var sceneGrab: ((CGImage?) -> Void)?
+    /// Normalized rects to black out in the next scene frame. Guarded by `sceneLock`.
+    private var sceneMasks: [CGRect] = []
     private var sentCrops: [Int: (version: Int, score: Float)] = [:]
     private var liveVehicleIDs: [Int: String] = [:]
 
-    /// Camera queue. Keeps only the newest frame, for scene callouts.
-    private func storeFrame(_ buffer: CVPixelBuffer) {
-        frameLock.lock()
-        latestBuffer = buffer
-        frameLock.unlock()
+    /// Main thread. Remembers that the next camera frame should become a scene frame.
+    private func requestSceneFrame(_ deliver: @escaping (CGImage?) -> Void) {
+        sceneLock.lock()
+        sceneGrab = deliver
+        sceneLock.unlock()
     }
 
-    /// Latest camera frame scaled to at most 768 px on the long side.
-    private func sceneFrame() -> CGImage? {
-        frameLock.lock()
-        let buffer = latestBuffer
-        frameLock.unlock()
-        guard let buffer else { return nil }
+    /// Frame queue, every frame. A single lock check unless a scene frame was requested. The pixel buffer
+    /// is used inside this call only.
+    private func serviceSceneRequest(_ buffer: CVPixelBuffer) {
+        sceneLock.lock()
+        let grab = sceneGrab
+        sceneGrab = nil
+        let masks = sceneMasks
+        sceneLock.unlock()
+        guard let grab else { return }
+        grab(renderSceneFrame(buffer, masks: masks))
+    }
+
+    /// Camera frame scaled to at most 768 px on the long side, with `masks` blacked out.
+    private func renderSceneFrame(_ buffer: CVPixelBuffer, masks: [CGRect]) -> CGImage? {
         let w = CGFloat(CVPixelBufferGetWidth(buffer))
         let h = CGFloat(CVPixelBufferGetHeight(buffer))
+        let bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        var image = CIImage(cvPixelBuffer: buffer)
+        for m in masks {
+            // Core Image uses a bottom-left origin.
+            let r = CGRect(x: m.minX * w, y: (1 - m.maxY) * h, width: m.width * w, height: m.height * h)
+                .integral.intersection(bounds)
+            if r.isNull || r.isEmpty { continue }
+            image = CIImage(color: .black).cropped(to: r).composited(over: image)
+        }
         let scale = min(1, 768 / max(w, h))
-        let image = CIImage(cvPixelBuffer: buffer).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         return sceneContext.createCGImage(image, from: CGRect(x: 0, y: 0, width: floor(w * scale), height: floor(h * scale)))
     }
-
     /// Main thread. Sends decent vehicle crops to the intel service and asks for scene callouts.
     private func feedIntel(_ snapshot: PipelineSnapshot) {
         let now = CACurrentMediaTime()
@@ -146,7 +165,11 @@ final class AppModel: ObservableObject {
         liveVehicleIDs = live
 
         // Scene frames: black out every vehicle (tracked or not) so no plate can leak.
-        intel.sceneTick(frame: { [weak self] in self?.sceneFrame() }, plateRects: sceneMaskRects(snapshot, now: now))
+        let masks = sceneMaskRects(snapshot, now: now)
+        sceneLock.lock()
+        sceneMasks = masks
+        sceneLock.unlock()
+        intel.sceneTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
     }
 
     private func sceneMaskRects(_ snapshot: PipelineSnapshot, now: Double) -> [CGRect] {

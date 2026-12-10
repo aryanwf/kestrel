@@ -126,6 +126,8 @@ final class IntelService: ObservableObject {
     private var lastWatchHit: String?
 
     private var sceneBusy = false
+    private var sceneQueued = false
+    private var sceneGrabID = 0
     private var lastSceneAt: CFTimeInterval = 0
 
     private let monitor = NWPathMonitor()
@@ -222,25 +224,42 @@ final class IntelService: ObservableObject {
         refreshTarget()
     }
 
-    /// Cheap to call every frame. Only when scene callouts are due does it call `frame()` to fetch an
-    /// image. `plateRects` are normalized top-left rects that are blacked out before upload.
-    func sceneTick(frame: () -> CGImage?, plateRects: [CGRect] = []) {
+    /// Cheap to call every frame. Only when scene callouts are due does it call `requestFrame`, once.
+    /// The requester must call `deliver` (from any thread) with an already masked image (plates and
+    /// vehicles blacked out, at most 768 px), or with nil to skip this attempt; it must not keep the camera
+    /// buffer. Skipped attempts are retried after about 0.5 s.
+    func sceneTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
         guard Settings.intelEnabled, Settings.sceneCalloutsEnabled, !sceneBusy else { return }
         let key = Settings.geminiApiKey
         guard !key.isEmpty, online else { return }
         let now = CACurrentMediaTime()
         guard now - lastSceneAt >= Self.sceneInterval, blockedUntil <= now else { return }
-        guard let image = frame() else { return }
 
         lastSceneAt = now
         sceneBusy = true
+        sceneGrabID += 1
+        let grabID = sceneGrabID
+        requestFrame { [weak self] image in
+            DispatchQueue.main.async { self?.sceneFrameArrived(image, grabID: grabID, key: key) }
+        }
+    }
+
+    private func sceneFrameArrived(_ image: CGImage?, grabID: Int, key: String) {
+        guard grabID == sceneGrabID, sceneBusy, !sceneQueued else { return }
+        guard let image else {
+            sceneBusy = false
+            lastSceneAt = CACurrentMediaTime() - Self.sceneInterval + 0.5
+            return
+        }
+        sceneQueued = true
         let model = Settings.geminiModel
         let client = self.client
         enqueue(Job(priority: 1, work: { [weak self] in
-            let items = try await IntelService.queryScene(client: client, key: key, model: model, frame: image, mask: plateRects)
+            let items = try await IntelService.queryScene(client: client, key: key, model: model, frame: image, mask: [])
             await MainActor.run { self?.applyScene(items) }
         }, onFail: { [weak self] in
             self?.sceneBusy = false
+            self?.sceneQueued = false
         }))
     }
 
@@ -277,6 +296,7 @@ final class IntelService: ObservableObject {
 
     private func applyScene(_ items: [SceneItem]) {
         sceneBusy = false
+        sceneQueued = false
         let now = CACurrentMediaTime()
         var result: [SceneCallout] = []
         for item in items.prefix(4) {
@@ -545,6 +565,8 @@ final class IntelService: ObservableObject {
 
     private func tick() {
         let now = CACurrentMediaTime()
+        // The camera never answered the frame request: give up and try again later.
+        if sceneBusy, !sceneQueued, now - lastSceneAt > 2 { sceneBusy = false }
         if callouts.contains(where: { $0.expires <= now }) {
             callouts = callouts.filter { $0.expires > now }
         }
