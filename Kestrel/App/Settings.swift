@@ -1,0 +1,103 @@
+import Foundation
+
+/// UserDefaults keys. Use these with `@AppStorage`.
+/// Note: the Gemini API key lives in UserDefaults (not the Keychain). That is acceptable for a
+/// sideloaded personal app, but do not ship this as is.
+enum SettingsKey {
+    static let geminiApiKey = "geminiApiKey"
+    static let geminiModel = "geminiModel"
+    static let unitName = "unitName"
+    static let watchlist = "watchlist"
+    static let intelEnabled = "intelEnabled"
+    static let sceneCalloutsEnabled = "sceneCalloutsEnabled"
+    static let showPlates = "showPlates"
+    static let detectorModel = "detectorModel"
+    static let units = "units"
+}
+
+struct WatchItem: Codable, Identifiable, Equatable {
+    var id = UUID()
+    /// Free text, for example "silver C6 Corvette".
+    var description: String
+    /// Optional short tag shown on the HUD, for example "PROBABLYROADLEGAL".
+    var label: String = ""
+}
+
+enum Settings {
+    static let defaultGeminiModel = "gemini-3.5-flash-lite"
+    static let geminiModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    static let defaultUnitName = "MOBILE UNIT 0117"
+
+    private static var defaults: UserDefaults { .standard }
+
+    private static func bool(_ key: String, default value: Bool) -> Bool {
+        defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
+    }
+
+    static var geminiApiKey: String {
+        get { (defaults.string(forKey: SettingsKey.geminiApiKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        set { defaults.set(newValue, forKey: SettingsKey.geminiApiKey) }
+    }
+
+    static var geminiModel: String {
+        get {
+            let value = defaults.string(forKey: SettingsKey.geminiModel) ?? ""
+            return value.isEmpty ? defaultGeminiModel : value
+        }
+        set { defaults.set(newValue, forKey: SettingsKey.geminiModel) }
+    }
+
+    static var unitName: String {
+        get {
+            let value = defaults.string(forKey: SettingsKey.unitName) ?? ""
+            return value.isEmpty ? defaultUnitName : value
+        }
+        set { defaults.set(newValue, forKey: SettingsKey.unitName) }
+    }
+
+    static var intelEnabled: Bool {
+        get { bool(SettingsKey.intelEnabled, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.intelEnabled) }
+    }
+
+    static var sceneCalloutsEnabled: Bool {
+        get { bool(SettingsKey.sceneCalloutsEnabled, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.sceneCalloutsEnabled) }
+    }
+
+    static var showPlates: Bool {
+        get { bool(SettingsKey.showPlates, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.showPlates) }
+    }
+
+    /// "n" or "s".
+    static var detectorModel: String {
+        get { defaults.string(forKey: SettingsKey.detectorModel) ?? "n" }
+        set { defaults.set(newValue, forKey: SettingsKey.detectorModel) }
+    }
+
+    /// "imperial" or "metric".
+    static var units: String {
+        get { defaults.string(forKey: SettingsKey.units) ?? "imperial" }
+        set { defaults.set(newValue, forKey: SettingsKey.units) }
+    }
+
+    static var isMetric: Bool { units == "metric" }
+
+    static var watchlist: [WatchItem] {
+        get { decodeWatchlist(defaults.string(forKey: SettingsKey.watchlist) ?? "") }
+        set { defaults.set(encodeWatchlist(newValue), forKey: SettingsKey.watchlist) }
+    }
+
+    /// The watchlist is stored as a JSON string so it works with `@AppStorage`.
+    static func decodeWatchlist(_ json: String) -> [WatchItem] {
+        guard let data = json.data(using: .utf8), !data.isEmpty,
+              let items = try? JSONDecoder().decode([WatchItem].self, from: data) else { return [] }
+        return items
+    }
+
+    static func encodeWatchlist(_ items: [WatchItem]) -> String {
+        guard let data = try? JSONEncoder().encode(items), let text = String(data: data, encoding: .utf8) else { return "[]" }
+        return text
+    }
+}
