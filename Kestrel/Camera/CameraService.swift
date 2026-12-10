@@ -297,17 +297,19 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             \.videoRotationAngleForHorizonLevelPreview,
             options: [.initial, .new]
         ) { [weak self] coordinator, _ in
-            let angle = coordinator.videoRotationAngleForHorizonLevelPreview
-            DispatchQueue.main.async { self?.applyRotation(angle) }
+            let preview = coordinator.videoRotationAngleForHorizonLevelPreview
+            let capture = coordinator.videoRotationAngleForHorizonLevelCapture
+            DispatchQueue.main.async { self?.applyRotation(preview: preview, capture: capture) }
         }
     }
 
-    private func applyRotation(_ angle: CGFloat) {
-        if let connection = previewLayer?.connection, connection.isVideoRotationAngleSupported(angle) {
-            connection.videoRotationAngle = angle
+    private func applyRotation(preview: CGFloat, capture: CGFloat) {
+        if let connection = previewLayer?.connection, connection.isVideoRotationAngleSupported(preview) {
+            connection.videoRotationAngle = preview
         }
-        if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(angle) {
-            connection.videoRotationAngle = angle
+        // The frames we analyse are upright in the capture sense, so use the capture angle for them.
+        if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(capture) {
+            connection.videoRotationAngle = capture
         }
     }
 
