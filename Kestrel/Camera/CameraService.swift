@@ -187,7 +187,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
         onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
         lastInfo = "1080P\(fps)"
-        onInfo?("1080P\(fps)")
+        announceFormat(fps)
         startStatsTimer(device)
         DispatchQueue.main.async { [self] in
             self.device = device
@@ -242,7 +242,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
         onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
         lastInfo = "1080P\(fps)"
-        onInfo?("1080P\(fps)")
+        announceFormat(fps)
         // A new format resets the exposure cap.
         statsQueue.async { [self] in shutterCapped = false }
         startStatsTimer(device)
@@ -252,6 +252,12 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             rotationCoordinator = nil
             setupRotationIfReady()
         }
+    }
+
+    /// Session queue. Reports the format in use, and says so on the HUD when the camera cannot reach the profile's rate.
+    private func announceFormat(_ fps: Int) {
+        onInfo?("1080P\(fps)")
+        if fps < requestedFPS { onError?("CAMERA: \(requestedFPS) FPS NOT AVAILABLE, USING \(fps)") }
     }
 
     /// Session queue. The profile changed: move the camera to its frame rate (same lens, usually a new format).
@@ -264,7 +270,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             let fps = selectFormat(device, target: target)
             onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
             lastInfo = "1080P\(fps)"
-            onInfo?("1080P\(fps)")
+            announceFormat(fps)
             // A new format resets the exposure cap.
             statsQueue.async { [self] in shutterCapped = false }
         }

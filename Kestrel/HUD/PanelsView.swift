@@ -279,7 +279,8 @@ struct FooterView: View {
                     HUDStyle.text(cmc, size: HUDStyle.sizeTiny, colour: HUDStyle.amber)
                 }
                 if Settings.trackerDebug || Settings.perfDebug {
-                    HUDStyle.text(PerfStats.shared.line(fps: model.fps, thermal: ProcessInfo.processInfo.thermalState),
+                    HUDStyle.text(PerfStats.shared.line(profile: Settings.perfProfile.title, mode: model.pipelineMode,
+                                                        fps: model.fps, thermal: ProcessInfo.processInfo.thermalState),
                                   size: HUDStyle.sizeTiny, colour: HUDStyle.amber)
                 }
                 if let status = model.plateStatus {

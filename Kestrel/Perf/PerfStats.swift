@@ -111,10 +111,10 @@ final class PerfStats {
         return samples[i] > 0 ? average[i] : fallback
     }
 
-    /// `PRF 45FPS DET 10.4 PLT 2.1 LCK 1.8 MOT 0.6 TRK 0.3 CLS 9.7 PRT 1.1 HUD 3.2 THERM NOM`. Stages that have not
+    /// `PRF BALANCED DET S 45HZ CAM 45FPS DET 10.4 PLT 2.1 LCK 1.8 MOT 0.6 TRK 0.3 CLS 9.7 PRT 1.1 HUD 3.2 THERM NOM`. Stages that have not
     /// run for 4 s (no lock, no classifier model, no reranker yet) are left out.
-    func line(fps: Double, thermal: ProcessInfo.ThermalState) -> String {
-        var parts = ["PRF \(Int(fps.rounded()))FPS"]
+    func line(profile: String, mode: String, fps: Double, thermal: ProcessInfo.ThermalState) -> String {
+        var parts = ["PRF \(profile) \(mode) CAM \(Int(fps.rounded()))FPS"]
         for stage in PerfStage.allCases {
             if let ms = recent(stage) {
                 parts.append("\(stage.tag) \(String(format: "%.1f", ms))")

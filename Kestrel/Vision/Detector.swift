@@ -10,6 +10,9 @@ final class Detector {
     private(set) var loadError: String?
     /// False for the benchmark's detector, so it does not drive the scheduler's frame clock.
     var reportsToScheduler = true
+    /// Called (on the detector queue) once when 5 inferences in a row fail, with the error text.
+    var onError: ((String) -> Void)?
+    private var failures = 0
 
     /// Lowest confidence the model reports. The tracker decides what to do with weak detections.
     static let minConfidence = 0.1
@@ -68,15 +71,21 @@ final class Detector {
             if reportsToScheduler { ANEScheduler.shared.detectorBegan() }
             let token = PerfStats.shared.begin(.detector)
             let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
-            var failed = false
+            var failure: String?
             do {
                 try handler.perform([request])
             } catch {
-                failed = true
+                failure = error.localizedDescription
             }
             let ms = PerfStats.shared.end(token)
             if reportsToScheduler { ANEScheduler.shared.detectorEnded() }
-            if failed { return }
+            if let failure {
+                // A model that loads but cannot run would otherwise just freeze the boxes.
+                failures += 1
+                if failures == 5 { onError?(failure) }
+                return
+            }
+            failures = 0
 
             let observations = (request.results as? [VNRecognizedObjectObservation]) ?? []
             let detections = observations.compactMap { obs -> Detection? in

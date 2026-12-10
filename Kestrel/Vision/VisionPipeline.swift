@@ -58,6 +58,8 @@ final class VisionPipeline {
     private var detCredit = 1.0
     private var frameCounter = 0
     private var bench: BenchRun?
+    /// A model that failed to load or run. Not tried again until the profile or its model setting changes.
+    private var failedChoice: DetectorChoice?
 
     /// Single-target lock. Runs on every camera frame, independent of the detector rate.
     let targetLock = TargetLock()
@@ -90,6 +92,7 @@ final class VisionPipeline {
             first.onFrame = { [weak self] result, buffer, time in
                 self?.handle(result, buffer, time)
             }
+            first.onError = { [weak self] message in self?.reportRunFailure(wanted, message) }
             self.lock.lock()
             self.detector = first
             self._loadError = first.loadError
@@ -221,7 +224,9 @@ final class VisionPipeline {
             adaptive = AdaptiveRate(fps: wantedProfile.cameraFPS)
             inputInterval = 1.0 / Double(wantedProfile.cameraFPS)
             detCredit = 1
+            failedChoice = nil
         }
+        if m != wantsM { failedChoice = nil }
         wantsM = m
         let state = thermal
         lock.unlock()
@@ -236,7 +241,7 @@ final class VisionPipeline {
     private func reloadModelIfNeeded() {
         lock.lock()
         let wanted = profile.detector(thermal: thermal, wantsM: wantsM)
-        if wanted == choice || wanted == requested {
+        if wanted == choice || wanted == requested || wanted == failedChoice {
             lock.unlock()
             return
         }
@@ -248,22 +253,43 @@ final class VisionPipeline {
             guard let self else { return }
             self.lock.lock()
             var installed = false
+            var failure: String?
             if fresh.loadError == nil && self.requested == wanted {
                 fresh.onFrame = { [weak self] result, buffer, time in
                     self?.handle(result, buffer, time)
                 }
+                fresh.onError = { [weak self] message in self?.reportRunFailure(wanted, message) }
                 self.detector?.onFrame = nil
                 self.detector = fresh
                 self.choice = wanted
+                self.failedChoice = nil
                 self._loadError = nil
                 installed = true
             } else {
+                // Keep the old detector running, but say so: the settings picker already shows the new choice.
+                if fresh.loadError != nil {
+                    failure = "MODEL SWITCH FAILED // \(wanted.title) // \(fresh.loadError ?? "")"
+                    self.failedChoice = wanted
+                    self._loadError = failure
+                }
                 self.requested = self.choice
             }
             let handler = self.loadHandler
             self.lock.unlock()
             if installed { handler?(nil) }
+            if let failure { handler?(failure) }
         }
+    }
+
+    /// The loaded model throws on every frame. Detector queue.
+    private func reportRunFailure(_ model: DetectorChoice, _ message: String) {
+        let text = "MODEL RUN FAILED // \(model.title) // \(message)"
+        lock.lock()
+        failedChoice = model
+        _loadError = text
+        let handler = loadHandler
+        lock.unlock()
+        handler?(text)
     }
 
     // MARK: Frame handling
@@ -349,7 +375,7 @@ final class VisionPipeline {
         targetLock.fuse(tracks: tracker.confirmedTracks, detections: result.detections, time: time)
 
         let hz = profile.detectHz(thermal: thermal, adaptiveHalved: reduced)
-        var mode = "DET \(hz)HZ \(model.letter)"
+        var mode = "DET \(model.letter) \(hz)HZ"
         if profile.isHot(thermal) {
             mode += " THERMAL"
         } else if reduced {
