@@ -33,6 +33,7 @@ targets:
         UILaunchScreen: {}
         UIStatusBarHidden: true
         UIRequiresFullScreen: true
+        CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
