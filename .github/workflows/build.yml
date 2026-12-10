@@ -3,11 +3,16 @@ name: build
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: false
+  group: build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   models:
@@ -49,11 +54,12 @@ jobs:
           if-no-files-found: error
 
   build:
+    name: build
     needs: models
     # Xcode 27 image: the iOS 27 SDK is needed for the on-device model fallback (Foundation Models image input).
     runs-on: xcode-27
     permissions:
-      contents: write
+      contents: ${{ github.event_name == 'push' && 'write' || 'read' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -135,7 +141,7 @@ jobs:
           path: Kestrel.ipa
 
       - name: Publish rolling release
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
