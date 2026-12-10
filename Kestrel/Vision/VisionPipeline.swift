@@ -348,6 +348,12 @@ final class VisionPipeline {
             } else {
                 s.knownPlateRels.append(rel)
                 if s.knownPlateRels.count > 3 { s.knownPlateRels.removeFirst() }
+                // A crop made before this plate was known still shows it. Drop it until it is redrawn with the mask,
+                // so it cannot be shown or sent anywhere. The version bump makes the HUD drop its copy too.
+                if s.track.bestCrop?.plateMasked == false {
+                    s.track.bestCrop?.image = nil
+                    s.track.bestCrop?.version += 1
+                }
             }
 
             s.plateHits += 1
