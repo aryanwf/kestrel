@@ -9,6 +9,8 @@ struct HeaderView: View {
 
     @EnvironmentObject var context: ContextModel
     @EnvironmentObject var intel: IntelService
+    @EnvironmentObject var recorder: ScreenRecorder
+    @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
     @AppStorage(SettingsKey.unitName) private var unitName = Settings.defaultUnitName
     @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
 
@@ -96,7 +98,7 @@ struct HeaderView: View {
                         .fill(HUDStyle.red)
                         .frame(width: 7, height: 7)
                         .opacity(blink ? 1 : 0.15)
-                    HUDStyle.text("REC // LIVE", size: HUDStyle.sizeTitle, weight: .bold)
+                    HUDStyle.text(recLabel(at: timeline.date), size: HUDStyle.sizeTitle, weight: .bold)
                 }
                 if landscape {
                     HUDStyle.text("VEH \(Format.pad(t.veh))  PLATES \(Format.pad(t.plates))  SIG \(Format.pad(t.sig))  PED \(Format.pad(t.ped))")
@@ -108,6 +110,12 @@ struct HeaderView: View {
             .lineLimit(1)
         }
         .allowsHitTesting(false)
+    }
+
+    private func recLabel(at date: Date) -> String {
+        guard recorder.isRecording, let start = recorder.startDate else { return "REC // LIVE" }
+        let s = max(0, Int(date.timeIntervalSince(start)))
+        return String(format: "REC // RECORDING %02d:%02d", s / 60, s % 60)
     }
 
     private var watchlistLine: some View {
@@ -134,6 +142,22 @@ struct HeaderView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .allowsHitTesting(false)
+            let hidden = cleanRecording && recorder.isRecording
+            if let message = recorder.message {
+                HUDStyle.text(message, size: HUDStyle.sizeSmall, weight: .semibold, colour: HUDStyle.amber)
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+            }
+            // Hidden buttons stay in place so the REC button can still stop a clean recording.
+            Button(action: { recorder.toggle() }) {
+                Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(recorder.isRecording ? HUDStyle.red : HUDStyle.fg)
+                    .frame(width: 32, height: 28)
+                    .background(HUDStyle.panel)
+                    .overlay(Rectangle().stroke(HUDStyle.hairline, lineWidth: HUDStyle.line))
+                    .opacity(hidden ? 0 : 1)
+            }
             Button(action: onSettings) {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 14, weight: .semibold))
@@ -141,7 +165,9 @@ struct HeaderView: View {
                     .frame(width: 32, height: 28)
                     .background(HUDStyle.panel)
                     .overlay(Rectangle().stroke(HUDStyle.hairline, lineWidth: HUDStyle.line))
+                    .opacity(hidden ? 0 : 1)
             }
+            .allowsHitTesting(!hidden)
         }
     }
 }

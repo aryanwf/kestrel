@@ -13,6 +13,8 @@ enum SettingsKey {
     static let detectorModel = "detectorModel"
     static let units = "units"
     static let cameraLens = "cameraLens"
+    static let cleanRecording = "cleanRecording"
+    static let recordMic = "recordMic"
 }
 
 struct WatchItem: Codable, Identifiable, Equatable {
@@ -112,6 +114,18 @@ enum Settings {
     static var cameraLens: String {
         get { defaults.string(forKey: SettingsKey.cameraLens) ?? "wide" }
         set { defaults.set(newValue, forKey: SettingsKey.cameraLens) }
+    }
+
+    /// Hide the gear and REC buttons while recording.
+    static var cleanRecording: Bool {
+        get { bool(SettingsKey.cleanRecording, default: false) }
+        set { defaults.set(newValue, forKey: SettingsKey.cleanRecording) }
+    }
+
+    /// Record microphone audio with the screen. Off by default.
+    static var recordMic: Bool {
+        get { bool(SettingsKey.recordMic, default: false) }
+        set { defaults.set(newValue, forKey: SettingsKey.recordMic) }
     }
 
     static var isMetric: Bool { units == "metric" }

@@ -28,6 +28,8 @@ targets:
         CFBundleDisplayName: Kestrel
         NSCameraUsageDescription: Kestrel uses the camera to detect objects around you.
         NSLocationWhenInUseUsageDescription: Kestrel shows your position and speed on the HUD.
+        NSMicrophoneUsageDescription: Kestrel records your voice with screen recordings only when you turn the microphone on in Settings.
+        NSPhotoLibraryAddUsageDescription: Kestrel saves your screen recordings to Photos.
         UILaunchScreen: {}
         UIStatusBarHidden: true
         UIRequiresFullScreen: true

@@ -37,6 +37,7 @@ final class AppModel: ObservableObject {
     let context = ContextModel()
     let intel = IntelService()
     let pipeline = VisionPipeline()
+    let recorder = ScreenRecorder()
 
     private var started = false
     private var detCount = 0

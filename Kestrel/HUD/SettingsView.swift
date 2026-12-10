@@ -12,6 +12,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.detectorModel) private var detectorModel = "n"
     @AppStorage(SettingsKey.units) private var units = "imperial"
     @AppStorage(SettingsKey.cameraLens) private var cameraLens = "wide"
+    @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
+    @AppStorage(SettingsKey.recordMic) private var recordMic = false
     @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
 
     @State private var watchlist: [WatchItem] = []
@@ -95,6 +97,16 @@ struct SettingsView: View {
                     Text("SESSION LOG // \(logCount) TRACKS")
                 } footer: {
                     Text("Per-track summaries only. No plate text, no images.")
+                        .font(small)
+                }
+
+                Section {
+                    Toggle("CLEAN RECORDING", isOn: $cleanRecording)
+                    Toggle("RECORD MICROPHONE", isOn: $recordMic)
+                } header: {
+                    Text("RECORDING")
+                } footer: {
+                    Text("Clean hides the gear and REC buttons while recording; tap where REC was to stop. Press REC on the HUD to start; when you stop, iOS lets you save the clip to Photos.")
                         .font(small)
                 }
 
