@@ -22,6 +22,7 @@ final class AppModel: ObservableObject {
 
     let camera = CameraService()
     let detector = Detector()
+    let context = ContextModel()
 
     private var started = false
     private var detCount = 0
@@ -50,6 +51,7 @@ final class AppModel: ObservableObject {
         detector.onResult = { [weak self] result in
             DispatchQueue.main.async { self?.handle(result) }
         }
+        context.start(camera: camera)
         camera.start()
     }
 

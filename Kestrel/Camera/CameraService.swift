@@ -10,6 +10,10 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     var onFPS: ((Double) -> Void)?
     var onInfo: ((String) -> Void)?
     var onError: ((String) -> Void)?
+    /// Called on a utility queue about 4 times per second.
+    var onStats: ((CameraStats) -> Void)?
+    private let statsQueue = DispatchQueue(label: "kestrel.camera.stats", qos: .utility)
+    private var statsTimer: DispatchSourceTimer?
 
     private let sessionQueue = DispatchQueue(label: "kestrel.camera.session")
     private let frameQueue = DispatchQueue(label: "kestrel.camera.frames", qos: .userInteractive)
@@ -98,6 +102,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
 
         onInfo?("1080P\(fps)")
+        startStatsTimer(device)
         DispatchQueue.main.async { [self] in
             self.device = device
             setupRotationIfReady()
@@ -130,6 +135,19 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             }
         }
         return 30
+    }
+
+    // MARK: Stats (utility queue, 4 Hz)
+
+    private func startStatsTimer(_ device: AVCaptureDevice) {
+        statsTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: statsQueue)
+        timer.schedule(deadline: .now() + 0.5, repeating: 0.25)
+        timer.setEventHandler { [weak self] in
+            self?.onStats?(CameraStats.sample(device))
+        }
+        statsTimer = timer
+        timer.resume()
     }
 
     // MARK: Preview + rotation (main thread)

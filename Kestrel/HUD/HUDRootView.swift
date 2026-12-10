@@ -21,6 +21,7 @@ struct HUDRootView: View {
                     .padding(24)
             }
         }
+        .overlay(alignment: .topLeading) { ContextHeader() }
         .overlay(alignment: .bottom) { footer }
     }
 
