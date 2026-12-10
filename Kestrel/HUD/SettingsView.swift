@@ -1,0 +1,131 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    @AppStorage(SettingsKey.geminiApiKey) private var apiKey = ""
+    @AppStorage(SettingsKey.geminiModel) private var geminiModel = Settings.defaultGeminiModel
+    @AppStorage(SettingsKey.unitName) private var unitName = Settings.defaultUnitName
+    @AppStorage(SettingsKey.intelEnabled) private var intelEnabled = true
+    @AppStorage(SettingsKey.sceneCalloutsEnabled) private var sceneCallouts = true
+    @AppStorage(SettingsKey.showPlates) private var showPlates = true
+    @AppStorage(SettingsKey.detectorModel) private var detectorModel = "n"
+    @AppStorage(SettingsKey.units) private var units = "imperial"
+    @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
+
+    @State private var watchlist: [WatchItem] = []
+    @State private var testResult: String?
+    @State private var testing = false
+
+    private let mono = Font.system(size: 13, weight: .semibold, design: .monospaced)
+    private let small = Font.system(size: 11, weight: .regular, design: .monospaced)
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("INTEL ENABLED", isOn: $intelEnabled)
+                    Toggle("SCENE CALLOUTS", isOn: $sceneCallouts)
+                    SecureField("GEMINI API KEY", text: $apiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Picker("MODEL", selection: $geminiModel) {
+                        ForEach(modelOptions, id: \.self) { Text($0).tag($0) }
+                    }
+                    HStack {
+                        Button(testing ? "TESTING..." : "TEST KEY") { testKey() }
+                            .disabled(testing || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Spacer()
+                        if let testResult {
+                            Text(testResult)
+                                .foregroundColor(testResult == "OK" ? .green : .red)
+                                .lineLimit(2)
+                        }
+                    }
+                } header: {
+                    Text("INTEL // GEMINI")
+                } footer: {
+                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plates are always masked before upload.")
+                        .font(small)
+                }
+
+                Section {
+                    ForEach($watchlist) { $item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            TextField("DESCRIPTION, E.G. SILVER C6 CORVETTE", text: $item.description)
+                            TextField("LABEL (OPTIONAL)", text: $item.label)
+                                .textInputAutocapitalization(.characters)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .onDelete { watchlist.remove(atOffsets: $0) }
+                    Button("+ ADD WATCHLIST ENTRY") { watchlist.append(WatchItem(description: "")) }
+                } header: {
+                    Text("WATCHLIST")
+                } footer: {
+                    Text("A match becomes the red TARGET. Tap a vehicle box to lock it by hand.")
+                        .font(small)
+                }
+
+                Section("HUD") {
+                    TextField("UNIT NAME", text: $unitName)
+                        .textInputAutocapitalization(.characters)
+                    Toggle("SHOW PLATES", isOn: $showPlates)
+                    Picker("UNITS", selection: $units) {
+                        Text("IMPERIAL").tag("imperial")
+                        Text("METRIC").tag("metric")
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section {
+                    Picker("DETECTOR", selection: $detectorModel) {
+                        Text("N // FAST").tag("n")
+                        Text("S // QUALITY").tag("s")
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("DETECTOR")
+                } footer: {
+                    Text("Takes effect on next launch.")
+                        .font(small)
+                }
+            }
+            .font(mono)
+            .scrollContentBackground(.hidden)
+            .background(Color.black)
+            .listRowBackground(Color(white: 0.1))
+            .tint(HUDStyle.amber)
+            .navigationTitle("KESTREL // SETTINGS")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("DONE") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { watchlist = Settings.decodeWatchlist(watchlistJSON) }
+        .onChange(of: watchlist) { _, items in
+            watchlistJSON = Settings.encodeWatchlist(items)
+        }
+    }
+
+    private var modelOptions: [String] {
+        Settings.geminiModels.contains(geminiModel) ? Settings.geminiModels : Settings.geminiModels + [geminiModel]
+    }
+
+    private func testKey() {
+        testing = true
+        testResult = nil
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = geminiModel
+        Task {
+            let result = await GeminiClient(timeout: 10).testKey(apiKey: key, model: model)
+            await MainActor.run {
+                testResult = result
+                testing = false
+            }
+        }
+    }
+}
