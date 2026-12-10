@@ -48,12 +48,12 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Picker("MODEL", selection: $geminiModel) {
-                        ForEach(modelOptions, id: \.self) { Text($0).tag($0) }
+                        ForEach(modelOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
                     }
                     Toggle("ESCALATE UNSURE CARS", isOn: $escalationEnabled)
                     if escalationEnabled {
                         Picker("ESCALATION MODEL", selection: $escalationModel) {
-                            ForEach(escalationOptions, id: \.self) { Text($0).tag($0) }
+                            ForEach(escalationOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
                         }
                     }
                     HStack {
@@ -69,7 +69,7 @@ struct SettingsView: View {
                 } header: {
                     Text("INTEL // GEMINI")
                 } footer: {
-                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plate text is never requested. Host vehicle mode sends a camera frame every few seconds to identify the car you are sitting in. Each car is first identified with MODEL from up to 2 views; unsure, locked or watchlist cars are asked again with the escalation model (up to 3 calls per car). Gemini 4 models need a paid key.")
+                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plate text is never requested. Host vehicle mode sends a camera frame every few seconds to identify the car you are sitting in. Each car is first identified with MODEL from up to 2 views; unsure, locked or watchlist cars are asked again with the escalation model (up to 3 calls per car). gemini-4-neon needs a paid key.")
                         .font(small)
                 }
 

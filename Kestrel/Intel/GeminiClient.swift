@@ -199,9 +199,18 @@ struct GeminiClient {
         self.timeout = timeout
     }
 
-    /// Thinking effort: Flash-Lite models accept "minimal"; 3.8 Flash does not, so use "low".
-    static func thinkingLevel(for model: String) -> String {
-        model.contains("lite") ? "minimal" : "low"
+    static func isLite(_ model: String) -> Bool { model.lowercased().contains("lite") }
+
+    /// Thinking effort that the model accepts. Only Flash-Lite takes "minimal"; 3.8 Flash and the Gemini 4 models
+    /// reject it, so they get "low" at the least. The level is always sent explicitly (Gemini 4 defaults to high,
+    /// which burns output tokens). "xhigh" is never sent.
+    static func thinkingLevel(for model: String, requested: String? = nil) -> String {
+        let level = (requested ?? (isLite(model) ? "minimal" : "low")).lowercased()
+        switch level {
+        case "minimal": return isLite(model) ? "minimal" : "low"
+        case "low", "medium", "high": return level
+        default: return "low"
+        }
     }
 
     /// Sends one request and returns the model's text (JSON text when a schema is given).
@@ -244,7 +253,7 @@ struct GeminiClient {
                 maxOutputTokens: maxOutputTokens,
                 responseMimeType: schema == nil ? nil : "application/json",
                 responseSchema: schema,
-                thinkingConfig: .init(thinkingLevel: thinkingLevel ?? Self.thinkingLevel(for: model))
+                thinkingConfig: .init(thinkingLevel: Self.thinkingLevel(for: model, requested: thinkingLevel))
             )
         )
         if let system { body.systemInstruction = .init(parts: [.init(text: system, inlineData: nil)]) }

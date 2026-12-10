@@ -47,6 +47,13 @@ enum Settings {
     static let escalationModels = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-3.6-flash"]
     static let defaultUnitName = "MOBILE UNIT 0117"
 
+    /// Models that only work with a paid key.
+    static let paidOnlyModels: Set<String> = ["gemini-4-neon"]
+
+    static func modelLabel(_ model: String) -> String {
+        paidOnlyModels.contains(model) ? model + " (PAID ONLY)" : model
+    }
+
     private static var defaults: UserDefaults { .standard }
 
     private static func bool(_ key: String, default value: Bool) -> Bool {
