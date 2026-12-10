@@ -76,8 +76,8 @@ struct SubjectPanel: View {
                           size: HUDStyle.sizeSmall, weight: .bold, colour: HUDStyle.red)
             HStack(alignment: .top, spacing: 8) {
                 CropThumb(image: track?.bestCrop?.image, aspect: 1.35, stroke: HUDStyle.red)
-                    .frame(width: landscape ? 84 : 100)
-                VStack(alignment: .leading, spacing: 2) {
+                    .frame(width: landscape ? 72 : 100)
+                VStack(alignment: .leading, spacing: landscape ? 1 : 2) {
                     if target.manual {
                         row("TRACK", target.trackID)
                     } else {
@@ -137,7 +137,7 @@ struct RecentReadsPanel: View {
 
     private func cell(_ entry: ReadEntry?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            CropThumb(image: entry?.image, aspect: 1.5, stroke: Color.white.opacity(0.55))
+            CropThumb(image: entry?.image, aspect: landscape ? 1.9 : 1.5, stroke: Color.white.opacity(0.55))
             HUDStyle.text(entry.map { "READ \(Format.pad($0.number, 4)) // \($0.time)" } ?? "READ ---- // --:--:--",
                           size: HUDStyle.sizeTiny, weight: .semibold, colour: entry == nil ? HUDStyle.fgFaint : HUDStyle.fg)
                 .lineLimit(1)
