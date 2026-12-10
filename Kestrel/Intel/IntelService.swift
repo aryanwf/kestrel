@@ -671,6 +671,8 @@ final class IntelService: ObservableObject {
                 retry = true
             case .noKey:
                 lastError = "INTEL // NO KEY"
+            case .formatError:
+                lastError = "INTEL // API FORMAT ERROR"
             case .http where gemini.isBadKey:
                 lastError = "INTEL // BAD KEY"
             default:
