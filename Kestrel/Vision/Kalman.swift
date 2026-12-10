@@ -43,9 +43,9 @@ struct KalmanAxis {
 /// Noise scales with the box size, so small far-away boxes are as smooth as big close ones.
 struct BoxKalman {
     /// Measurement noise as a fraction of the box size.
-    static let measurementSigma = 0.05
+    static let measurementSigma = 0.04
     /// Acceleration noise for the centre and for the size, in box sizes per second squared.
-    static let centreAccel = 3.0
+    static let centreAccel = 6.0
     static let sizeAccel = 1.5
     static let minSize = 0.003
 
