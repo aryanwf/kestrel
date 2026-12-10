@@ -1,0 +1,116 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache exported models
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: models-out
+          key: models-${{ hashFiles('scripts/export_models.py', 'scripts/requirements.txt') }}
+
+      - uses: actions/setup-python@v5
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Install dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -r scripts/requirements.txt
+
+      - name: Export Core ML models
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python scripts/export_models.py
+
+      - name: List models
+        run: ls -la models-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: models-out
+          path: models-out
+          if-no-files-found: error
+
+  build:
+    needs: models
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v beta | sort -V | tail -1)
+          [ -n "$XC" ] || XC=/Applications/Xcode.app
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: models-out
+          path: models-out
+
+      - name: Compile Core ML models
+        run: |
+          mkdir -p Models
+          for pkg in models-out/*.mlpackage; do
+            xcrun coremlcompiler compile "$pkg" Models/
+          done
+          ls -la Models
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Kestrel.xcodeproj -scheme Kestrel -sdk iphoneos \
+            -configuration Release -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log | tail -n 80
+
+      - name: Package IPA
+        run: |
+          rm -rf Payload Kestrel.ipa
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Kestrel.app Payload/
+          ls Payload/Kestrel.app/Models
+          zip -qry Kestrel.ipa Payload
+          ls -lh Kestrel.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kestrel-ipa
+          path: Kestrel.ipa
+
+      - name: Publish rolling release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Kestrel.ipa \
+            --title "Kestrel (latest build)" \
+            --notes "Unsigned IPA built from ${GITHUB_SHA::7}. Install with Sideloadly." \
+            --target "$GITHUB_SHA"
