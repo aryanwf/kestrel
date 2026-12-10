@@ -49,7 +49,7 @@ struct OverlayLayer: View {
     @State private var cache = OverlayCache()
 
     var body: some View {
-        TimelineView(.animation) { _ in
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { _ in
             let now = CACurrentMediaTime()
             Canvas { context, size in
                 draw(&context, size: size, now: now)
