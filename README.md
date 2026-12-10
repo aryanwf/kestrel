@@ -38,6 +38,38 @@ Make and model ID, the watchlist and scene callouts use the Gemini API (optional
 2. In Kestrel tap the gear (top right), paste it into **GEMINI API KEY** and press **TEST KEY**.
 
 The key is kept in the app's UserDefaults on the phone (fine for a sideloaded personal app). Plates are shown as detected boxes (`PLATE 0.82`); plate text is never read or requested. The **MASK PLATES** setting (off by default) blacks out the plate box and vehicle crops.
+
+## Gemini free tier
+
+Settings > Intel has an **API TIER** switch, **FREE** by default. On FREE the app budgets its Gemini calls so a drive does not burn the day's quota in minutes.
+
+**Find your limits.** Per-model requests per minute (RPM), per day (RPD) and tokens per minute (TPM) are not published; they are shown only at [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit) (signed in, project of your key). Limits are per project, not per key, and RPD resets at midnight Pacific. Settings > **GEMINI FREE TIER LIMITS** has a button that opens that page; type the numbers into the RPM / RPD / TPM boxes. Blank boxes use cautious defaults: flash-lite 10 RPM / 500 RPD, 3.8-flash and 4-hydrogen 5 RPM / 100 RPD, TPM not enforced.
+
+**Models.** gemini-3.5-flash-lite, gemini-3.8-flash and gemini-4-hydrogen are free. gemini-4-neon is paid only (marked, and hidden on FREE). Thinking is always sent explicitly: `minimal` only to flash-lite, `low` at the least for the others (they reject `minimal`).
+
+**Quota manager.**
+- One token bucket per model at 70% of RPM, one request in flight per model.
+- Daily counters per model (calls and prompt / output / thinking tokens), reset at midnight America/Los_Angeles, shown in Settings > **GEMINI USAGE TODAY** and on the HUD as `FREE 212/500`.
+- On HTTP 429 it waits for the server's `retryDelay`, or 5 s x 2^n (max 60 s) with jitter. A per-day 429 pauses that model until the reset. HTTP 403 `FREE_TIER_VERIFICATION_REQUIRED` shows `INTEL // VERIFY ACCOUNT IN AI STUDIO` (verify your phone number in AI Studio).
+- At zero the HUD shows `INTEL // DAILY QUOTA USED — RESETS HH:MM` (local time) and Gemini calls pause.
+
+**Priority.** One queue, most important first: locked target (vehicle or non-vehicle) > watchlist candidates > new-vehicle first pass > escalations > scene callouts > host vehicle. 20% of each day is kept for the first two. Requests whose track ended, or whose car was confirmed meanwhile, are dropped unsent.
+
+**Features throttle as the day runs down** (share of the relevant model's RPD left):
+
+| Left | What runs |
+| --- | --- |
+| above 50% | everything: first pass (max 1 call per car, up to 8 new cars a minute, best view first, 2 crops, medium image resolution), one escalation per car, scene callouts every 18 s, host vehicle every 12 s (60 s once confirmed; host mode is off by default) |
+| 40-50% | host vehicle off, images drop to low resolution |
+| 30-40% | scene callouts off |
+| 20-30% | escalation off |
+| under 20% | only locked targets and watchlist candidates |
+| 0 | all calls paused until the reset |
+
+When Gemini is throttled the HUD keeps improving IDs on the device: the car classifier (if installed), badge OCR and the Foundation Models fallback run for cars that Gemini cannot take.
+
+PAID keeps the old behaviour (no budget, 2 requests at once) but still sends valid thinking levels and handles 429s. On the free tier Google may use submitted images to improve its products; use PAID if that matters.
+
 ## Features beyond the core HUD
 
 All of these are in **Settings** (gear, top right of the HUD).
