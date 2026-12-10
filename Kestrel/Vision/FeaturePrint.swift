@@ -22,6 +22,7 @@ enum FeaturePrint {
             .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard padded.width > 0.01, padded.height > 0.01 else { return nil }
         let request = VNGenerateImageFeaturePrintRequest()
+        request.revision = VNGenerateImageFeaturePrintRequestRevision2
         request.imageCropAndScaleOption = .scaleFill
         // Vision regions use a bottom-left origin.
         request.regionOfInterest = CGRect(x: padded.minX, y: 1 - padded.maxY, width: padded.width, height: padded.height)
@@ -35,29 +36,29 @@ enum FeaturePrint {
     }
 }
 
-/// Runs feature prints one at a time on a utility queue. A request is refused while one is running, so this never
+/// Runs feature prints one at a time on a utility queue. A request is refused while two are waiting, so this never
 /// piles up work behind the detector.
 final class FeaturePrintService {
     static let shared = FeaturePrintService()
 
     private let queue = DispatchQueue(label: "kestrel.featureprint", qos: .utility)
     private let lock = NSLock()
-    private var busy = false
+    private var pending = 0
 
-    /// Returns false (and never calls `completion`) when busy. `completion` runs on the service queue.
+    /// Returns false (and never calls `completion`) when two jobs are already waiting. `completion` runs on the service queue.
     @discardableResult
     func submit(buffer: CVPixelBuffer, rect: CGRect, completion: @escaping (VNFeaturePrintObservation?) -> Void) -> Bool {
         lock.lock()
-        if busy {
+        if pending >= 2 {
             lock.unlock()
             return false
         }
-        busy = true
+        pending += 1
         lock.unlock()
         queue.async { [self] in
             let result = FeaturePrint.compute(buffer: buffer, rect: rect)
             lock.lock()
-            busy = false
+            pending -= 1
             lock.unlock()
             completion(result)
         }

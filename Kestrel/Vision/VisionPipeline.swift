@@ -238,6 +238,16 @@ final class VisionPipeline {
             s.track.plates.removeAll { time - $0.lastSeen > 0.7 }
         }
 
+        // Appearance embeddings for re-identification: at most two crops per frame, one batch in flight.
+        for job in tracker.nextPrintRequests(max: 2, time: time) {
+            let accepted = FeaturePrintService.shared.submit(buffer: buffer, rect: job.rect) { [weak self] observation in
+                self?.analysisQueue.async {
+                    self?.tracker.receivePrint(id: job.id, observation: observation, time: CACurrentMediaTime())
+                }
+            }
+            if !accepted { tracker.cancelPrint(id: job.id) }
+        }
+
         if detTick % 60 == 0 { gallery.prune(keeping: Set(tracker.states.map { $0.track.id })) }
 
         let plateReady = plateFinder.isAvailable
