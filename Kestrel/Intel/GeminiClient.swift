@@ -96,6 +96,8 @@ enum GeminiError: Error {
     case server(Int)
     case http(Int, String)
     case blocked
+    /// HTTP 400 that rejects the request shape (unknown field or invalid value), not the key.
+    case formatError(String)
     case emptyResponse
     case decoding
 
@@ -114,6 +116,7 @@ enum GeminiError: Error {
         case .server(let code): return "SERVER ERROR \(code)"
         case .http(let code, let message): return message.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(message)"
         case .blocked: return "BLOCKED BY SAFETY FILTER"
+        case .formatError(let message): return "API FORMAT ERROR: \(message)"
         case .emptyResponse: return "EMPTY RESPONSE"
         case .decoding: return "BAD RESPONSE"
         }
@@ -213,15 +216,15 @@ struct GeminiClient {
 
     static func isLite(_ model: String) -> Bool { model.lowercased().contains("lite") }
 
-    /// Thinking effort that the model accepts. Only Flash-Lite takes "minimal"; 3.8 Flash and the Gemini 4 models
+    /// Thinking effort that the model accepts, as the REST enum name (MINIMAL, LOW, MEDIUM, HIGH). Only Flash-Lite takes "minimal"; 3.8 Flash and the Gemini 4 models
     /// reject it, so they get "low" at the least. The level is always sent explicitly (Gemini 4 defaults to high,
     /// which burns output tokens). "xhigh" is never sent.
     static func thinkingLevel(for model: String, requested: String? = nil) -> String {
         let level = (requested ?? (isLite(model) ? "minimal" : "low")).lowercased()
         switch level {
-        case "minimal": return isLite(model) ? "minimal" : "low"
-        case "low", "medium", "high": return level
-        default: return "low"
+        case "minimal": return isLite(model) ? "MINIMAL" : "LOW"
+        case "low", "medium", "high": return level.uppercased()
+        default: return "LOW"
         }
     }
 
@@ -237,6 +240,28 @@ struct GeminiClient {
     ) async throws -> String {
         try await generate(apiKey: apiKey, model: model, system: nil, prompt: prompt, jpegs: jpeg.map { [$0] } ?? [],
                            schema: schema, maxOutputTokens: maxOutputTokens, thinkingLevel: nil, mediaResolution: mediaResolution)
+    }
+
+    /// Features a model rejected with HTTP 400 this session; they are not sent to it again.
+    private enum Feature: String { case media, thinking }
+    private static let disabledLock = NSLock()
+    private static var disabled: Set<String> = []
+    private static func isDisabled(_ feature: Feature, model: String) -> Bool {
+        disabledLock.lock(); defer { disabledLock.unlock() }
+        return disabled.contains("\(model)|\(feature.rawValue)")
+    }
+    private static func disable(_ feature: Feature, model: String) {
+        disabledLock.lock(); defer { disabledLock.unlock() }
+        disabled.insert("\(model)|\(feature.rawValue)")
+    }
+
+    /// Which optional field a 400 message complains about, if any.
+    private static func rejectedFeature(_ error: GeminiError) -> Feature? {
+        guard case .http(400, let message) = error else { return nil }
+        let m = message.lowercased()
+        if m.contains("mediaresolution") || m.contains("media_resolution") { return .media }
+        if m.contains("thinking") { return .thinking }
+        return nil
     }
 
     /// Image token budget per image (280 / 560 / 1120 on Gemini 3 and 4). nil keeps the model default (high).
@@ -275,6 +300,46 @@ struct GeminiClient {
         mediaResolution: String? = nil
     ) async throws -> String {
         guard !apiKey.isEmpty else { throw GeminiError.noKey }
+        var sendMedia = !jpegs.isEmpty && mediaResolution != nil && !Self.isDisabled(.media, model: model)
+        var sendThinking = !Self.isDisabled(.thinking, model: model)
+        var failure: GeminiError?
+        for _ in 0..<3 {
+            do {
+                return try await send(apiKey: apiKey, model: model, system: system, prompt: prompt, jpegs: jpegs, schema: schema,
+                                      maxOutputTokens: maxOutputTokens, thinkingLevel: thinkingLevel,
+                                      mediaResolution: sendMedia ? mediaResolution : nil, sendThinking: sendThinking)
+            } catch let error as GeminiError {
+                guard let feature = Self.rejectedFeature(error) else {
+                    if failure != nil, case .http(400, _) = error { throw GeminiError.formatError(error.summary) }
+                    throw error
+                }
+                switch feature {
+                case .media:
+                    guard sendMedia else { throw GeminiError.formatError(error.summary) }
+                    sendMedia = false
+                case .thinking:
+                    guard sendThinking else { throw GeminiError.formatError(error.summary) }
+                    sendThinking = false
+                }
+                failure = error
+                Self.disable(feature, model: model)
+            }
+        }
+        throw GeminiError.formatError(failure?.summary ?? "")
+    }
+
+    private func send(
+        apiKey: String,
+        model: String,
+        system: String?,
+        prompt: String,
+        jpegs: [Data],
+        schema: JSONValue?,
+        maxOutputTokens: Int,
+        thinkingLevel: String?,
+        mediaResolution: String?,
+        sendThinking: Bool
+    ) async throws -> String {
         guard let url = URL(string: "\(Self.endpoint)/\(model):generateContent") else { throw GeminiError.decoding }
 
         var parts: [GenerateRequest.Part] = []
@@ -290,7 +355,7 @@ struct GeminiClient {
                 maxOutputTokens: maxOutputTokens,
                 responseMimeType: schema == nil ? nil : "application/json",
                 responseSchema: schema,
-                thinkingConfig: .init(thinkingLevel: Self.thinkingLevel(for: model, requested: thinkingLevel)),
+                thinkingConfig: sendThinking ? .init(thinkingLevel: Self.thinkingLevel(for: model, requested: thinkingLevel)) : nil,
                 mediaResolution: jpegs.isEmpty ? nil : mediaResolution
             )
         )
