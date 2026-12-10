@@ -50,6 +50,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         manager.distanceFilter = kCLDistanceFilterNone
         manager.activityType = .automotiveNavigation
+        manager.pausesLocationUpdatesAutomatically = false
         manager.headingFilter = 2
         observeOrientation()
         updateAuthorization(manager.authorizationStatus)
