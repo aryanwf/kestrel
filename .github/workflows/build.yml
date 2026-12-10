@@ -136,8 +136,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest Kestrel.ipa \
-            --title "Kestrel (latest build)" \
-            --notes "Unsigned IPA built from ${GITHUB_SHA::7}. Install with Sideloadly." \
-            --target "$GITHUB_SHA"
+          retry() {
+            for i in 1 2 3 4 5; do
+              "$@" && return 0
+              echo "attempt $i failed: $*"
+              sleep $((i * 10))
+            done
+            return 1
+          }
+          NOTES="Unsigned IPA built from ${GITHUB_SHA::7}. Install with Sideloadly."
+          move_tag() {
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true \
+              || gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA"
+          }
+          publish() {
+            if gh release view latest >/dev/null 2>&1; then
+              move_tag || return 1
+              gh release upload latest Kestrel.ipa --clobber || return 1
+              gh release edit latest --title "Kestrel (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
+            else
+              gh release create latest Kestrel.ipa --title "Kestrel (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
+            fi
+          }
+          retry publish
