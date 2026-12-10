@@ -381,6 +381,9 @@ final class MotionCompensator {
     private var applied = (tx: 0.0, ty: 0.0, s: 0.0)
     private var gainNum = 0.0
     private var gainDen = 0.0
+    /// Same statistics over a window of about six measurements, to catch a gyro that points the wrong way quickly.
+    private var gainNumFast = 0.0
+    private var gainDenFast = 0.0
     private var trusted = true
 
     /// Debug readout.
@@ -450,6 +453,15 @@ final class MotionCompensator {
     }
 
     private func gyroTrustedNow() -> Bool {
+        // Opposite sign or more than 2.5x the predicted motion for the last few measurements: drop the gyro now.
+        if gainDenFast > 120 {
+            let f = gainNumFast / gainDenFast
+            let ok = trusted ? (f > 0.1 && f < 2.5) : (f > 0.4 && f < 1.8)
+            if !ok {
+                gyroGain = f
+                return false
+            }
+        }
         // Not enough evidence yet: keep trusting. Otherwise the images should see about the motion the gyro predicts.
         guard gainDen > 400 else { return true }
         let g = gainNum / gainDen
@@ -483,6 +495,8 @@ final class MotionCompensator {
         if r.gyroDen > 0 {
             gainNum = gainNum * 0.97 + r.gyroNum
             gainDen = gainDen * 0.97 + r.gyroDen
+            gainNumFast = gainNumFast * 0.85 + r.gyroNum
+            gainDenFast = gainDenFast * 0.85 + r.gyroDen
             _ = gyroTrustedNow()
         }
         return VisualResult(tx: r.tx, ty: r.ty, s: r.s, ok: r.ok)
