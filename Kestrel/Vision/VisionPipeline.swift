@@ -50,6 +50,9 @@ final class VisionPipeline {
     private var fovDegrees: Double = 0
     private var thermal = ProcessInfo.processInfo.thermalState
     private var pending = 0
+    private var adaptive = AdaptiveRate()
+    private var lastFrameTime: Double = 0
+    private var inputInterval: Double = 1.0 / 60
     private var frameCounter = 0
 
     // Analysis queue only.
@@ -128,10 +131,16 @@ final class VisionPipeline {
         let n = frameCounter
         let det = detector
         let state = thermal
+        let halved = adaptive.halved
+        let now = CACurrentMediaTime()
+        if lastFrameTime > 0, now - lastFrameTime < 0.5 {
+            inputInterval += (now - lastFrameTime - inputInterval) * 0.05
+        }
+        lastFrameTime = now
         lock.unlock()
 
         guard let det else { return }
-        if state.rawValue >= ProcessInfo.ThermalState.serious.rawValue && n % 2 == 1 { return }
+        if (state.rawValue >= ProcessInfo.ThermalState.serious.rawValue || halved) && n % 2 == 1 { return }
         det.process(buffer, time: CACurrentMediaTime())
     }
 
@@ -178,6 +187,9 @@ final class VisionPipeline {
 
     private func handle(_ result: DetectionResult, _ buffer: CVPixelBuffer, _ time: Double) {
         lock.lock()
+        // inputInterval is measured on every camera frame, including ones skipped before the detector.
+        adaptive.record(ms: result.inferenceMs, at: CACurrentMediaTime(), eligible: inputInterval < 1.0 / 45)
+        let halved = adaptive.halved
         if pending >= 2 {
             lock.unlock()
             return
@@ -194,12 +206,12 @@ final class VisionPipeline {
                 pending -= 1
                 lock.unlock()
             }
-            analyse(result, buffer, time, fov: fov, thermal: thermalState, frameIndex: frameIndex)
+            analyse(result, buffer, time, fov: fov, thermal: thermalState, frameIndex: frameIndex, adaptive: halved)
         }
     }
 
     private func analyse(_ result: DetectionResult, _ buffer: CVPixelBuffer, _ time: Double,
-                         fov: Double, thermal: ProcessInfo.ThermalState, frameIndex: Int) {
+                         fov: Double, thermal: ProcessInfo.ThermalState, frameIndex: Int, adaptive: Bool) {
         detTick += 1
         let frameSize = result.frameSize
         tracker.update(result.detections, time: time)
@@ -225,7 +237,7 @@ final class VisionPipeline {
             frameSize: frameSize,
             inferenceMs: result.inferenceMs,
             frameIndex: frameIndex,
-            mode: degraded ? "DET 30HZ THERMAL" : "DET 60HZ",
+            mode: degraded ? "DET 30HZ THERMAL" : (adaptive ? "DET 30HZ ADAPTIVE" : "DET 60HZ"),
             plateStatus: plateFinder.formatProblem ?? plateFinder.loadError
         )
         onSnapshot?(snapshot)
