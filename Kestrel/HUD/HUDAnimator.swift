@@ -141,7 +141,7 @@ final class DisplayState {
 
     // MARK: Text
 
-    struct Label {
+    struct TabText {
         var current: String
         var previous: String?
         var mix: Double
@@ -149,12 +149,12 @@ final class DisplayState {
 
     /// Label text for the tab. A different `key` (class, id, colour, status) crossfades over 120 ms; a change in
     /// the text alone (the confidence digits) is accepted at most 5 times a second, without a fade.
-    func label(key: String, text: String, now: Double) -> Label {
+    func label(key: String, text: String, now: Double) -> TabText {
         if labelKey.isEmpty {
             labelKey = key
             labelText = text
             labelUpdated = now
-            return Label(current: text, previous: nil, mix: 1)
+            return TabText(current: text, previous: nil, mix: 1)
         }
         if key != labelKey {
             labelPrevious = labelText
@@ -167,7 +167,7 @@ final class DisplayState {
             labelUpdated = now
         }
         let mix = min(1, (now - labelChanged) / 0.12)
-        return mix < 1 ? Label(current: labelText, previous: labelPrevious, mix: mix) : Label(current: labelText, previous: nil, mix: 1)
+        return mix < 1 ? TabText(current: labelText, previous: labelPrevious, mix: mix) : TabText(current: labelText, previous: nil, mix: 1)
     }
 
     /// Readout text that changes every detection (range, closing speed), updated at most 5 times a second.
