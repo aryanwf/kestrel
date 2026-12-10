@@ -23,6 +23,7 @@ final class AppModel: ObservableObject {
     let camera = CameraService()
     let detector = Detector()
     let context = ContextModel()
+    let intel = IntelService()
 
     private var started = false
     private var detCount = 0

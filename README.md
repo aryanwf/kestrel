@@ -30,6 +30,14 @@ Note: the plate model is AGPL-licensed, and so are Ultralytics YOLO models.
 
 A free Apple ID signature lasts **7 days**. Re-install the IPA with Sideloadly every week.
 
+## Gemini API key
+
+Make and model ID, the watchlist and scene callouts use the Gemini API (optional; badge OCR still works offline without it).
+
+1. Get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+2. In Kestrel tap the gear (top right), paste it into **GEMINI API KEY** and press **TEST KEY**.
+
+The key is kept in the app's UserDefaults on the phone (fine for a sideloaded personal app). Licence plates are blacked out before any image is sent, and plate text is never requested.
 ## Layout
 
 ```

@@ -9,6 +9,7 @@ struct KestrelApp: App {
             HUDRootView()
                 .environmentObject(model)
                 .environmentObject(model.context)
+                .environmentObject(model.intel)
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)
                 .persistentSystemOverlays(.hidden)

@@ -2,6 +2,11 @@ import SwiftUI
 
 struct HUDRootView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var intel: IntelService
+    @State private var showSettings = false
+
+    /// Vehicle boxes that can be tapped to lock. Normalized rects, top-left origin.
+    private var tapTargets: [(id: String, rect: CGRect)] { [] }
 
     var body: some View {
         ZStack {
@@ -10,6 +15,17 @@ struct HUDRootView: View {
                 .ignoresSafeArea()
             OverlayLayer(detections: model.detections, frameSize: model.frameSize)
                 .ignoresSafeArea()
+
+            GeometryReader { geo in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(SpatialTapGesture().onEnded { value in
+                        if let id = HUDGeometry.hitTest(point: value.location, items: tapTargets, viewSize: geo.size, frameSize: model.frameSize) {
+                            intel.toggleLock(trackID: id)
+                        }
+                    })
+            }
+            .ignoresSafeArea()
 
             if let message = model.statusMessage {
                 Text(message)
@@ -23,6 +39,27 @@ struct HUDRootView: View {
         }
         .overlay(alignment: .topLeading) { ContextHeader() }
         .overlay(alignment: .bottom) { footer }
+        .overlay(alignment: .topTrailing) { settingsButton }
+        .sheet(isPresented: $showSettings) { SettingsView() }
+    }
+
+    private var settingsButton: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(HUDStyle.amber)
+                    .frame(width: 36, height: 36)
+                    .background(Color.black.opacity(0.6))
+            }
+            Text(intel.intelStatus)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundColor(intel.intelStatus.hasSuffix("ONLINE") ? .green : HUDStyle.amber)
+                .padding(.horizontal, 4)
+                .background(Color.black.opacity(0.6))
+        }
+        .padding(.top, 8)
+        .padding(.trailing, 8)
     }
 
     private var footer: some View {
