@@ -142,6 +142,13 @@ struct HeaderView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .allowsHitTesting(false)
+            if !intel.quotaBadge.isEmpty {
+                HUDStyle.text(intel.quotaBadge, size: HUDStyle.sizeSmall, weight: .semibold,
+                              colour: intel.quotaFraction < 0.15 ? HUDStyle.red : (intel.quotaFraction < 0.4 ? HUDStyle.amber : HUDStyle.fgDim))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .allowsHitTesting(false)
+            }
             let hidden = cleanRecording && recorder.isRecording
             if let message = recorder.message {
                 HUDStyle.text(message, size: HUDStyle.sizeSmall, weight: .semibold, colour: HUDStyle.amber)

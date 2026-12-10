@@ -2,6 +2,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @AppStorage(SettingsKey.apiTier) private var apiTier = APITier.free.rawValue
+    @ObservedObject private var quota = QuotaManager.shared
 
     @State private var apiKey = Settings.geminiApiKey
     @AppStorage(SettingsKey.geminiModel) private var geminiModel = Settings.defaultGeminiModel
@@ -47,6 +50,16 @@ struct SettingsView: View {
                     SecureField("GEMINI API KEY", text: $apiKey)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    Picker("API TIER", selection: $apiTier) {
+                        Text("FREE").tag(APITier.free.rawValue)
+                        Text("PAID").tag(APITier.paid.rawValue)
+                    }
+                    .pickerStyle(.segmented)
+                    if apiTier == APITier.free.rawValue {
+                        Text("Free tier: Google may use submitted images to improve its products.")
+                            .font(small)
+                            .foregroundColor(.secondary)
+                    }
                     Picker("MODEL", selection: $geminiModel) {
                         ForEach(modelOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
                     }
@@ -70,6 +83,35 @@ struct SettingsView: View {
                     Text("INTEL // GEMINI")
                 } footer: {
                     Text("Key from aistudio.google.com/apikey. Stored on this device only. Plate text is never requested. Host vehicle mode sends a camera frame every few seconds to identify the car you are sitting in. Each car is first identified with MODEL from up to 2 views; unsure, locked or watchlist cars are asked again with the escalation model (up to 3 calls per car). gemini-4-neon needs a paid key.")
+                        .font(small)
+                }
+
+                if apiTier == APITier.free.rawValue {
+                    Section {
+                        ForEach(limitModels, id: \.self) { LimitRow(model: $0) }
+                        Button("OPEN AI STUDIO RATE LIMITS") {
+                            if let url = URL(string: "https://aistudio.google.com/rate-limit") { openURL(url) }
+                        }
+                    } header: {
+                        Text("GEMINI FREE TIER LIMITS")
+                    } footer: {
+                        Text("Copy RPM, RPD and TPM for each model from the AI Studio rate-limit page (signed in, same project as your key). Blank fields use the grey defaults, which are cautious. The app uses 70% of RPM, keeps 20% of each day for locked and watchlist cars, and turns features off as the day runs down: escalation below 30% left, scene callouts below 40%, host vehicle below 50%. gemini-4-neon is paid only.")
+                            .font(small)
+                    }
+                }
+
+                Section {
+                    ForEach(usageModels, id: \.self) { model in
+                        UsageRow(model: model, free: apiTier == APITier.free.rawValue, revision: quota.revision)
+                    }
+                    Text("RESETS \(quota.resetText) LOCAL // MIDNIGHT PACIFIC")
+                        .font(small)
+                        .foregroundColor(.secondary)
+                    Button("RESET TODAY'S COUNTERS", role: .destructive) { quota.resetToday() }
+                } header: {
+                    Text("GEMINI USAGE TODAY")
+                } footer: {
+                    Text("Counted by this app only. Other apps on the same key or project use the same limits.")
                         .font(small)
                 }
 
@@ -235,12 +277,31 @@ struct SettingsView: View {
         }
     }
 
+    private var free: Bool { apiTier == APITier.free.rawValue }
+
+    /// Paid-only models are hidden on the free tier unless one is already selected.
+    private func visible(_ models: [String], selected: String) -> [String] {
+        let list = free ? models.filter { !Settings.paidOnlyModels.contains($0) || $0 == selected } : models
+        return list.contains(selected) ? list : list + [selected]
+    }
+
     private var escalationOptions: [String] {
-        Settings.escalationModels.contains(escalationModel) ? Settings.escalationModels : Settings.escalationModels + [escalationModel]
+        visible(Settings.escalationModels, selected: escalationModel)
     }
 
     private var modelOptions: [String] {
-        Settings.geminiModels.contains(geminiModel) ? Settings.geminiModels : Settings.geminiModels + [geminiModel]
+        visible(Settings.geminiModels, selected: geminiModel)
+    }
+
+    private var limitModels: [String] {
+        Settings.geminiModels.filter { !Settings.paidOnlyModels.contains($0) }
+    }
+
+    private var usageModels: [String] {
+        var list = [geminiModel]
+        if escalationEnabled, !list.contains(escalationModel) { list.append(Settings.effectiveEscalationModel) }
+        for model in Settings.geminiModels where !list.contains(model) && quota.today(model).calls > 0 { list.append(model) }
+        return list
     }
 
     private func testKey() {
@@ -255,5 +316,76 @@ struct SettingsView: View {
                 testing = false
             }
         }
+    }
+}
+
+
+/// Per-model RPM / RPD / TPM entry. Blank fields fall back to the cautious defaults shown as placeholders.
+private struct LimitRow: View {
+    let model: String
+    @State private var rpm = ""
+    @State private var rpd = ""
+    @State private var tpm = ""
+
+    var body: some View {
+        let defaults = Settings.defaultLimits(for: model)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(model)
+            HStack(spacing: 8) {
+                field("RPM", text: $rpm, placeholder: "\(defaults.rpm)")
+                field("RPD", text: $rpd, placeholder: "\(defaults.rpd)")
+                field("TPM", text: $tpm, placeholder: "OFF")
+            }
+        }
+        .onAppear {
+            let entered = Settings.enteredLimits(for: model)
+            rpm = entered.rpm > 0 ? "\(entered.rpm)" : ""
+            rpd = entered.rpd > 0 ? "\(entered.rpd)" : ""
+            tpm = entered.tpm > 0 ? "\(entered.tpm)" : ""
+        }
+        .onChange(of: rpm) { _, _ in save() }
+        .onChange(of: rpd) { _, _ in save() }
+        .onChange(of: tpm) { _, _ in save() }
+    }
+
+    private func field(_ title: String, text: Binding<String>, placeholder: String) -> some View {
+        HStack(spacing: 4) {
+            Text(title).foregroundColor(.secondary)
+            TextField(placeholder, text: text)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func save() {
+        Settings.setEnteredLimits(ModelLimits(rpm: Int(rpm) ?? 0, rpd: Int(rpd) ?? 0, tpm: Int(tpm) ?? 0), for: model)
+    }
+}
+
+/// Today's calls and tokens for one model.
+private struct UsageRow: View {
+    let model: String
+    let free: Bool
+    /// Changes whenever the counters do, so the row redraws.
+    let revision: Int
+
+    var body: some View {
+        let u = QuotaManager.shared.today(model)
+        let limits = Settings.limits(for: model)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(model)
+            if free {
+                Text("CALLS \(u.calls)/\(limits.rpd) // LEFT \(max(0, limits.rpd - u.calls))" + (u.exhausted ? " // QUOTA USED" : ""))
+            } else {
+                Text("CALLS \(u.calls)" + (u.exhausted ? " // QUOTA USED" : ""))
+            }
+            Text("TOKENS IN \(Self.short(u.prompt)) OUT \(Self.short(u.candidates)) THINK \(Self.short(u.thoughts))")
+                .foregroundColor(.secondary)
+        }
+        .font(.system(size: 11, weight: .regular, design: .monospaced))
+    }
+
+    static func short(_ n: Int) -> String {
+        n >= 10_000 ? String(format: "%.1fk", Double(n) / 1000) : "\(n)"
     }
 }
