@@ -17,6 +17,7 @@ final class TrackState {
     /// Plate rects relative to the vehicle, kept forever, used for masking crops.
     var knownPlateRels: [CGRect] = []
     var lastCropRender: Double = 0
+    var statusMemory = StatusMemory()
 
     init(track: Track) {
         self.track = track

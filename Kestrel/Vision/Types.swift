@@ -98,6 +98,8 @@ struct Track: Identifiable {
     /// Number of plate detector passes run on this vehicle.
     var plateChecks: Int
     var bestCrop: BestCrop?
+    /// Parked / stopped / moving for vehicles; nil until there is enough evidence (and for non-vehicles).
+    var status: VehicleStatus?
 
     var displayID: String {
         let n = String(number)

@@ -50,6 +50,7 @@ final class AppModel: ObservableObject {
             statusMessage = error
         }
 
+        pipeline.egoSpeed = { [context] in context.egoSpeedMps }
         camera.onFrame = { [pipeline, weak self] buffer in
             self?.storeFrame(buffer)
             pipeline.process(buffer)

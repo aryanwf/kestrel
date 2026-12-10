@@ -12,6 +12,9 @@ final class VisionPipeline {
     var onSnapshot: ((PipelineSnapshot) -> Void)?
     /// Error from loading the initial object detector, if any.
     private(set) var loadError: String?
+    /// Our own speed in m/s (nil when unknown). Called on the analysis queue, so it must be thread-safe.
+    /// Set before the camera starts.
+    var egoSpeed: (() -> Double?)?
 
     private let analysisQueue = DispatchQueue(label: "kestrel.analysis", qos: .userInteractive)
     private let loadQueue = DispatchQueue(label: "kestrel.modelload", qos: .utility)
@@ -230,6 +233,10 @@ final class VisionPipeline {
 
         if let focal, let r = Ranging.range(for: s.track, focal: focal, frameSize: frameSize) {
             Ranging.update(s, rawRange: r, time: time)
+        }
+
+        if s.track.category == .veh {
+            StatusEstimator.update(s, time: time, frameSize: frameSize, egoSpeed: egoSpeed?())
         }
     }
 
