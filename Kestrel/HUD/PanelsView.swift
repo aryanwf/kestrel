@@ -97,6 +97,7 @@ struct SubjectPanel: View {
                         row("TARGET", name)
                         row("ID", id)
                         row("OBJECT", object)
+                        if let info, info.state == .resolved { idRows(info) }
                         row("RANGE", range)
                         row("TRACKED", tracked)
                         row("STATE", state, colour: stateColour)
@@ -155,6 +156,7 @@ struct SubjectPanel: View {
                         row("SUBJECT", target.label)
                     }
                     row("VEHICLE", vehicle)
+                    if let info, info.state == .resolved { idRows(info) }
                     row("PLATE", plate)
                     row("TRACKED", tracked)
                     row("STATUS", status, colour: statusColour)
@@ -166,6 +168,16 @@ struct SubjectPanel: View {
         .background(HUDStyle.redPanel)
         .overlay(Rectangle().stroke(HUDStyle.red, lineWidth: HUDStyle.line))
         .allowsHitTesting(false)
+    }
+
+    /// Confidence and the vehicle ID detail lines (generation, spec, alternative).
+    @ViewBuilder
+    private func idRows(_ info: VehicleIntel) -> some View {
+        row("ID CONF", String(format: "%.2f // %d SRC", info.confidence, max(info.agreeing, 1)),
+            colour: info.confirmed ? HUDStyle.green : HUDStyle.fg)
+        ForEach(Array(info.detailLines.enumerated()), id: \.offset) { item in
+            row(item.offset == 0 ? "SPEC" : "", item.element, colour: item.element.hasPrefix("ALT") ? HUDStyle.amber : HUDStyle.fg)
+        }
     }
 
     private func row(_ key: String, _ value: String, colour: Color = HUDStyle.fg) -> some View {

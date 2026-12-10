@@ -25,7 +25,7 @@ final class ReadsLog: ObservableObject {
     private var seen = Set<Int>()
 
     /// Main thread, once per detection pass.
-    func ingest(_ tracks: [Track]) {
+    func ingest(_ tracks: [Track], intel: [String: VehicleIntel] = [:]) {
         var list = recent
         var changed = false
         var count = logged
@@ -38,15 +38,16 @@ final class ReadsLog: ObservableObject {
                 seen.insert(track.id)
                 count += 1
                 list.insert(ReadEntry(id: track.id, number: count, time: Format.clock(), image: crop.image,
-                                      imageVersion: crop.version, label: Self.label(track), plateSeen: hasPlate), at: 0)
+                                      imageVersion: crop.version, label: Self.label(track, intel[track.displayID]), plateSeen: hasPlate), at: 0)
                 if list.count > Self.capacity { list.removeLast() }
                 changed = true
             } else if let index = list.firstIndex(where: { $0.id == track.id }) {
                 var entry = list[index]
-                if entry.imageVersion != crop.version || entry.plateSeen != hasPlate {
+                let label = Self.label(track, intel[track.displayID])
+                if entry.imageVersion != crop.version || entry.plateSeen != hasPlate || entry.label != label {
                     entry.image = crop.image
                     entry.imageVersion = crop.version
-                    entry.label = Self.label(track)
+                    entry.label = label
                     entry.plateSeen = hasPlate
                     list[index] = entry
                     changed = true
@@ -60,7 +61,9 @@ final class ReadsLog: ObservableObject {
         }
     }
 
-    private static func label(_ track: Track) -> String {
+    /// The vehicle ID when there is one (`TOYOTA CAMRY // 2018-24`), else `CAR BLACK 0.49`.
+    private static func label(_ track: Track, _ info: VehicleIntel?) -> String {
+        if let info, info.stage.rawValue >= VehicleStage.model.rawValue { return info.boxLine }
         var parts = [track.label]
         if let colour = track.colour { parts.append(colour.rawValue) }
         parts.append(String(format: "%.2f", track.confidence))

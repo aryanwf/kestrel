@@ -5,6 +5,8 @@ struct SettingsView: View {
 
     @State private var apiKey = Settings.geminiApiKey
     @AppStorage(SettingsKey.geminiModel) private var geminiModel = Settings.defaultGeminiModel
+    @AppStorage(SettingsKey.escalationEnabled) private var escalationEnabled = true
+    @AppStorage(SettingsKey.escalationModel) private var escalationModel = Settings.defaultEscalationModel
     @AppStorage(SettingsKey.unitName) private var unitName = Settings.defaultUnitName
     @AppStorage(SettingsKey.intelEnabled) private var intelEnabled = true
     @AppStorage(SettingsKey.sceneCalloutsEnabled) private var sceneCallouts = true
@@ -41,6 +43,12 @@ struct SettingsView: View {
                     Picker("MODEL", selection: $geminiModel) {
                         ForEach(modelOptions, id: \.self) { Text($0).tag($0) }
                     }
+                    Toggle("ESCALATE UNSURE CARS", isOn: $escalationEnabled)
+                    if escalationEnabled {
+                        Picker("ESCALATION MODEL", selection: $escalationModel) {
+                            ForEach(escalationOptions, id: \.self) { Text($0).tag($0) }
+                        }
+                    }
                     HStack {
                         Button(testing ? "TESTING..." : "TEST KEY") { testKey() }
                             .disabled(testing || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -54,7 +62,7 @@ struct SettingsView: View {
                 } header: {
                     Text("INTEL // GEMINI")
                 } footer: {
-                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plate text is never requested. Host vehicle mode sends a camera frame every few seconds to identify the car you are sitting in.")
+                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plate text is never requested. Host vehicle mode sends a camera frame every few seconds to identify the car you are sitting in. Each car is first identified with MODEL from up to 2 views; unsure, locked or watchlist cars are asked again with the escalation model (up to 3 calls per car). Gemini 4 models need a paid key.")
                         .font(small)
                 }
 
@@ -176,6 +184,10 @@ struct SettingsView: View {
         .onChange(of: watchlist) { _, items in
             watchlistJSON = Settings.encodeWatchlist(items)
         }
+    }
+
+    private var escalationOptions: [String] {
+        Settings.escalationModels.contains(escalationModel) ? Settings.escalationModels : Settings.escalationModels + [escalationModel]
     }
 
     private var modelOptions: [String] {

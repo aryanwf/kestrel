@@ -13,6 +13,15 @@ struct SessionLogEntry: Codable {
     var lastSeen: Date
     var minRangeM: Double?
     var intel: String?
+    var make: String?
+    var model: String?
+    var generation: String?
+    var years: String?
+    var trim: String?
+    /// Fused vehicle ID confidence, 0 to 1.
+    var idConfidence: Double?
+    /// ID PENDING, MAKE ONLY, MODEL, GENERATION, CONFIRMED or UNRESOLVED.
+    var idStage: String?
     var status: String?
 }
 
@@ -33,20 +42,22 @@ final class SessionLog: @unchecked Sendable {
         return order.count
     }
 
-    /// Call with the confirmed tracks of each snapshot. `intelText` returns the intel text for a track's displayID.
-    func record(_ tracks: [Track], intelText: (String) -> String?) {
+    /// Call with the confirmed tracks of each snapshot. `intel` returns the vehicle ID for a track's displayID.
+    func record(_ tracks: [Track], intel: (String) -> VehicleIntel?) {
         lock.lock()
         defer { lock.unlock() }
         for t in tracks {
             let first = Date(timeIntervalSinceReferenceDate: t.firstSeen + clockOffset)
             let last = Date(timeIntervalSinceReferenceDate: t.lastSeen + clockOffset)
-            let text = t.category == .veh ? intelText(t.displayID) : nil
+            let info = t.category == .veh ? intel(t.displayID) : nil
+            let text = info?.display
             if var e = entries[t.id] {
                 e.label = t.label
                 e.colour = t.colour?.rawValue ?? e.colour
                 e.lastSeen = last
                 if let r = t.rangeM { e.minRangeM = min(e.minRangeM ?? r, r) }
                 e.intel = text ?? e.intel
+                if let info, info.stage != .pending { Self.apply(info, to: &e) }
                 e.status = t.status?.label ?? e.status
                 entries[t.id] = e
             } else {
@@ -54,11 +65,36 @@ final class SessionLog: @unchecked Sendable {
                     id: t.displayID, category: t.category.rawValue, label: t.label, colour: t.colour?.rawValue,
                     firstSeen: first, lastSeen: last, minRangeM: t.rangeM, intel: text, status: t.status?.label
                 )
+                if let info, info.stage != .pending, var fresh = entries[t.id] {
+                    Self.apply(info, to: &fresh)
+                    entries[t.id] = fresh
+                }
                 order.append(t.id)
             }
         }
         while order.count > Self.maxEntries {
             entries[order.removeFirst()] = nil
+        }
+    }
+
+    private static func apply(_ info: VehicleIntel, to e: inout SessionLogEntry) {
+        e.make = info.make.isEmpty ? e.make : info.make
+        e.model = info.model.isEmpty ? e.model : info.model
+        e.generation = info.generation.isEmpty ? e.generation : info.generation
+        e.years = info.years.isEmpty ? e.years : info.years
+        e.trim = info.trim.isEmpty ? e.trim : info.trim
+        e.idConfidence = info.confidence
+        e.idStage = Self.stageName(info.stage)
+    }
+
+    private static func stageName(_ stage: VehicleStage) -> String {
+        switch stage {
+        case .pending: return "PENDING"
+        case .unresolved: return "UNRESOLVED"
+        case .makeOnly: return "MAKE"
+        case .model: return "MODEL"
+        case .generation: return "GENERATION"
+        case .confirmed: return "CONFIRMED"
         }
     }
 
@@ -84,14 +120,15 @@ final class SessionLog: @unchecked Sendable {
             guard v.contains(",") || v.contains("\"") || v.contains("\n") else { return v }
             return "\"" + v.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }
-        var lines = ["id,category,label,colour,first_seen,last_seen,duration_s,min_range_m,intel,status"]
+        var lines = ["id,category,label,colour,first_seen,last_seen,duration_s,min_range_m,intel,make,model,generation,years,trim,id_confidence,id_stage,status"]
         for e in sorted() {
             let cols = [
                 field(e.id), field(e.category), field(e.label), field(e.colour),
                 iso.string(from: e.firstSeen), iso.string(from: e.lastSeen),
                 String(format: "%.1f", e.lastSeen.timeIntervalSince(e.firstSeen)),
                 e.minRangeM.map { String(format: "%.1f", $0) } ?? "",
-                field(e.intel), field(e.status),
+                field(e.intel), field(e.make), field(e.model), field(e.generation), field(e.years), field(e.trim),
+                e.idConfidence.map { String(format: "%.2f", $0) } ?? "", field(e.idStage), field(e.status),
             ]
             lines.append(cols.joined(separator: ","))
         }

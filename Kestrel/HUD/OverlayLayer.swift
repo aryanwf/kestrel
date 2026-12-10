@@ -35,6 +35,8 @@ final class OverlayCache {
         var sub = ""
         var track = ""
         var readout = ""
+        /// Vehicle ID detail lines: `GEN C6 // 2005-13`, spec, `ALT: ...`.
+        var details: [String] = []
     }
 
     var texts: [Int: Texts] = [:]
@@ -193,7 +195,7 @@ struct OverlayLayer: View {
             if let mps = t.closingMps, let closing = Format.closing(mps: mps, metric: metric) { text += " " + closing }
             out.range = text
         }
-        if let info { out.intelLine = info.display }
+        if let info { out.intelLine = info.boxLine }
 
         cache.texts[t.id] = out
         return out
@@ -372,14 +374,15 @@ extension OverlayLayer {
                 fg: .white, bg: HUDStyle.red, bounds: size)
         var y = boxed.maxY + 3
         y += drawUnder(&ctx, texts.track, x: boxed.minX, y: y, fg: HUDStyle.fg, bounds: size)
-        drawUnder(&ctx, texts.readout, x: boxed.minX, y: y, fg: HUDStyle.fgDim, bounds: size)
+        y += drawUnder(&ctx, texts.readout, x: boxed.minX, y: y, fg: HUDStyle.fgDim, bounds: size)
+        for line in texts.details { y += drawUnder(&ctx, line, x: boxed.minX, y: y, fg: HUDStyle.fg, bounds: size) }
     }
 
     private func lockTexts(for lock: TargetLockState, now: Double) -> OverlayCache.LockTexts {
         let info = lock.linkedDisplayID.flatMap { intel[$0] }
         let ident = lockIdents[lock.id].flatMap { $0.confidence >= 0.4 ? $0 : nil }
         let key = "\(lock.id)|\(lock.phase.rawValue)|\(lock.linkedDisplayID ?? "")|\(lock.watchLabel ?? "")|"
-            + "\(ident?.label ?? "")|\(info?.display ?? "")|\(Int(now * 10))|\(metric)"
+            + "\(ident?.label ?? "")|\(info?.display ?? "")|\(info?.detailLines.joined(separator: "/") ?? "")|\(Int(now * 10))|\(metric)"
         if cache.lockTexts.key == key { return cache.lockTexts }
 
         var out = OverlayCache.LockTexts()
@@ -417,6 +420,7 @@ extension OverlayLayer {
         if let mps = lock.closingMps, let closing = Format.closing(mps: mps, metric: metric) { parts.append(closing) }
         out.track = parts.joined(separator: " ")
         out.readout = Format.pixelRect(lock.rect, frameSize: frameSize)
+        if let info, info.state == .resolved { out.details = info.detailLines }
 
         cache.lockTexts = out
         return out

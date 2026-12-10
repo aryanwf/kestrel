@@ -91,7 +91,7 @@ struct HUDRootView: View {
             }
         }
         .onChange(of: model.frameIndex) { _, _ in
-            reads.ingest(model.tracks)
+            reads.ingest(model.tracks, intel: intel.vehicles)
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
     }
