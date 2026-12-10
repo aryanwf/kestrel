@@ -42,11 +42,15 @@ struct KalmanAxis {
 /// Box state in normalized frame coordinates: centre (x, y) and size (w, h), each with a velocity.
 /// Noise scales with the box size, so small far-away boxes are as smooth as big close ones.
 struct BoxKalman {
-    /// Measurement noise as a fraction of the box size.
-    static let measurementSigma = 0.04
-    /// Acceleration noise for the centre and for the size, in box sizes per second squared.
-    static let centreAccel = 6.0
-    static let sizeAccel = 1.5
+    /// Measurement noise of the box centre as a fraction of the box size.
+    static let measurementSigma = 0.05
+    /// Measurement noise of the box width and height. Detector boxes breathe by a few percent from frame to frame
+    /// even on a still object, much more than the centre moves, so size is trusted less than position.
+    static let sizeMeasurementSigma = 0.10
+    /// Acceleration noise for the centre and for the size, in box sizes per second squared. Sizes change slowly
+    /// (an approaching car grows smoothly), so a low value stops the box from pumping.
+    static let centreAccel = 8.0
+    static let sizeAccel = 0.5
     static let minSize = 0.003
 
     var x = KalmanAxis()
@@ -64,8 +68,8 @@ struct BoxKalman {
         let sig = Self.measurementSigma
         x.ppp = pow(sig * sw, 2)
         y.ppp = pow(sig * sh, 2)
-        w.ppp = pow(sig * sw, 2)
-        h.ppp = pow(sig * sh, 2)
+        w.ppp = pow(Self.sizeMeasurementSigma * sw, 2)
+        h.ppp = pow(Self.sizeMeasurementSigma * sh, 2)
         x.pvv = pow(1.0 * sw, 2)
         y.pvv = pow(1.0 * sh, 2)
         w.pvv = pow(0.4 * sw, 2)
@@ -112,8 +116,9 @@ struct BoxKalman {
         let sig = Self.measurementSigma * noise
         x.update(Double(r.midX), variance: pow(sig * sw, 2))
         y.update(Double(r.midY), variance: pow(sig * sh, 2))
-        w.update(sw, variance: pow(sig * sw, 2))
-        h.update(sh, variance: pow(sig * sh, 2))
+        let sizeSig = Self.sizeMeasurementSigma * noise
+        w.update(sw, variance: pow(sizeSig * sw, 2))
+        h.update(sh, variance: pow(sizeSig * sh, 2))
         w.p = max(w.p, Self.minSize)
         h.p = max(h.p, Self.minSize)
     }
