@@ -49,9 +49,13 @@ final class VisionPipeline {
     private var requested: DetectorChoice
     private var fovDegrees: Double = 0
     private var thermal = ProcessInfo.processInfo.thermalState
+    private var thermalSince = CACurrentMediaTime()
+
+    /// `.serious` first only pauses the classifier and reranker (the scheduler sees it at once). The pipeline treats
+    /// it as hot (30 Hz detection, plates throttled, cheaper lock) after this many seconds of it. `.fair` never counts.
+    private static let seriousGrace = 15.0
     private var pending = 0
     private var profile = Settings.perfProfile
-    private var wantsM = Settings.balancedUsesM
     private var adaptive = AdaptiveRate(fps: Settings.perfProfile.cameraFPS)
     private var lastFrameTime: Double = 0
     private var inputInterval: Double = 1.0 / Double(Settings.perfProfile.cameraFPS)
@@ -82,7 +86,7 @@ final class VisionPipeline {
         MotionService.shared.start()
         Settings.migrateIfNeeded()
         let startProfile = Settings.perfProfile
-        let wanted = startProfile.detector(thermal: ProcessInfo.processInfo.thermalState, wantsM: Settings.balancedUsesM)
+        let wanted = startProfile.detector(thermal: ProcessInfo.processInfo.thermalState)
         choice = wanted
         requested = wanted
 
@@ -108,9 +112,15 @@ final class VisionPipeline {
             guard let self else { return }
             let state = ProcessInfo.processInfo.thermalState
             self.lock.lock()
+            if state != self.thermal { self.thermalSince = CACurrentMediaTime() }
             self.thermal = state
             self.lock.unlock()
             self.refreshConfig()
+            if state == .serious {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + VisionPipeline.seriousGrace + 0.5) {
+                    self.refreshConfig()
+                }
+            }
         }
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
@@ -142,7 +152,7 @@ final class VisionPipeline {
         lock.lock()
         frameCounter += 1
         let det = detector
-        let state = thermal
+        let state = effectiveThermal()
         let halved = adaptive.halved
         let current = profile
         let benchRun = bench
@@ -178,6 +188,12 @@ final class VisionPipeline {
         }
         guard let det, runDetector else { return }
         det.process(buffer, time: CACurrentMediaTime(), captureTime: captureTime)
+    }
+
+    /// Lock held. The thermal state the pipeline reacts to (see `seriousGrace`).
+    private func effectiveThermal() -> ProcessInfo.ThermalState {
+        if thermal == .serious, CACurrentMediaTime() - thermalSince < Self.seriousGrace { return .fair }
+        return thermal
     }
 
     // MARK: Benchmark
@@ -218,7 +234,6 @@ final class VisionPipeline {
     /// and swaps the detector if another one is wanted. Called on every defaults change and thermal change.
     private func refreshConfig() {
         let wantedProfile = Settings.perfProfile
-        let m = Settings.balancedUsesM
         lock.lock()
         if wantedProfile != profile {
             profile = wantedProfile
@@ -227,13 +242,12 @@ final class VisionPipeline {
             detCredit = 1
             failedChoice = nil
         }
-        if m != wantsM { failedChoice = nil }
-        wantsM = m
         let state = thermal
+        let effective = effectiveThermal()
         lock.unlock()
 
         gallery.setMinAddInterval(wantedProfile.galleryMinAdd)
-        targetLock.setAllowsFast(!wantedProfile.lockAlwaysAccurate || wantedProfile.isHot(state))
+        targetLock.setAllowsFast(!wantedProfile.lockAlwaysAccurate || wantedProfile.isHot(effective))
         ANEScheduler.shared.setClassifierLimit(wantedProfile.classifierPerWindow)
         ANEScheduler.shared.setThermal(state)
         reloadModelIfNeeded()
@@ -241,7 +255,7 @@ final class VisionPipeline {
 
     private func reloadModelIfNeeded() {
         lock.lock()
-        let wanted = profile.detector(thermal: thermal, wantsM: wantsM)
+        let wanted = profile.detector(thermal: thermal)
         if wanted == choice || wanted == requested || wanted == failedChoice {
             lock.unlock()
             return
@@ -307,7 +321,7 @@ final class VisionPipeline {
         }
         pending += 1
         let fov = fovDegrees
-        let thermalState = thermal
+        let thermalState = effectiveThermal()
         let frameIndex = frameCounter
         let current = profile
         let active = choice

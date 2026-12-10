@@ -2,7 +2,7 @@ import Foundation
 
 /// Decides when the detector should drop to a lower rate (30 Hz). Rolling average inference time above `slowMs`
 /// for `slowHold` seconds lowers the rate; it recovers when the average stays under `fastMs` for `fastHold`
-/// seconds. The limits scale with the camera frame rate: slow is 84% of a frame, fast is 54%.
+/// seconds. The limits scale with the camera frame rate: slow is 90% of a frame (20 ms at 45 fps), fast is 62%.
 /// Pure logic, the caller supplies the clock.
 struct AdaptiveRate {
     static let slowHold = 3.0
@@ -22,8 +22,8 @@ struct AdaptiveRate {
 
     init(fps: Int = 60) {
         let frameMs = 1000.0 / Double(max(fps, 1))
-        slowMs = frameMs * 0.84
-        fastMs = frameMs * 0.54
+        slowMs = frameMs * 0.9
+        fastMs = frameMs * 0.62
     }
 
     /// Records one inference. `eligible` is false when the camera is not delivering close to its target rate, or the

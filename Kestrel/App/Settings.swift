@@ -11,10 +11,11 @@ enum SettingsKey {
     static let sceneCalloutsEnabled = "sceneCalloutsEnabled"
     static let showPlates = "showPlates"
     static let maskPlates = "maskPlates"
-    /// Old detector setting ("n" or "s"). Only read once, to pick the first performance profile.
+    /// Old keys, only removed by `Settings.migrateIfNeeded`.
     static let detectorModel = "detectorModel"
-    static let perfProfile = "perfProfile"
     static let balancedUsesM = "balancedUsesM"
+    static let perfMigration = "perfMigration"
+    static let perfProfile = "perfProfile"
     static let perfDebug = "perfDebug"
     static let benchmarkReport = "benchmarkReport"
     static let units = "units"
@@ -156,25 +157,24 @@ enum Settings {
         set { defaults.set(newValue, forKey: SettingsKey.maskPlates) }
     }
 
-    /// FAST, BALANCED (default) or MAX. Without a stored value the old detector setting decides: "n" becomes FAST,
-    /// anything else BALANCED. `migrateIfNeeded` writes it once at launch.
+    /// FAST, BALANCED (default, YOLO26m) or MAX. The old detector setting (n / s) is ignored: it was mostly the
+    /// untouched default, so everyone starts on BALANCED.
     static var perfProfile: PerfProfile {
         get {
             if let raw = defaults.string(forKey: SettingsKey.perfProfile), let value = PerfProfile(rawValue: raw) { return value }
-            return defaults.string(forKey: SettingsKey.detectorModel) == "n" ? .fast : .balanced
+            return .balanced
         }
         set { defaults.set(newValue.rawValue, forKey: SettingsKey.perfProfile) }
     }
 
+    /// Runs once at launch. Version 2 (YOLO26m by default) resets a profile that an earlier build derived from the old
+    /// detector setting; picks made after this change are kept.
     static func migrateIfNeeded() {
-        guard defaults.string(forKey: SettingsKey.perfProfile) == nil else { return }
-        defaults.set(perfProfile.rawValue, forKey: SettingsKey.perfProfile)
-    }
-
-    /// BALANCED runs YOLO26m instead of YOLO26s. The benchmark sets this when the phone is fast enough.
-    static var balancedUsesM: Bool {
-        get { bool(SettingsKey.balancedUsesM, default: false) }
-        set { defaults.set(newValue, forKey: SettingsKey.balancedUsesM) }
+        guard defaults.integer(forKey: SettingsKey.perfMigration) < 2 else { return }
+        defaults.set(PerfProfile.balanced.rawValue, forKey: SettingsKey.perfProfile)
+        defaults.removeObject(forKey: SettingsKey.detectorModel)
+        defaults.removeObject(forKey: SettingsKey.balancedUsesM)
+        defaults.set(2, forKey: SettingsKey.perfMigration)
     }
 
     /// Show the per-stage timing line in the footer.

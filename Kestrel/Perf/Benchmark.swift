@@ -94,10 +94,8 @@ struct BenchReport: Codable, Equatable {
     var thermalStart: String
     var thermalEnd: String
     var entries: [BenchEntry]
-    /// "FAST" or "BALANCED".
+    /// "FAST" or "BALANCED" (BALANCED runs YOLO26m).
     var recommended: String
-    /// For BALANCED: use YOLO26m.
-    var recommendedM: Bool
     var note: String
 
     var text: String {
@@ -105,7 +103,7 @@ struct BenchReport: Codable, Equatable {
         for e in entries {
             lines.append(String(format: "YOLO26%@ MEAN %.1fMS P95 %.1fMS %.0fHZ (%d RUNS)", e.model.uppercased(), e.meanMs, e.p95Ms, e.hz, e.samples))
         }
-        lines.append("RECOMMENDED // \(recommended)" + (recommended == "BALANCED" ? (recommendedM ? " WITH YOLO26M" : " WITH YOLO26S") : ""))
+        lines.append("RECOMMENDED // \(recommended)")
         if !note.isEmpty { lines.append(note) }
         return lines.joined(separator: "\n")
     }
@@ -170,7 +168,7 @@ final class DetectorBenchmark: ObservableObject {
             date: Date(), device: Self.deviceID(), cameraFPS: pipeline.measuredCameraFPS,
             profile: Settings.perfProfile.title,
             thermalStart: PerfStats.thermalTag(thermalStart), thermalEnd: PerfStats.thermalTag(ProcessInfo.processInfo.thermalState),
-            entries: entries, recommended: pick.profile.title, recommendedM: pick.useM, note: pick.note
+            entries: entries, recommended: pick.profile.title, note: pick.note
         )
         self.report = report
         status = "DONE"
@@ -182,29 +180,24 @@ final class DetectorBenchmark: ObservableObject {
     /// Applies the recommendation to the settings.
     func applyRecommendation() {
         guard let report else { return }
-        if report.recommended == PerfProfile.fast.title {
-            Settings.perfProfile = .fast
-        } else {
-            Settings.perfProfile = .balanced
-            Settings.balancedUsesM = report.recommendedM
-        }
+        Settings.perfProfile = report.recommended == PerfProfile.fast.title ? .fast : .balanced
     }
 
-    /// The detector should use at most about half of a frame period (the rest is plates, lock, motion, tracking and
-    /// vehicle ID): 11 ms at 45 fps, 16 ms at 30 fps. BALANCED is the everyday profile, MAX is only noted.
-    static func recommend(_ entries: [BenchEntry]) -> (profile: PerfProfile, useM: Bool, note: String) {
-        func mean(_ choice: DetectorChoice) -> Double? { entries.first { $0.model == choice.rawValue }?.meanMs }
-        let balancedLimit = 11.0
-        let maxLimit = 16.0
-        var note = ""
-        if let m = mean(.m), m <= maxLimit {
-            note = String(format: "MAX FITS (YOLO26M %.1fMS <= %.0fMS). EXPECT HEAT.", m, maxLimit)
+    /// BALANCED (YOLO26m at 45 fps) is the default. It is only recommended against when YOLO26m averages over 20 ms,
+    /// where the adaptive governor would drop detection to 30 Hz anyway. MAX is noted when YOLO26m fits in half a
+    /// 30 fps frame.
+    static func recommend(_ entries: [BenchEntry]) -> (profile: PerfProfile, note: String) {
+        let m = entries.first { $0.model == DetectorChoice.m.rawValue }?.meanMs
+        guard let m else { return (.balanced, "YOLO26M DID NOT RUN") }
+        var notes: [String] = []
+        if m > 20 {
+            notes.append(String(format: "YOLO26M %.1fMS IS OVER 20MS: BALANCED WOULD DROP TO 30HZ.", m))
+            return (.fast, notes.joined(separator: " "))
         }
-        if let m = mean(.m), m <= balancedLimit { return (.balanced, true, note) }
-        if let s = mean(.s), s <= balancedLimit { return (.balanced, false, note) }
-        return (.fast, false, note)
+        notes.append(String(format: "YOLO26M %.1fMS FITS BALANCED (LIMIT 20MS).", m))
+        if m <= 16 { notes.append("MAX FITS TOO. EXPECT HEAT.") }
+        return (.balanced, notes.joined(separator: " "))
     }
-
     private static func deviceID() -> String {
         var info = utsname()
         uname(&info)
