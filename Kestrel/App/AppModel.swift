@@ -100,8 +100,8 @@ final class AppModel: ObservableObject {
     private lazy var sceneContext = CIContext(options: [.cacheIntermediates: false])
     /// Waiting for the next camera frame. Guarded by `sceneLock`.
     private var sceneGrab: ((CGImage?) -> Void)?
-    /// Normalized rects to black out in the next scene frame. Guarded by `sceneLock`.
-    private var sceneMasks: [CGRect] = []
+    /// Recent vehicle and plate rects (normalized), newest last, at most 0.5 s old. Guarded by `sceneLock`.
+    private var sceneHistory: [(t: Double, vehicles: [CGRect], plates: [CGRect])] = []
     private var sentCrops: [Int: (version: Int, score: Float)] = [:]
     private var liveVehicleIDs: [Int: String] = [:]
 
@@ -118,9 +118,13 @@ final class AppModel: ObservableObject {
         sceneLock.lock()
         let grab = sceneGrab
         sceneGrab = nil
-        let masks = sceneMasks
+        let history = sceneHistory
         sceneLock.unlock()
         guard let grab else { return }
+        guard let masks = Self.sceneMasks(history, now: CACurrentMediaTime()) else {
+            grab(nil)
+            return
+        }
         grab(renderSceneFrame(buffer, masks: masks))
     }
 
@@ -164,25 +168,76 @@ final class AppModel: ObservableObject {
         }
         liveVehicleIDs = live
 
-        // Scene frames: black out every vehicle (tracked or not) so no plate can leak.
-        let masks = sceneMaskRects(snapshot, now: now)
-        sceneLock.lock()
-        sceneMasks = masks
-        sceneLock.unlock()
+        // Scene frames: black out every vehicle and plate seen in the last 0.5 s.
+        recordSceneRects(snapshot, now: now)
         intel.sceneTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
     }
 
-    private func sceneMaskRects(_ snapshot: PipelineSnapshot, now: Double) -> [CGRect] {
-        var rects: [CGRect] = []
-        for t in snapshot.tracks where t.category == .veh {
-            rects.append(t.predictedRect(at: now))
+    /// Main thread, every snapshot.
+    private func recordSceneRects(_ snapshot: PipelineSnapshot, now: Double) {
+        var vehicles: [CGRect] = []
+        var plates: [CGRect] = []
+        for t in snapshot.tracks {
+            if t.category == .veh { vehicles.append(t.predictedRect(at: now)) }
+            plates.append(contentsOf: t.plateRects(at: now))
         }
         for d in snapshot.detections {
-            switch d.label.lowercased() {
-            case "car", "truck", "bus", "motorcycle", "train": rects.append(d.rect)
-            default: break
+            let label = d.label.lowercased()
+            switch label {
+            case "car", "truck", "bus", "motorcycle", "train": vehicles.append(d.rect)
+            default: if label.contains("plate") { plates.append(d.rect) }
             }
         }
-        return rects.map { $0.insetBy(dx: -$0.width * 0.1, dy: -$0.height * 0.1) }
+        sceneLock.lock()
+        if let last = sceneHistory.last, now - last.t < 0.04 {
+            sceneHistory[sceneHistory.count - 1] = (now, vehicles, plates)
+        } else {
+            sceneHistory.append((now, vehicles, plates))
+        }
+        sceneHistory.removeAll { now - $0.t > 0.5 }
+        sceneLock.unlock()
+    }
+
+    /// Rects to black out, or nil when the frame must not be sent (no recent detector result, or a
+    /// recently seen vehicle would not be covered).
+    private static func sceneMasks(_ history: [(t: Double, vehicles: [CGRect], plates: [CGRect])], now: Double) -> [CGRect]? {
+        let recent = history.filter { now - $0.t <= 0.5 }
+        // The detector has gone quiet, so we cannot know what is in view.
+        guard let newest = recent.last, now - newest.t <= 0.5 else { return nil }
+
+        let vehicles = recent.flatMap { $0.vehicles }
+        let plates = recent.flatMap { $0.plates }
+        var masks = vehicles.map { $0.insetBy(dx: -$0.width * 0.1, dy: -$0.height * 0.1) }
+        masks += plates.map { $0.insetBy(dx: -$0.width * 0.5, dy: -$0.height * 0.5) }
+        masks = merged(masks)
+
+        for v in vehicles where !masks.contains(where: { $0.insetBy(dx: -0.0005, dy: -0.0005).contains(v) }) {
+            return nil
+        }
+        return masks
+    }
+
+    /// Unions overlapping rects so the mask list stays short.
+    private static func merged(_ rects: [CGRect]) -> [CGRect] {
+        var out = rects
+        var changed = true
+        while changed && out.count > 1 {
+            changed = false
+            var i = 0
+            while i < out.count {
+                var j = i + 1
+                while j < out.count {
+                    if out[i].intersects(out[j]) {
+                        out[i] = out[i].union(out[j])
+                        out.remove(at: j)
+                        changed = true
+                    } else {
+                        j += 1
+                    }
+                }
+                i += 1
+            }
+        }
+        return out
     }
 }
