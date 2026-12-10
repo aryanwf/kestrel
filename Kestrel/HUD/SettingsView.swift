@@ -16,7 +16,6 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.showPlates) private var showPlates = true
     @AppStorage(SettingsKey.maskPlates) private var maskPlates = false
     @AppStorage(SettingsKey.perfProfile) private var perfProfile = PerfProfile.balanced.rawValue
-    @AppStorage(SettingsKey.balancedUsesM) private var balancedUsesM = false
     @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
     @ObservedObject private var bench = DetectorBenchmark.shared
     @AppStorage(SettingsKey.units) private var units = "imperial"
@@ -225,13 +224,6 @@ struct SettingsView: View {
                         ForEach(PerfProfile.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
-                    if perfProfile == PerfProfile.balanced.rawValue {
-                        Picker("BALANCED DETECTOR", selection: $balancedUsesM) {
-                            Text("S // YOLO26S").tag(false)
-                            Text("M // YOLO26M").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                    }
                     Toggle("PERF LINE IN FOOTER", isOn: $perfDebug)
                     Button(bench.running ? bench.status : "BENCHMARK") { bench.start() }
                         .disabled(bench.running)
@@ -251,7 +243,7 @@ struct SettingsView: View {
                 } header: {
                     Text("PERFORMANCE")
                 } footer: {
-                    Text("FAST: 1080p60 camera, YOLO26n. Coolest and lowest latency. BALANCED (default): 1080p45, YOLO26s or m. The extra 5.5 ms per frame buys plates on 5 vehicles, an always-accurate target lock and more vehicle-ID crops; detection drops to 30 Hz when the phone is hot. MAX: 1080p30, YOLO26m on every frame, plates every frame, the most ID crops; falls back to YOLO26s when hot and runs warm. Switches live. BENCHMARK times the three detectors on live frames for about 3 s each (camera running, phone held still); send the result text back to tune the profiles.")
+                    Text("FAST: 1080p60 camera, YOLO26n. Coolest and lowest latency. BALANCED (default): 1080p45, YOLO26m. The extra 5.5 ms per frame buys plates on 5 vehicles, an always-accurate target lock and more vehicle-ID crops. MAX: 1080p30, YOLO26m on every frame, plates every frame, the most ID crops. Built for short sessions: nothing is reduced when the phone is warm (fair). When it is serious the ID classifier pauses first, 15 s later detection drops to 30 Hz, and only at critical does YOLO26m fall back to YOLO26s. Switches live; the footer shows the active model and rate (DET M 45HZ). BENCHMARK times the three detectors on live frames for about 3 s each (camera running, phone held still); send the result text back to tune the profiles.")
                         .font(small)
                 }
             }

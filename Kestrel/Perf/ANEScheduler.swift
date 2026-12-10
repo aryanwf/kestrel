@@ -13,7 +13,8 @@ import QuartzCore
 /// A job that waited 1.5 s runs anyway (at most once a second) so slow phones still get classifications.
 /// Plates may use at most 60% of a window while lower priority work is waiting.
 ///
-/// Heat: under `.serious` the classifier and reranker are paused; under `.critical` prints and plates are too.
+/// Heat: `.fair` changes nothing. Under `.serious` the classifier and reranker are paused first (the pipeline lowers
+/// the detector rate only after 15 s more); under `.critical` prints and plates are paused too.
 /// Paused jobs are dropped, and `submit` refuses them.
 final class ANEScheduler {
     static let shared = ANEScheduler()
