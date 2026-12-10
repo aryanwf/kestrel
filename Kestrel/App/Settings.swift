@@ -1,8 +1,7 @@
 import Foundation
 
-/// UserDefaults keys. Use these with `@AppStorage`.
-/// Note: the Gemini API key lives in UserDefaults (not the Keychain). That is acceptable for a
-/// sideloaded personal app, but do not ship this as is.
+/// UserDefaults keys. Use these with `@AppStorage`, except `geminiApiKey`, which lives in the Keychain
+/// (use `Settings.geminiApiKey`; the name is also the Keychain account).
 enum SettingsKey {
     static let geminiApiKey = "geminiApiKey"
     static let geminiModel = "geminiModel"
@@ -34,9 +33,35 @@ enum Settings {
         defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
     }
 
+    private static let keyLock = NSLock()
+    private static var cachedKey: String?
+
+    /// Stored in the Keychain. Any old UserDefaults value is migrated on first read, then deleted.
     static var geminiApiKey: String {
-        get { (defaults.string(forKey: SettingsKey.geminiApiKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        set { defaults.set(newValue, forKey: SettingsKey.geminiApiKey) }
+        get {
+            keyLock.lock()
+            defer { keyLock.unlock() }
+            if let cachedKey { return cachedKey }
+            var value = Keychain.get(SettingsKey.geminiApiKey) ?? ""
+            if let old = defaults.string(forKey: SettingsKey.geminiApiKey) {
+                let trimmed = old.trimmingCharacters(in: .whitespacesAndNewlines)
+                if value.isEmpty, !trimmed.isEmpty, Keychain.set(trimmed, for: SettingsKey.geminiApiKey) {
+                    value = trimmed
+                }
+                if !value.isEmpty || trimmed.isEmpty { defaults.removeObject(forKey: SettingsKey.geminiApiKey) }
+            }
+            value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            cachedKey = value
+            return value
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            keyLock.lock()
+            defer { keyLock.unlock() }
+            Keychain.set(trimmed, for: SettingsKey.geminiApiKey)
+            defaults.removeObject(forKey: SettingsKey.geminiApiKey)
+            cachedKey = trimmed
+        }
     }
 
     static var geminiModel: String {

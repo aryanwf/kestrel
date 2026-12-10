@@ -3,7 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
-    @AppStorage(SettingsKey.geminiApiKey) private var apiKey = ""
+    @State private var apiKey = Settings.geminiApiKey
     @AppStorage(SettingsKey.geminiModel) private var geminiModel = Settings.defaultGeminiModel
     @AppStorage(SettingsKey.unitName) private var unitName = Settings.defaultUnitName
     @AppStorage(SettingsKey.intelEnabled) private var intelEnabled = true
@@ -106,6 +106,9 @@ struct SettingsView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear { watchlist = Settings.decodeWatchlist(watchlistJSON) }
+        .onChange(of: apiKey) { _, value in
+            Settings.geminiApiKey = value
+        }
         .onChange(of: watchlist) { _, items in
             watchlistJSON = Settings.encodeWatchlist(items)
         }
