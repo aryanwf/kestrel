@@ -32,13 +32,84 @@ struct SubjectPanel: View {
     let model: AppModel
     @ObservedObject var intel: IntelService
     let landscape: Bool
+    /// Only used to show and hide the panel; the live values come from `model.pipeline.targetLock`.
+    var lock: TargetLockState?
 
     var body: some View {
-        if let target = intel.target {
+        if lock != nil {
+            TimelineView(.periodic(from: .now, by: 0.05)) { _ in
+                lockContent(now: CACurrentMediaTime())
+            }
+        } else if let target = intel.target {
             TimelineView(.periodic(from: .now, by: 0.05)) { _ in
                 content(target, now: CACurrentMediaTime())
             }
         }
+    }
+
+    private func lockContent(now: Double) -> some View {
+        let s = model.pipeline.targetLock.snapshot() ?? lock
+        guard let s else { return AnyView(EmptyView()) }
+
+        let info = s.linkedDisplayID.flatMap { intel.vehicles[$0] }
+        let ident = intel.targetIdents[s.id].flatMap { $0.confidence >= 0.4 ? $0 : nil }
+        let name = s.watchLabel ?? s.linkedDisplayID ?? ident?.label ?? "OBJECT"
+
+        var object = "--"
+        if let info, info.state == .resolved || info.state == .partial {
+            object = info.display
+        } else if let ident {
+            object = ident.detail.isEmpty ? ident.label : "\(ident.label) // \(ident.detail)"
+        } else if s.linkedDisplayID != nil {
+            object = info?.display ?? "ID PENDING"
+        }
+
+        let title: String
+        let state: String
+        var stateColour = HUDStyle.red
+        switch s.phase {
+        case .locked:
+            title = s.origin == .watchlist ? "▲ WATCHLIST HIT // TARGET LOCK" : "▲ TARGET LOCK // MANUAL"
+            state = "LOCKED // FOLLOWING"
+        case .searching:
+            title = "▲ TARGET // REACQUIRING"
+            state = String(format: "SEARCHING // %.1fS", max(0, now - (s.searchingSince ?? now)))
+            stateColour = HUDStyle.amber
+        case .lost:
+            title = "▲ TARGET // LOST"
+            state = "LOST // TAP OR DRAW TO LOCK"
+            stateColour = HUDStyle.amber
+        }
+
+        var id = s.idText
+        if let linked = s.linkedDisplayID { id += " // \(linked)" }
+        let range = s.rangeM.map { Format.range($0, metric: Settings.isMetric) } ?? "RNG~ --"
+        let tracked = Format.track(now - s.startedAt)
+        let tracker = (s.accurate ? "ACCURATE " : "FAST ") + String(format: "%.1fMS", s.trackMs)
+
+        return AnyView(
+            VStack(alignment: .leading, spacing: 5) {
+                HUDStyle.text(title, size: HUDStyle.sizeSmall, weight: .bold, colour: HUDStyle.red)
+                HStack(alignment: .top, spacing: 8) {
+                    CropThumb(image: s.referenceCrop, aspect: 1.35, stroke: HUDStyle.red)
+                        .frame(width: landscape ? 72 : 100)
+                    VStack(alignment: .leading, spacing: landscape ? 1 : 2) {
+                        row("TARGET", name)
+                        row("ID", id)
+                        row("OBJECT", object)
+                        row("RANGE", range)
+                        row("TRACKED", tracked)
+                        row("STATE", state, colour: stateColour)
+                        if !landscape { row("TRACKER", tracker, colour: HUDStyle.fgDim) }
+                    }
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: landscape ? 330 : .infinity, alignment: .leading)
+            .background(HUDStyle.redPanel)
+            .overlay(Rectangle().stroke(HUDStyle.red, lineWidth: HUDStyle.line))
+            .allowsHitTesting(false)
+        )
     }
 
     private func content(_ target: IntelTarget, now: Double) -> some View {

@@ -28,9 +28,19 @@ final class OverlayCache {
         let bold: Bool
     }
 
+    /// Lock strings, rebuilt about 10 times a second.
+    struct LockTexts {
+        var key = ""
+        var tag = ""
+        var sub = ""
+        var track = ""
+        var readout = ""
+    }
+
     var texts: [Int: Texts] = [:]
     var sizes: [SizeKey: CGSize] = [:]
     var lastPrune = 0.0
+    var lockTexts = LockTexts()
 }
 
 /// Draws tracks over an aspect-fill camera preview, redrawn every display frame with boxes
@@ -41,8 +51,10 @@ struct OverlayLayer: View {
     let frameSize: CGSize
     /// Vehicle intel by `Track.displayID`, from `IntelService`.
     var intel: [String: VehicleIntel] = [:]
-    var target: IntelTarget?
     var callouts: [SceneCallout] = []
+    /// Live lock state, read every display frame so the target box follows the 60 Hz lock tracker.
+    var lockSource: (() -> TargetLockState?)?
+    var lockIdents: [Int: TargetIdent] = [:]
     var metric = Settings.isMetric
     var showPlates = Settings.showPlates
     var maskPlates = Settings.maskPlates
@@ -80,10 +92,14 @@ struct OverlayLayer: View {
 
         pruneCache(now: now)
         let visible = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60)
+        let lock = lockSource?()
+        // The lock draws its own box for the track it follows.
+        let lockedID = lock?.phase == .locked ? lock?.linkedTrackID : nil
 
         for track in tracks {
             let rect = toView(track.predictedRect(at: now))
             guard rect.intersects(visible) else { continue }
+            if track.id == lockedID, track.category != .veh { continue }
             // Boxes that lost their detection fade out instead of vanishing.
             let fade = track.opacity(at: now)
             guard fade > 0.02 else { continue }
@@ -91,7 +107,8 @@ struct OverlayLayer: View {
             tc.opacity = fade
             switch track.category {
             case .veh:
-                drawVehicle(&tc, track: track, rect: rect, now: now, size: size, plateRects: track.plateRects(at: now).map(toView))
+                drawVehicle(&tc, track: track, rect: rect, now: now, size: size, plateRects: track.plateRects(at: now).map(toView),
+                            hideBox: track.id == lockedID)
             case .sig:
                 let colour = HUDStyle.signalColour(track.signal)
                 drawThinBox(&tc, rect: rect, colour: colour)
@@ -116,32 +133,21 @@ struct OverlayLayer: View {
         for callout in callouts {
             drawCallout(&context, callout: callout, rect: toView(callout.rect), size: size, now: now)
         }
+
+        if let lock { drawLock(&context, lock: lock, size: size, now: now, toView: toView) }
     }
 
     // MARK: Vehicles
 
-    private func drawVehicle(_ context: inout GraphicsContext, track: Track, rect: CGRect, now: Double, size: CGSize, plateRects: [CGRect]) {
-        let isTarget = target?.trackID == track.displayID
-        let texts = texts(for: track, isTarget: isTarget, now: now)
+    private func drawVehicle(_ context: inout GraphicsContext, track: Track, rect: CGRect, now: Double, size: CGSize, plateRects: [CGRect],
+                             hideBox: Bool = false) {
+        let texts = texts(for: track, isTarget: false, now: now)
         let wide = rect.width >= 70
         var ctx = context
         if track.isCoasting { ctx.opacity *= 0.7 }
 
-        if isTarget {
-            drawBrackets(&ctx, rect: rect, colour: HUDStyle.red, width: 2)
-            let c = CGPoint(x: rect.midX, y: rect.midY)
-            var cross = Path()
-            cross.move(to: CGPoint(x: c.x - 4, y: c.y)); cross.addLine(to: CGPoint(x: c.x + 4, y: c.y))
-            cross.move(to: CGPoint(x: c.x, y: c.y - 4)); cross.addLine(to: CGPoint(x: c.x, y: c.y + 4))
-            ctx.stroke(cross, with: .color(HUDStyle.red), lineWidth: 1)
-
-            let sub = drawTab(&ctx, texts.targetSub, x: rect.minX, bottom: rect.minY - 1, size: 8.5, weight: .medium,
-                              fg: HUDStyle.fg, bg: HUDStyle.tab, bounds: size)
-            drawTab(&ctx, texts.targetTag, x: rect.minX, bottom: sub.minY, size: 12, weight: .bold,
-                    fg: .white, bg: HUDStyle.red, bounds: size)
-            var y = rect.maxY + 3
-            y += drawUnder(&ctx, texts.targetTrack, x: rect.minX, y: y, fg: HUDStyle.fg, bounds: size)
-            drawUnder(&ctx, texts.readout, x: rect.minX, y: y, fg: HUDStyle.fgDim, bounds: size)
+        if hideBox {
+            // The target lock draws the box and tag for this vehicle.
         } else {
             drawBrackets(&ctx, rect: rect, colour: HUDStyle.fg, width: 1.5)
             drawTab(&ctx, texts.tab, x: rect.minX, bottom: rect.minY - 1, size: 9, weight: .medium,
@@ -167,7 +173,7 @@ struct OverlayLayer: View {
     private func texts(for t: Track, isTarget: Bool, now: Double) -> OverlayCache.Texts {
         let tenths = isTarget ? Int(max(0, now - t.firstSeen) * 10) : 0
         let info = intel[t.displayID]
-        let label = isTarget ? target?.label : nil
+        let label: String? = nil
         if let c = cache.texts[t.id], c.rectTime == t.rectTime, c.metric == metric, c.isTarget == isTarget,
            c.tenths == tenths, c.intel == info, c.targetLabel == label, c.status == t.status {
             return c
@@ -188,29 +194,6 @@ struct OverlayLayer: View {
             out.range = text
         }
         if let info { out.intelLine = info.display }
-
-        if isTarget, let target {
-            out.targetTag = "TARGET // \(target.label)"
-            var sub: [String] = []
-            if let info, info.state == .resolved || info.state == .partial {
-                sub.append(info.display)
-            } else if !target.manual {
-                sub.append(target.description.uppercased())
-            }
-            if let colour = t.colour { sub.append(colour.rawValue) }
-            sub.append(target.manual ? "MANUAL LOCK" : "WATCHLIST MATCH")
-            out.targetSub = sub.joined(separator: " // ")
-
-            var parts: [String] = []
-            if let range = t.rangeM { parts.append(Format.range(range, metric: metric)) }
-            parts.append("TRK " + Format.track(now - t.firstSeen))
-            parts.append(String(format: "CONF %.2f", t.confidence))
-            if let mps = t.closingMps, let closing = Format.closing(mps: mps, metric: metric) { parts.append(closing) }
-            out.targetTrack = parts.joined(separator: " ")
-            out.readout = Format.pixelRect(t.rect, frameSize: frameSize)
-            // The intel name is already in the sub line.
-            out.intelLine = nil
-        }
 
         cache.texts[t.id] = out
         return out
@@ -266,7 +249,7 @@ struct OverlayLayer: View {
         return h + 1
     }
 
-    private func drawBrackets(_ context: inout GraphicsContext, rect: CGRect, colour: Color, width: CGFloat) {
+    private func drawBrackets(_ context: inout GraphicsContext, rect: CGRect, colour: Color, width: CGFloat, dash: [CGFloat] = []) {
         let len = max(5, min(22, min(rect.width, rect.height) * 0.22))
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY + len))
@@ -281,7 +264,7 @@ struct OverlayLayer: View {
         path.move(to: CGPoint(x: rect.minX + len, y: rect.maxY))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - len))
-        context.stroke(path, with: .color(colour), lineWidth: width)
+        context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: width, dash: dash))
     }
 
     private func drawThinBox(_ context: inout GraphicsContext, rect: CGRect, colour: Color) {
@@ -340,5 +323,125 @@ struct OverlayLayer: View {
             ctx.draw(item.text, at: CGPoint(x: panel.minX + padX, y: y), anchor: .topLeading)
             y += item.size.height + gap
         }
+    }
+}
+
+// MARK: - Target lock
+
+extension OverlayLayer {
+    /// Strongest styling in the HUD: red brackets that zoom in on acquire, centre cross, tag, readouts. Dashed and
+    /// pulsing while searching, an edge arrow when the target is outside the view.
+    func drawLock(_ context: inout GraphicsContext, lock: TargetLockState, size: CGSize, now: Double,
+                  toView: (CGRect) -> CGRect) {
+        guard lock.phase != .lost else { return }
+        let rect = toView(lock.predictedRect(at: now))
+        let centre = CGPoint(x: rect.midX, y: rect.midY)
+        let texts = lockTexts(for: lock, now: now)
+
+        guard CGRect(origin: .zero, size: size).insetBy(dx: -2, dy: -2).contains(centre) else {
+            drawEdgeArrow(&context, centre: centre, size: size, tag: texts.tag)
+            return
+        }
+
+        var ctx = context
+        if lock.phase == .searching {
+            ctx.opacity = 0.55 + 0.45 * (0.5 + 0.5 * sin(now * 9))
+            drawBrackets(&ctx, rect: rect, colour: HUDStyle.red, width: 2, dash: [5, 3])
+            drawTab(&ctx, texts.sub, x: rect.minX, bottom: rect.minY - 1, size: 8.5, weight: .medium,
+                    fg: HUDStyle.fg, bg: HUDStyle.tab, bounds: size)
+            return
+        }
+
+        // Lock-on: brackets zoom in from 1.6x to 1x over 200 ms.
+        let k = min(1, max(0, (now - lock.acquiredAt) / 0.2))
+        let ease = 1 - (1 - k) * (1 - k)
+        let zoom = CGFloat(1.6 - 0.6 * ease)
+        let boxed = CGRect(x: centre.x - rect.width * zoom / 2, y: centre.y - rect.height * zoom / 2,
+                           width: rect.width * zoom, height: rect.height * zoom)
+        ctx.opacity = 0.35 + 0.65 * ease
+        drawBrackets(&ctx, rect: boxed, colour: HUDStyle.red, width: 2)
+
+        var cross = Path()
+        cross.move(to: CGPoint(x: centre.x - 5, y: centre.y)); cross.addLine(to: CGPoint(x: centre.x + 5, y: centre.y))
+        cross.move(to: CGPoint(x: centre.x, y: centre.y - 5)); cross.addLine(to: CGPoint(x: centre.x, y: centre.y + 5))
+        ctx.stroke(cross, with: .color(HUDStyle.red), lineWidth: 1)
+
+        let sub = drawTab(&ctx, texts.sub, x: boxed.minX, bottom: boxed.minY - 1, size: 8.5, weight: .medium,
+                          fg: HUDStyle.fg, bg: HUDStyle.tab, bounds: size)
+        drawTab(&ctx, texts.tag, x: boxed.minX, bottom: sub.minY, size: 12, weight: .bold,
+                fg: .white, bg: HUDStyle.red, bounds: size)
+        var y = boxed.maxY + 3
+        y += drawUnder(&ctx, texts.track, x: boxed.minX, y: y, fg: HUDStyle.fg, bounds: size)
+        drawUnder(&ctx, texts.readout, x: boxed.minX, y: y, fg: HUDStyle.fgDim, bounds: size)
+    }
+
+    private func lockTexts(for lock: TargetLockState, now: Double) -> OverlayCache.LockTexts {
+        let info = lock.linkedDisplayID.flatMap { intel[$0] }
+        let ident = lockIdents[lock.id].flatMap { $0.confidence >= 0.4 ? $0 : nil }
+        let key = "\(lock.id)|\(lock.phase.rawValue)|\(lock.linkedDisplayID ?? "")|\(lock.watchLabel ?? "")|"
+            + "\(ident?.label ?? "")|\(info?.display ?? "")|\(Int(now * 10))|\(metric)"
+        if cache.lockTexts.key == key { return cache.lockTexts }
+
+        var out = OverlayCache.LockTexts()
+        out.key = key
+
+        if lock.phase == .searching {
+            out.tag = "TARGET // REACQUIRING"
+            let elapsed = max(0, now - (lock.searchingSince ?? now))
+            out.sub = "\(lock.idText) // SEARCHING " + String(format: "%.1fS", elapsed)
+            cache.lockTexts = out
+            return out
+        }
+
+        let name = lock.watchLabel ?? lock.linkedDisplayID ?? ident?.label ?? "OBJECT"
+        out.tag = "TARGET // \(name)"
+
+        var sub: [String] = [lock.idText]
+        if let id = lock.linkedDisplayID, id != name { sub.append(id) }
+        if let info, info.state == .resolved || info.state == .partial {
+            sub.append(info.display)
+        } else if let ident {
+            if ident.label != name { sub.append(ident.label) }
+            if !ident.detail.isEmpty { sub.append(ident.detail) }
+        }
+        if let id = lock.linkedTrackID, let colour = tracks.first(where: { $0.id == id })?.colour {
+            sub.append(colour.rawValue)
+        }
+        sub.append(lock.origin == .watchlist ? "WATCHLIST MATCH" : "MANUAL LOCK")
+        out.sub = sub.joined(separator: " // ")
+
+        var parts: [String] = []
+        parts.append(lock.rangeM.map { Format.range($0, metric: metric) } ?? "RNG~ --")
+        parts.append("TRK " + Format.track(now - lock.startedAt))
+        parts.append(String(format: "CONF %.2f", lock.confidence))
+        if let mps = lock.closingMps, let closing = Format.closing(mps: mps, metric: metric) { parts.append(closing) }
+        out.track = parts.joined(separator: " ")
+        out.readout = Format.pixelRect(lock.rect, frameSize: frameSize)
+
+        cache.lockTexts = out
+        return out
+    }
+
+    /// Arrow on the screen edge pointing at a target outside the view.
+    private func drawEdgeArrow(_ context: inout GraphicsContext, centre: CGPoint, size: CGSize, tag: String) {
+        let middle = CGPoint(x: size.width / 2, y: size.height / 2)
+        let dx = centre.x - middle.x
+        let dy = centre.y - middle.y
+        let inset: CGFloat = 26
+        let sx = abs(dx) > 0.001 ? (size.width / 2 - inset) / abs(dx) : .infinity
+        let sy = abs(dy) > 0.001 ? (size.height / 2 - inset) / abs(dy) : .infinity
+        let s = min(sx, sy)
+        guard s.isFinite else { return }
+        let pos = CGPoint(x: middle.x + dx * s, y: middle.y + dy * s)
+
+        var arrow = Path()
+        arrow.move(to: CGPoint(x: 14, y: 0))
+        arrow.addLine(to: CGPoint(x: -8, y: -9))
+        arrow.addLine(to: CGPoint(x: -8, y: 9))
+        arrow.closeSubpath()
+        let transform = CGAffineTransform(rotationAngle: atan2(dy, dx)).concatenating(CGAffineTransform(translationX: pos.x, y: pos.y))
+        context.fill(arrow.applying(transform), with: .color(HUDStyle.red))
+        drawTab(&context, tag, x: pos.x - 40, bottom: pos.y - 14, size: 8.5, weight: .bold,
+                fg: .white, bg: HUDStyle.red, bounds: size)
     }
 }
