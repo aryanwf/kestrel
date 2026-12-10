@@ -131,7 +131,7 @@ final class AppModel: ObservableObject {
             guard now - t.firstSeen > 0.5, let crop = t.bestCrop, let image = crop.image,
                   max(image.width, image.height) >= 96 else { continue }
             // Plates must be masked before anything leaves the device.
-            guard crop.plateMasked || t.plateChecks >= 2 else { continue }
+            guard t.plateChecks >= 2 else { continue }
             let sent = sentCrops[t.id]
             if let sent, crop.version <= sent.version { continue }
             let better = sent.map { crop.score >= $0.score * 1.5 } ?? false
