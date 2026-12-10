@@ -65,11 +65,15 @@ struct HUDRootView: View {
         VStack(spacing: 5) {
             if landscape {
                 HStack(alignment: .bottom, spacing: 12) {
-                    SubjectPanel(model: model, intel: intel, landscape: true)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HostVehiclePanel(intel: intel, landscape: true)
+                        SubjectPanel(model: model, intel: intel, landscape: true)
+                    }
                     Spacer(minLength: 0)
                     RecentReadsPanel(reads: reads, landscape: true)
                 }
             } else {
+                HostVehiclePanel(intel: intel, landscape: false)
                 SubjectPanel(model: model, intel: intel, landscape: false)
                 RecentReadsPanel(reads: reads, landscape: false)
             }

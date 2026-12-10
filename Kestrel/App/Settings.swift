@@ -15,6 +15,7 @@ enum SettingsKey {
     static let cameraLens = "cameraLens"
     static let cleanRecording = "cleanRecording"
     static let recordMic = "recordMic"
+    static let hostVehicleMode = "hostVehicleMode"
 }
 
 struct WatchItem: Codable, Identifiable, Equatable {
@@ -126,6 +127,12 @@ enum Settings {
     static var recordMic: Bool {
         get { bool(SettingsKey.recordMic, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.recordMic) }
+    }
+
+    /// Identify the car the phone is sitting in from interior clues (Gemini).
+    static var hostVehicleMode: Bool {
+        get { bool(SettingsKey.hostVehicleMode, default: false) }
+        set { defaults.set(newValue, forKey: SettingsKey.hostVehicleMode) }
     }
 
     static var isMetric: Bool { units == "metric" }

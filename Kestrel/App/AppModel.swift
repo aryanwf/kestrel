@@ -116,7 +116,7 @@ final class AppModel: ObservableObject {
     private let sceneLock = NSLock()
     private lazy var sceneContext = CIContext(options: [.cacheIntermediates: false])
     /// Waiting for the next camera frame. Guarded by `sceneLock`.
-    private var sceneGrab: ((CGImage?) -> Void)?
+    private var sceneGrabs: [(CGImage?) -> Void] = []
     /// Recent vehicle and plate rects (normalized), newest last, at most 0.5 s old. Guarded by `sceneLock`.
     private var sceneHistory: [(t: Double, vehicles: [CGRect], plates: [CGRect])] = []
     private var sentCrops: [Int: (version: Int, score: Float)] = [:]
@@ -125,7 +125,7 @@ final class AppModel: ObservableObject {
     /// Main thread. Remembers that the next camera frame should become a scene frame.
     private func requestSceneFrame(_ deliver: @escaping (CGImage?) -> Void) {
         sceneLock.lock()
-        sceneGrab = deliver
+        sceneGrabs.append(deliver)
         sceneLock.unlock()
     }
 
@@ -133,16 +133,17 @@ final class AppModel: ObservableObject {
     /// is used inside this call only.
     private func serviceSceneRequest(_ buffer: CVPixelBuffer) {
         sceneLock.lock()
-        let grab = sceneGrab
-        sceneGrab = nil
+        let grabs = sceneGrabs
+        sceneGrabs = []
         let history = sceneHistory
         sceneLock.unlock()
-        guard let grab else { return }
+        guard !grabs.isEmpty else { return }
         guard let masks = Self.sceneMasks(history, now: CACurrentMediaTime()) else {
-            grab(nil)
+            grabs.forEach { $0(nil) }
             return
         }
-        grab(renderSceneFrame(buffer, masks: masks))
+        let image = renderSceneFrame(buffer, masks: masks)
+        grabs.forEach { $0(image) }
     }
 
     /// Camera frame scaled to at most 768 px on the long side, with `masks` blacked out.
@@ -188,6 +189,7 @@ final class AppModel: ObservableObject {
         // Scene frames: black out every vehicle and plate seen in the last 0.5 s.
         recordSceneRects(snapshot, now: now)
         intel.sceneTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
+        intel.hostTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
     }
 
     /// Main thread, every snapshot.

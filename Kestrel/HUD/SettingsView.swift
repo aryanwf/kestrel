@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.cameraLens) private var cameraLens = "wide"
     @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
     @AppStorage(SettingsKey.recordMic) private var recordMic = false
+    @AppStorage(SettingsKey.hostVehicleMode) private var hostVehicleMode = false
     @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
 
     @State private var watchlist: [WatchItem] = []
@@ -30,6 +31,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("INTEL ENABLED", isOn: $intelEnabled)
                     Toggle("SCENE CALLOUTS", isOn: $sceneCallouts)
+                    Toggle("HOST VEHICLE MODE", isOn: $hostVehicleMode)
                     SecureField("GEMINI API KEY", text: $apiKey)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -49,7 +51,7 @@ struct SettingsView: View {
                 } header: {
                     Text("INTEL // GEMINI")
                 } footer: {
-                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plates are always masked before upload.")
+                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plates are always masked before upload. Host vehicle mode sends a masked frame every few seconds to identify the car you are sitting in.")
                         .font(small)
                 }
 

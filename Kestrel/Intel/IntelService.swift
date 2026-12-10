@@ -92,6 +92,8 @@ final class IntelService: ObservableObject {
     @Published private(set) var callouts: [SceneCallout] = []
     @Published private(set) var intelStatus = "INTEL // NO KEY"
     @Published private(set) var lockedTrackID: String?
+    /// Host vehicle mode: evidence about the car the phone is in.
+    @Published private(set) var host = HostVehicleState()
 
     static let calloutLifetime: CFTimeInterval = 5
     private static let sceneInterval: CFTimeInterval = 5
@@ -129,6 +131,16 @@ final class IntelService: ObservableObject {
     private var sceneQueued = false
     private var sceneGrabID = 0
     private var lastSceneAt: CFTimeInterval = 0
+
+    private var evidence = HostEvidence()
+    private var hostActive = false
+    private var hostBusy = false
+    private var hostQueued = false
+    private var hostGrabID = 0
+    private var lastHostAt: CFTimeInterval = 0
+    private var hostStart: CFTimeInterval = 0
+    private static let hostInterval: CFTimeInterval = 4
+    private static let hostConfirmedInterval: CFTimeInterval = 20
 
     private let monitor = NWPathMonitor()
     private var timer: Timer?
@@ -242,6 +254,68 @@ final class IntelService: ObservableObject {
         requestFrame { [weak self] image in
             DispatchQueue.main.async { self?.sceneFrameArrived(image, grabID: grabID, key: key) }
         }
+    }
+
+    /// Host vehicle mode. Same contract as `sceneTick` (the frame is already masked). Sends a frame about every
+    /// 4 s until the car is confirmed, then every 20 s to keep it confirmed. Shares the request queue and
+    /// back-off with everything else.
+    func hostTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
+        guard Settings.hostVehicleMode else {
+            if hostActive { resetHost() }
+            return
+        }
+        hostActive = true
+        guard Settings.intelEnabled, !hostBusy else { return }
+        let key = Settings.geminiApiKey
+        guard !key.isEmpty, online else { return }
+        let now = CACurrentMediaTime()
+        let interval = host.confirmed ? Self.hostConfirmedInterval : Self.hostInterval
+        guard now - lastHostAt >= interval, blockedUntil <= now else { return }
+
+        if hostStart == 0 { hostStart = now }
+        lastHostAt = now
+        hostBusy = true
+        hostGrabID += 1
+        let grabID = hostGrabID
+        requestFrame { [weak self] image in
+            DispatchQueue.main.async { self?.hostFrameArrived(image, grabID: grabID, key: key) }
+        }
+    }
+
+    private func resetHost() {
+        hostActive = false
+        hostBusy = false
+        hostQueued = false
+        hostStart = 0
+        lastHostAt = 0
+        evidence = HostEvidence()
+        host = HostVehicleState()
+    }
+
+    private func hostFrameArrived(_ image: CGImage?, grabID: Int, key: String) {
+        guard grabID == hostGrabID, hostBusy, !hostQueued else { return }
+        guard let image else {
+            hostBusy = false
+            lastHostAt = CACurrentMediaTime() - Self.hostInterval + 0.5
+            return
+        }
+        hostQueued = true
+        let model = Settings.geminiModel
+        let client = self.client
+        enqueue(Job(priority: 1, work: { [weak self] in
+            let guess = try await IntelService.queryHost(client: client, key: key, model: model, frame: image)
+            await MainActor.run { self?.applyHost(guess) }
+        }, onFail: { [weak self] in
+            self?.hostBusy = false
+            self?.hostQueued = false
+        }))
+    }
+
+    private func applyHost(_ guess: HostGuess) {
+        hostBusy = false
+        hostQueued = false
+        guard hostActive else { return }
+        host = evidence.add(guess, elapsed: max(0, CACurrentMediaTime() - hostStart))
     }
 
     private func sceneFrameArrived(_ image: CGImage?, grabID: Int, key: String) {
@@ -450,6 +524,29 @@ final class IntelService: ObservableObject {
         return guess
     }
 
+    private static func queryHost(client: GeminiClient, key: String, model: String, frame: CGImage) async throws -> HostGuess {
+        guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw GeminiError.decoding }
+
+        let prompt = """
+        This frame comes from a phone mounted INSIDE a car, looking forward through the windshield. Identify the car the phone is sitting in, using only interior and cabin clues: dashboard shape, steering wheel and its logo, gauge cluster, infotainment screen, air vents, gear shifter, door panel, seats, and any part of the hood or A-pillars you can see.
+        Ignore every other vehicle seen outside. Black rectangles are deliberately masked areas: ignore them.
+        Give make, model and generation (production years such as "2015-23"). clues are up to 4 short observations visible in this frame, each like "PART // DETAIL" in capitals, at most 28 characters, for example "STEERING WHEEL // DODGE BADGE".
+        confidence is between 0 and 1. If the interior is not visible or you cannot tell, leave make and model empty, give no clues you cannot see, and use confidence 0. Do not guess.
+        """
+        let schema = Schema.object([
+            ("make", Schema.string()),
+            ("model", Schema.string()),
+            ("generation", Schema.string("production years, for example 2015-23")),
+            ("clues", Schema.array(of: Schema.string())),
+            ("confidence", Schema.number("0 to 1")),
+        ])
+        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 400)
+        guard let data = text.data(using: .utf8), let guess = try? JSONDecoder().decode(HostGuess.self, from: data) else {
+            throw GeminiError.decoding
+        }
+        return guess
+    }
+
     private static func queryScene(client: GeminiClient, key: String, model: String, frame: CGImage, mask: [CGRect]) async throws -> [SceneItem] {
         guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7, mask: mask) else { throw GeminiError.decoding }
 
@@ -567,6 +664,7 @@ final class IntelService: ObservableObject {
         let now = CACurrentMediaTime()
         // The camera never answered the frame request: give up and try again later.
         if sceneBusy, !sceneQueued, now - lastSceneAt > 2 { sceneBusy = false }
+        if hostBusy, !hostQueued, now - lastHostAt > 2 { hostBusy = false }
         if callouts.contains(where: { $0.expires <= now }) {
             callouts = callouts.filter { $0.expires > now }
         }
