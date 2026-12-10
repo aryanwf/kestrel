@@ -8,6 +8,8 @@ import QuartzCore
 final class Detector {
     var onResult: ((DetectionResult) -> Void)?
     private(set) var loadError: String?
+    /// False for the benchmark's detector, so it does not drive the scheduler's frame clock.
+    var reportsToScheduler = true
 
     /// Lowest confidence the model reports. The tracker decides what to do with weak detections.
     static let minConfidence = 0.1
@@ -63,14 +65,18 @@ final class Detector {
                 lock.unlock()
             }
 
-            let start = CACurrentMediaTime()
+            if reportsToScheduler { ANEScheduler.shared.detectorBegan() }
+            let token = PerfStats.shared.begin(.detector)
             let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
+            var failed = false
             do {
                 try handler.perform([request])
             } catch {
-                return
+                failed = true
             }
-            let ms = (CACurrentMediaTime() - start) * 1000
+            let ms = PerfStats.shared.end(token)
+            if reportsToScheduler { ANEScheduler.shared.detectorEnded() }
+            if failed { return }
 
             let observations = (request.results as? [VNRecognizedObjectObservation]) ?? []
             let detections = observations.compactMap { obs -> Detection? in

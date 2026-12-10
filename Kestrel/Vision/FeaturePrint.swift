@@ -36,32 +36,21 @@ enum FeaturePrint {
     }
 }
 
-/// Runs feature prints one at a time on a utility queue. A request is refused while two are waiting, so this never
-/// piles up work behind the detector.
+/// Runs feature prints through the ANE scheduler (lowest priority, only in spare time before the next detector pass).
+/// A request is refused while the scheduler already holds too many, so this never piles up work behind the detector.
 final class FeaturePrintService {
     static let shared = FeaturePrintService()
 
-    private let queue = DispatchQueue(label: "kestrel.featureprint", qos: .utility)
-    private let lock = NSLock()
-    private var pending = 0
+    /// Longest a crop may wait. The job holds a camera buffer, so it must not wait long.
+    private static let maxAge = 0.4
 
-    /// Returns false (and never calls `completion`) when two jobs are already waiting. `completion` runs on the service queue.
+    /// Returns false (and never calls `completion` or `dropped`) when the scheduler refuses the job. `completion`
+    /// runs on the scheduler queue. If the job expires or heat pauses it, `dropped` runs instead (default: `completion(nil)`).
     @discardableResult
-    func submit(buffer: CVPixelBuffer, rect: CGRect, completion: @escaping (VNFeaturePrintObservation?) -> Void) -> Bool {
-        lock.lock()
-        if pending >= 2 {
-            lock.unlock()
-            return false
-        }
-        pending += 1
-        lock.unlock()
-        queue.async { [self] in
-            let result = FeaturePrint.compute(buffer: buffer, rect: rect)
-            lock.lock()
-            pending -= 1
-            lock.unlock()
-            completion(result)
-        }
-        return true
+    func submit(buffer: CVPixelBuffer, rect: CGRect, dropped: (() -> Void)? = nil,
+                completion: @escaping (VNFeaturePrintObservation?) -> Void) -> Bool {
+        ANEScheduler.shared.submit(.prints, maxAge: Self.maxAge, work: {
+            completion(FeaturePrint.compute(buffer: buffer, rect: rect))
+        }, dropped: dropped ?? { completion(nil) })
     }
 }

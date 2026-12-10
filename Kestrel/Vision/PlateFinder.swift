@@ -4,11 +4,18 @@ import Vision
 import CoreVideo
 
 /// Runs the plate detector on a square region around one vehicle. Never reads plate text.
-/// Not thread-safe: call from one queue only.
+/// `detect` is not thread-safe: call it from one queue only (the ANE scheduler's). The status properties can be read anywhere.
 final class PlateFinder {
     private(set) var loadError: String?
     /// Set when the model returns an observation type we do not understand.
-    private(set) var formatProblem: String?
+    var formatProblem: String? {
+        problemLock.lock()
+        defer { problemLock.unlock() }
+        return _formatProblem
+    }
+
+    private var _formatProblem: String?
+    private let problemLock = NSLock()
 
     private var request: VNCoreMLRequest?
 
@@ -55,7 +62,9 @@ final class PlateFinder {
         }
         guard let results = request.results, !results.isEmpty else { return nil }
         guard let observations = results as? [VNRecognizedObjectObservation] else {
-            formatProblem = "PLATE MODEL OUTPUT \(type(of: results[0]))"
+            problemLock.lock()
+            _formatProblem = "PLATE MODEL OUTPUT \(type(of: results[0]))"
+            problemLock.unlock()
             return nil
         }
 

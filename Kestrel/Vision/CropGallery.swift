@@ -63,10 +63,16 @@ final class CropGallery {
 
     private let lock = NSLock()
     private var entries: [Int: Entry] = [:]
-    private var backlog = 0
-    private let background = DispatchQueue(label: "kestrel.gallery", qos: .utility)
-    private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+    private var ciContext: CIContext { Imaging.context }
     private var lastRender: Double = 0
+    private var minAddInterval = 0.5
+
+    /// Shortest time between two saved views of the same vehicle (the perf profile sets it).
+    func setMinAddInterval(_ seconds: Double) {
+        lock.lock()
+        minAddInterval = seconds
+        lock.unlock()
+    }
 
     // MARK: Reading
 
@@ -104,8 +110,9 @@ final class CropGallery {
 
         lock.lock()
         let existing = entries[trackID]
+        let spacing = minAddInterval
         lock.unlock()
-        if let existing, !existing.shots.isEmpty, time - existing.lastAdd < 0.5 { return }
+        if let existing, !existing.shots.isEmpty, time - existing.lastAdd < spacing { return }
 
         let edge: CGFloat = 0.01
         let clipped = rect.minX <= edge || rect.minY <= edge || rect.maxX >= 1 - edge || rect.maxY >= 1 - edge
@@ -254,35 +261,38 @@ final class CropGallery {
 
     // MARK: Background work
 
+    /// Classifier and feature print run as separate jobs on the ANE scheduler (classifier first, prints last), each
+    /// only when it fits into the time before the next detector pass. A refused job leaves that part of the shot empty.
     private func analyseLater(trackID: Int, shot: GalleryShot, lookupReID: Bool) {
-        lock.lock()
-        guard backlog < 6 else {
-            lock.unlock()
-            return
+        let scheduler = ANEScheduler.shared
+        let classifier = CarClassifierService.shared
+        if classifier.isAvailable {
+            scheduler.submit(.classifier, maxAge: 4, work: { [self] in
+                let probs = classifier.classify(shot.image)
+                lock.lock()
+                if var entry = entries[trackID], let index = entry.shots.firstIndex(where: { $0.id == shot.id }) {
+                    entry.shots[index].probs = probs
+                    if probs != nil {
+                        entry.classifier = classifier.average(entry.shots.compactMap { $0.probs })
+                    }
+                    entry.version += 1
+                    entries[trackID] = entry
+                }
+                lock.unlock()
+            })
         }
-        backlog += 1
-        lock.unlock()
-
-        background.async { [self] in
+        scheduler.submit(.prints, maxAge: 4, work: { [self] in
             let print = Self.featurePrint(shot.image)
-            let classifier = CarClassifierService.shared
-            let probs = classifier.isAvailable ? classifier.classify(shot.image) : nil
             let reid = (lookupReID && print != nil) ? ReIDCache.shared.lookup(print!) : nil
-
             lock.lock()
-            backlog -= 1
             if var entry = entries[trackID], let index = entry.shots.firstIndex(where: { $0.id == shot.id }) {
                 entry.shots[index].print = print
-                entry.shots[index].probs = probs
-                if probs != nil {
-                    entry.classifier = classifier.average(entry.shots.compactMap { $0.probs })
-                }
                 if let reid { entry.reid = reid }
                 entry.version += 1
                 entries[trackID] = entry
             }
             lock.unlock()
-        }
+        })
     }
 
     private static func featurePrint(_ image: CGImage) -> VNFeaturePrintObservation? {

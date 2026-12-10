@@ -147,7 +147,7 @@ final class TargetLock {
     private let lock = NSLock()
     private let trackQueue = DispatchQueue(label: "kestrel.lock.track", qos: .userInteractive)
     private let workQueue = DispatchQueue(label: "kestrel.lock.work", qos: .userInitiated)
-    private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+    private var ciContext: CIContext { Imaging.context }
 
     private struct GalleryItem {
         let crop: CGImage
@@ -173,6 +173,7 @@ final class TargetLock {
     private var level: VNRequestTrackingLevel = .accurate
     private var levelFrames = 0
     private var avgMs = 0.0
+    private var allowsFast = true
     private var frameCount = 0
     private var tracking = false
     private var latestBuffer: CVPixelBuffer?
@@ -197,6 +198,18 @@ final class TargetLock {
     private var sequenceLockID = -1
 
     // MARK: Public API
+
+    /// False keeps the Vision tracker at `.accurate` even when it is slow (BALANCED and MAX, unless the phone is hot).
+    func setAllowsFast(_ allowed: Bool) {
+        lock.lock()
+        allowsFast = allowed
+        if !allowed, level == .fast {
+            level = .accurate
+            levelFrames = 0
+            avgMs = 0
+        }
+        lock.unlock()
+    }
 
     var isActive: Bool {
         lock.lock()
@@ -444,14 +457,14 @@ final class TargetLock {
 
         let request = VNTrackObjectRequest(detectedObjectObservation: input)
         request.trackingLevel = wanted
-        let started = CACurrentMediaTime()
+        let token = PerfStats.shared.begin(.lock)
         var failed = false
         do {
             try sequence.perform([request], on: buffer, orientation: .up)
         } catch {
             failed = true
         }
-        let ms = (CACurrentMediaTime() - started) * 1000
+        let ms = PerfStats.shared.end(token)
         let result: VNDetectedObjectObservation? = failed ? nil : (request.results?.first as? VNDetectedObjectObservation)
 
         var cropJob: CGRect?
@@ -540,7 +553,7 @@ final class TargetLock {
     private func updateBudget(_ ms: Double) {
         avgMs = avgMs == 0 ? ms : avgMs * 0.9 + ms * 0.1
         levelFrames += 1
-        if level == .accurate, levelFrames > 30, avgMs > Self.budgetMs {
+        if level == .accurate, allowsFast, levelFrames > 30, avgMs > Self.budgetMs {
             level = .fast
             levelFrames = 0
             avgMs = 0
