@@ -55,6 +55,9 @@ final class VisionPipeline {
     private var inputInterval: Double = 1.0 / 60
     private var frameCounter = 0
 
+    /// Single-target lock. Runs on every camera frame, independent of the detector rate.
+    let targetLock = TargetLock()
+
     // Analysis queue only.
     private let tracker = Tracker()
     /// Multi-view crops per vehicle track for vehicle ID. Thread-safe; read it from any thread.
@@ -140,6 +143,10 @@ final class VisionPipeline {
         }
         lastFrameTime = now
         lock.unlock()
+
+        // The lock follows its target on every camera frame, even when the detector runs at 30 Hz or skips frames.
+        targetLock.frameStride = state.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 2 : 1
+        targetLock.process(buffer, time: now)
 
         guard let det else { return }
         if (state.rawValue >= ProcessInfo.ThermalState.serious.rawValue || halved) && n % 2 == 1 { return }
@@ -231,6 +238,8 @@ final class VisionPipeline {
                              focal: focal, plateReady: plateReady)
             }
         }
+
+        targetLock.fuse(tracks: tracker.confirmedTracks, detections: result.detections, time: time)
 
         let degraded = thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         let snapshot = PipelineSnapshot(
