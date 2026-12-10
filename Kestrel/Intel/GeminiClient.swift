@@ -89,7 +89,10 @@ enum GeminiError: Error {
     case noKey
     case offline
     case timeout
-    case rateLimited(retryAfter: Double?)
+    /// `daily` is true when the per-day quota is used up (it resets at midnight Pacific).
+    case rateLimited(retryAfter: Double?, daily: Bool)
+    /// HTTP 403 FREE_TIER_VERIFICATION_REQUIRED: the account must be verified in AI Studio.
+    case verifyRequired
     case server(Int)
     case http(Int, String)
     case blocked
@@ -106,7 +109,8 @@ enum GeminiError: Error {
         case .noKey: return "NO KEY"
         case .offline: return "OFFLINE"
         case .timeout: return "TIMEOUT"
-        case .rateLimited: return "RATE LIMITED"
+        case .rateLimited(_, let daily): return daily ? "DAILY QUOTA USED" : "RATE LIMITED"
+        case .verifyRequired: return "VERIFY ACCOUNT IN AI STUDIO"
         case .server(let code): return "SERVER ERROR \(code)"
         case .http(let code, let message): return message.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(message)"
         case .blocked: return "BLOCKED BY SAFETY FILTER"
@@ -142,6 +146,7 @@ private struct GenerateRequest: Encodable {
         var responseMimeType: String?
         var responseSchema: JSONValue?
         var thinkingConfig: ThinkingConfig?
+        var mediaResolution: String?
     }
 
     struct SystemInstruction: Encodable {
@@ -170,8 +175,15 @@ private struct GenerateResponse: Decodable {
         let blockReason: String?
     }
 
+    struct UsageMetadata: Decodable {
+        let promptTokenCount: Int?
+        let candidatesTokenCount: Int?
+        let thoughtsTokenCount: Int?
+    }
+
     let candidates: [Candidate]?
     let promptFeedback: PromptFeedback?
+    let usageMetadata: UsageMetadata?
 }
 
 private struct ErrorEnvelope: Decodable {
@@ -220,10 +232,34 @@ struct GeminiClient {
         prompt: String,
         jpeg: Data?,
         schema: JSONValue?,
-        maxOutputTokens: Int = 512
+        maxOutputTokens: Int = 512,
+        mediaResolution: String? = nil
     ) async throws -> String {
         try await generate(apiKey: apiKey, model: model, system: nil, prompt: prompt, jpegs: jpeg.map { [$0] } ?? [],
-                           schema: schema, maxOutputTokens: maxOutputTokens, thinkingLevel: nil)
+                           schema: schema, maxOutputTokens: maxOutputTokens, thinkingLevel: nil, mediaResolution: mediaResolution)
+    }
+
+    /// Image token budget per image (280 / 560 / 1120 on Gemini 3 and 4). nil keeps the model default (high).
+    static let lowRes = "MEDIA_RESOLUTION_LOW"
+    static let mediumRes = "MEDIA_RESOLUTION_MEDIUM"
+
+    /// Error for a non-200 answer, with the server's `retryDelay` and daily-quota hints parsed out of the body.
+    static func classify(code: Int, data: Data, retryAfterHeader: String?) -> GeminiError {
+        let body = String(data: data, encoding: .utf8) ?? ""
+        let lower = body.lowercased()
+        if code == 429 {
+            var delay = retryAfterHeader.flatMap { Double($0) }
+            if let regex = try? NSRegularExpression(pattern: "\"retryDelay\"\\s*:\\s*\"([0-9.]+)s\""),
+               let match = regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
+               let range = Range(match.range(at: 1), in: body), let value = Double(body[range]) {
+                delay = value
+            }
+            let daily = lower.contains("perday") || lower.contains("per day") || lower.contains("requests_per_day")
+            return .rateLimited(retryAfter: delay, daily: daily)
+        }
+        if code == 403, lower.contains("free_tier_verification_required") { return .verifyRequired }
+        let message = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error?.message ?? ""
+        return .http(code, String(message.prefix(120)))
     }
 
     /// Full form: optional system instruction, several images (sent before the prompt) and an explicit thinking level.
@@ -235,7 +271,8 @@ struct GeminiClient {
         jpegs: [Data],
         schema: JSONValue?,
         maxOutputTokens: Int = 512,
-        thinkingLevel: String?
+        thinkingLevel: String?,
+        mediaResolution: String? = nil
     ) async throws -> String {
         guard !apiKey.isEmpty else { throw GeminiError.noKey }
         guard let url = URL(string: "\(Self.endpoint)/\(model):generateContent") else { throw GeminiError.decoding }
@@ -253,7 +290,8 @@ struct GeminiClient {
                 maxOutputTokens: maxOutputTokens,
                 responseMimeType: schema == nil ? nil : "application/json",
                 responseSchema: schema,
-                thinkingConfig: .init(thinkingLevel: Self.thinkingLevel(for: model, requested: thinkingLevel))
+                thinkingConfig: .init(thinkingLevel: Self.thinkingLevel(for: model, requested: thinkingLevel)),
+                mediaResolution: jpegs.isEmpty ? nil : mediaResolution
             )
         )
         if let system { body.systemInstruction = .init(parts: [.init(text: system, inlineData: nil)]) }
@@ -281,17 +319,17 @@ struct GeminiClient {
 
         guard let http = response as? HTTPURLResponse else { throw GeminiError.decoding }
         let code = http.statusCode
-        if code == 429 {
-            let retry = (http.value(forHTTPHeaderField: "Retry-After")).flatMap { Double($0) }
-            throw GeminiError.rateLimited(retryAfter: retry)
-        }
         if code >= 500 { throw GeminiError.server(code) }
         if code != 200 {
-            let message = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error?.message ?? ""
-            throw GeminiError.http(code, String(message.prefix(120)))
+            throw Self.classify(code: code, data: data, retryAfterHeader: http.value(forHTTPHeaderField: "Retry-After"))
         }
 
         guard let decoded = try? JSONDecoder().decode(GenerateResponse.self, from: data) else { throw GeminiError.decoding }
+        if let meta = decoded.usageMetadata {
+            QuotaManager.shared.recordUsage(model: model, usage: GeminiUsage(
+                prompt: meta.promptTokenCount ?? 0, candidates: meta.candidatesTokenCount ?? 0, thoughts: meta.thoughtsTokenCount ?? 0
+            ))
+        }
         if decoded.promptFeedback?.blockReason != nil { throw GeminiError.blocked }
         let text = (decoded.candidates?.first?.content?.parts ?? [])
             .filter { $0.thought != true }

@@ -30,6 +30,20 @@ enum SettingsKey {
     static let displayThreshold = "displayThreshold"
     static let vehicleIDThreshold = "vehicleIDThreshold"
     static let ignoreTiny = "ignoreTiny"
+    static let apiTier = "apiTier"
+    static let quotaLimits = "quotaLimits"
+}
+
+enum APITier: String, CaseIterable {
+    case free
+    case paid
+}
+
+/// Requests per minute, requests per day and tokens per minute for one model. 0 means "not entered".
+struct ModelLimits: Codable, Equatable {
+    var rpm = 0
+    var rpd = 0
+    var tpm = 0
 }
 
 struct WatchItem: Codable, Identifiable, Equatable {
@@ -242,6 +256,54 @@ enum Settings {
     static var ignoreTiny: Bool {
         get { bool(SettingsKey.ignoreTiny, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.ignoreTiny) }
+    }
+
+    /// FREE (default) or PAID. Decides the rate limiting and which features are throttled.
+    static var apiTier: APITier {
+        get { APITier(rawValue: defaults.string(forKey: SettingsKey.apiTier) ?? "") ?? .free }
+        set { defaults.set(newValue.rawValue, forKey: SettingsKey.apiTier) }
+    }
+
+    /// Conservative free-tier numbers used until the real ones are entered from the AI Studio rate-limit page.
+    static func defaultLimits(for model: String) -> ModelLimits {
+        if GeminiClient.isLite(model) { return ModelLimits(rpm: 10, rpd: 500, tpm: 0) }
+        return ModelLimits(rpm: 5, rpd: 100, tpm: 0)
+    }
+
+    /// Limits typed in by the user (0 where blank).
+    static func enteredLimits(for model: String) -> ModelLimits {
+        decodeLimits(defaults.string(forKey: SettingsKey.quotaLimits) ?? "")[model] ?? ModelLimits()
+    }
+
+    static func setEnteredLimits(_ limits: ModelLimits, for model: String) {
+        var all = decodeLimits(defaults.string(forKey: SettingsKey.quotaLimits) ?? "")
+        all[model] = limits
+        if let data = try? JSONEncoder().encode(all), let text = String(data: data, encoding: .utf8) {
+            defaults.set(text, forKey: SettingsKey.quotaLimits)
+        }
+    }
+
+    /// Entered limits, with the defaults filling any blank field. TPM stays 0 (not enforced) when blank.
+    static func limits(for model: String) -> ModelLimits {
+        let entered = enteredLimits(for: model)
+        let fallback = defaultLimits(for: model)
+        return ModelLimits(
+            rpm: entered.rpm > 0 ? entered.rpm : fallback.rpm,
+            rpd: entered.rpd > 0 ? entered.rpd : fallback.rpd,
+            tpm: max(0, entered.tpm)
+        )
+    }
+
+    private static func decodeLimits(_ json: String) -> [String: ModelLimits] {
+        guard let data = json.data(using: .utf8), !data.isEmpty,
+              let all = try? JSONDecoder().decode([String: ModelLimits].self, from: data) else { return [:] }
+        return all
+    }
+
+    /// The escalation model actually used: paid-only models fall back to the default on the free tier.
+    static var effectiveEscalationModel: String {
+        let model = escalationModel
+        return apiTier == .free && paidOnlyModels.contains(model) ? defaultEscalationModel : model
     }
 
     static var isMetric: Bool { units == "metric" }
