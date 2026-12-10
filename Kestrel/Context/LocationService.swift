@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import UIKit
 
 struct LocationSnapshot {
     enum Fix {
@@ -50,7 +51,33 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         manager.distanceFilter = kCLDistanceFilterNone
         manager.activityType = .automotiveNavigation
         manager.headingFilter = 2
+        observeOrientation()
         updateAuthorization(manager.authorizationStatus)
+    }
+
+    private var orientationObserver: NSObjectProtocol?
+
+    /// Keeps the compass correct in portrait and both landscapes. Core Location needs the device orientation.
+    private func observeOrientation() {
+        let device = UIDevice.current
+        device.beginGeneratingDeviceOrientationNotifications()
+        applyOrientation(device.orientation)
+        orientationObserver = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.applyOrientation(UIDevice.current.orientation)
+        }
+    }
+
+    private func applyOrientation(_ orientation: UIDeviceOrientation) {
+        let mapped: CLDeviceOrientation
+        switch orientation {
+        case .portrait: mapped = .portrait
+        case .landscapeLeft: mapped = .landscapeLeft
+        case .landscapeRight: mapped = .landscapeRight
+        default: return
+        }
+        if manager.headingOrientation != mapped { manager.headingOrientation = mapped }
     }
 
     private func updateAuthorization(_ status: CLAuthorizationStatus) {
