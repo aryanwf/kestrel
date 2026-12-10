@@ -164,6 +164,44 @@ struct Track: Identifiable {
         return EgoMotion.shared.warp(r, from: motionTime, elapsed: elapsed)
     }
 
+    /// Seconds of extrapolation: linear up to 0.10 s, then easing to a hard limit of 0.18 s, so a slow detector makes
+    /// the box lag a little instead of running away with a stale velocity.
+    static func softElapsed(_ e: Double) -> Double {
+        let linear = 0.10
+        let extra = 0.08
+        return e <= linear ? e : linear + extra * (1 - exp(-(e - linear) / extra))
+    }
+
+    /// Rect for the camera content captured at `t` (CACurrentMediaTime clock), for drawing. Unlike `predictedRect`
+    /// this counts from the capture time of the frame the box was measured on, so camera motion and the object's own
+    /// motion are extrapolated over the same interval, and the object motion is soft-capped.
+    func displayRect(at t: Double) -> CGRect {
+        let base = motionTime > 0 ? motionTime : rectTime
+        let raw = max(t - base, 0)
+        let dt = CGFloat(Track.softElapsed(raw))
+        var r = rect.offsetBy(dx: velocity.dx * dt, dy: velocity.dy * dt)
+        if growth != 0 {
+            let k = CGFloat(exp(max(-1, min(2, growth)) * Double(dt)))
+            r = CGRect(x: r.midX - r.width * k / 2, y: r.midY - r.height * k / 2, width: r.width * k, height: r.height * k)
+        }
+        guard raw > 0, motionTime > 0 else { return r }
+        let w = EgoMotion.shared.warp(r, from: motionTime, elapsed: min(raw, 0.2))
+        guard w.midX.isFinite, w.midY.isFinite, w.width > 0, w.height > 0, r.width > 0, r.height > 0 else { return r }
+        // A warp this large in a fraction of a second is a bad estimate, not a real camera move.
+        var dx = w.midX - r.midX
+        var dy = w.midY - r.midY
+        let moved = (dx * dx + dy * dy).squareRoot()
+        if moved > 0.15 {
+            dx *= 0.15 / moved
+            dy *= 0.15 / moved
+        }
+        let ratioW = w.width / r.width
+        let ratioH = w.height / r.height
+        let sw = (ratioW > 0.75 && ratioW < 1.33) ? w.width : r.width
+        let sh = (ratioH > 0.75 && ratioH < 1.33) ? w.height : r.height
+        return CGRect(x: r.midX + dx - sw / 2, y: r.midY + dy - sh / 2, width: sw, height: sh)
+    }
+
     /// 1 while matched; fades to 0 between 0.2 s and 0.5 s after the last match.
     func opacity(at t: Double) -> Double {
         if misses == 0 { return 1 }

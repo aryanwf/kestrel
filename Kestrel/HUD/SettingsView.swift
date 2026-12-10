@@ -26,6 +26,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.hostVehicleMode) private var hostVehicleMode = false
     @AppStorage(SettingsKey.motionShutter) private var motionShutter = true
     @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
+    @AppStorage(SettingsKey.boxSmoothing) private var boxSmoothing = true
+    @AppStorage(SettingsKey.boxLatencyMs) private var boxLatencyMs = HUDAnimator.defaultLatencyMs
     @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
     @AppStorage(SettingsKey.strictDisplay) private var strictDisplay = true
     @AppStorage(SettingsKey.displayThreshold) private var displayThreshold = Settings.defaultDisplayThreshold
@@ -209,10 +211,12 @@ struct SettingsView: View {
                 Section {
                     Toggle("MOTION SHUTTER", isOn: $motionShutter)
                     Toggle("TRACKER DEBUG", isOn: $trackerDebug)
+                    Toggle("SMOOTH BOXES", isOn: $boxSmoothing)
+                    Stepper("BOX LATENCY \(boxLatencyMs) MS", value: $boxLatencyMs, in: 0...150, step: 10)
                 } header: {
                     Text("TRACKING")
                 } footer: {
-                    Text("Motion shutter caps the exposure at 1/250 s above 11 MPH in good light to cut motion blur. Tracker debug shows tentative and lost tracks, raw detections and the camera-motion readout (TRK n CMC dx,dy).")
+                    Text("Motion shutter caps the exposure at 1/250 s above 11 MPH in good light to cut motion blur. Tracker debug shows tentative and lost tracks, raw detections and the camera-motion readout (TRK n CMC dx,dy). Smooth boxes eases boxes between detections; turn it off to see the raw tracker. Box latency is how far behind the live camera the boxes are drawn so they line up with the preview: raise it if boxes lead a moving object, lower it if they trail.")
                         .font(small)
                 }
 
