@@ -136,13 +136,22 @@ extension IntelService {
     func reconsiderVehicles() {
         guard !dossiers.isEmpty else { return }
         let now = CACurrentMediaTime()
+        var waiting: [(String, VehicleDossier)] = []
         for (id, d) in dossiers {
             if let ended = d.endedAt {
                 if now - ended > 30 { dossiers[id] = nil }
                 continue
             }
-            considerQuery(trackID: id, d: d)
+            if let gallery = d.gallery { runOnDevice(trackID: id, d: d, gallery: gallery) }
+            // Free tier: new cars wait for their turn and are served best view first.
+            if quota.isFree, d.calls == 0, !isPriorityVehicle(id, d) {
+                waiting.append((id, d))
+            } else {
+                considerQuery(trackID: id, d: d)
+            }
         }
+        waiting.sort { ($0.1.gallery?.shots.first?.score ?? 0) > ($1.1.gallery?.shots.first?.score ?? 0) }
+        for (id, d) in waiting { considerQuery(trackID: id, d: d, ranked: true) }
     }
 
     // MARK: Badge OCR
@@ -194,8 +203,12 @@ extension IntelService {
     // MARK: On-device fallback
 
     private func runOnDevice(trackID: String, d: VehicleDossier, gallery: GallerySnapshot) {
-        guard !d.onDeviceTried, Settings.geminiApiKey.isEmpty || !online, OnDeviceVehicleID.isAvailable,
-              let best = gallery.shots.first else { return }
+        guard !d.onDeviceTried, OnDeviceVehicleID.isAvailable, let best = gallery.shots.first else { return }
+        // Used when the cloud is not an option, and when the free tier is throttling: the car still gets an ID.
+        let now = CACurrentMediaTime()
+        let cloudOff = Settings.geminiApiKey.isEmpty || !online || quota.isThrottled(Settings.geminiModel, now: now)
+        let starved = quota.isFree && d.calls == 0 && now - d.created > 6
+        guard cloudOff || starved else { return }
         d.onDeviceTried = true
         let image = best.image
         Task.detached(priority: .utility) { [weak self] in
@@ -255,13 +268,19 @@ extension IntelService {
     /// Starts at most one Gemini request for this vehicle when the policy says so:
     /// first pass with the fast model, then the strong model when unsure, disagreeing, locked or a watchlist candidate,
     /// and again when a clearly better view (1.5x the best score sent so far) arrives. At most 3 calls (4 for priority).
-    func considerQuery(trackID: String, d: VehicleDossier) {
+    /// On the free tier a car gets one first pass and one escalation (3 calls when locked or on the watchlist), two crops
+    /// at reduced image resolution, and only while the day's budget allows it.
+    func considerQuery(trackID: String, d: VehicleDossier, ranked: Bool = false) {
         let key = Settings.geminiApiKey
         guard !key.isEmpty, online, !d.busy, d.endedAt == nil, let gallery = d.gallery, let best = gallery.shots.first else { return }
         let now = CACurrentMediaTime()
+        let free = quota.isFree
+        let locked = lockedTrackID == trackID
         let priority = isPriorityVehicle(trackID, d)
-        guard d.calls < (priority ? Self.maxPriorityVehicleCalls : Self.maxVehicleCalls), blockedUntil <= now else { return }
+        let maxCalls = free ? (priority ? 3 : 2) : (priority ? Self.maxPriorityVehicleCalls : Self.maxVehicleCalls)
+        guard d.calls < maxCalls, now >= netBlockedUntil else { return }
         if d.calls > 0, now - d.lastCallEnd < 1.2 { return }
+        if free, d.calls == 0, !priority, !ranked { return }
 
         var chosen: VehicleTier?
         if d.calls == 0 {
@@ -273,13 +292,21 @@ extension IntelService {
                 // Wait a moment for a second view unless the vehicle matters.
                 if gallery.shots.count >= 2 || priority || now - d.created > 2.5 { chosen = .strong }
             }
-            if chosen == nil, best.score >= d.sentBestScore * 1.5, !d.fused.confirmed || priority {
+            if chosen == nil, !free || priority, best.score >= d.sentBestScore * 1.5, !d.fused.confirmed || priority {
                 chosen = (d.lastTier == .strong || (escalation && d.lastReported < 0.7)) ? .strong : .lite
             }
         }
         guard let tier = chosen else { return }
 
-        let shots = pickShots(gallery.shots, count: tier == .lite ? 2 : 3)
+        let kind: IntelKind = locked ? .locked : priority ? .watch : d.calls == 0 ? .firstPass : .escalation
+        let model = tier == .lite ? Settings.geminiModel : Settings.effectiveEscalationModel
+        guard !quota.isBlocked(model, now: now), quota.policyAllows(kind, model: model) else { return }
+        if kind == .firstPass {
+            guard quota.firstPassAvailable(now: now) else { return }
+            quota.noteFirstPass(now: now)
+        }
+
+        let shots = pickShots(gallery.shots, count: free ? 2 : (tier == .lite ? 2 : 3))
         var context = VehicleQuery.Context()
         context.ocrLines = (d.badge.map { [$0.text] } ?? []) + d.ocrWords
         context.modelNumbers = d.numberTexts
@@ -287,12 +314,19 @@ extension IntelService {
         context.colour = d.colour
         context.watch = Settings.watchlist
         let hinted = !gallery.classifier.isEmpty
-        let model = tier == .lite ? Settings.geminiModel : Settings.escalationModel
         let thinking: String? = tier == .lite ? nil : (priority && d.strongCalls >= 1 ? "medium" : "low")
         let client = tier == .lite ? self.client : self.strongClient
         let images = shots.map { $0.image }
         let watch = context.watch
         let answerID = d.nextAnswer
+        var media: String?
+        if free {
+            if tier == .lite {
+                media = (quota.fraction(model) ?? 1) < 0.5 ? GeminiClient.lowRes : GeminiClient.mediumRes
+            } else if !priority {
+                media = GeminiClient.mediumRes
+            }
+        }
 
         d.nextAnswer += 1
         d.busy = true
@@ -301,9 +335,19 @@ extension IntelService {
         d.lastTier = tier
         d.sentBestScore = best.score
 
-        enqueue(Job(priority: priority ? -1 : 0, work: { [weak self] in
+        enqueue(Job(kind: kind, model: model, ttl: free ? 20 : 25, isStale: { [weak self] in
+            // The track is gone, or the car was identified for certain while this waited.
+            guard let d = self?.dossiers[trackID] else { return true }
+            return d.endedAt != nil || (kind == .escalation && !priority && d.fused.confirmed)
+        }, onStale: { [weak self] in
+            // Never sent: give the call back.
+            guard let d = self?.dossiers[trackID] else { return }
+            d.busy = false
+            d.calls = max(0, d.calls - 1)
+            if tier == .strong { d.strongCalls = max(0, d.strongCalls - 1) }
+        }, work: { [weak self] in
             let answer = try await VehicleQuery.run(client: client, key: key, model: model, tier: tier, thinking: thinking,
-                                                    images: images, context: context)
+                                                    images: images, context: context, media: media)
             await MainActor.run {
                 self?.applyAnswer(trackID: trackID, answer: answer, tier: tier, hinted: hinted, answerID: answerID, watch: watch)
             }
@@ -313,7 +357,6 @@ extension IntelService {
             d.lastCallEnd = CACurrentMediaTime()
         }))
     }
-
     private func applyAnswer(trackID: String, answer: GeminiVehicleAnswer, tier: VehicleTier, hinted: Bool, answerID: Int, watch: [WatchItem]) {
         guard let d = dossiers[trackID] else { return }
         d.busy = false

@@ -219,12 +219,12 @@ enum VehicleQuery {
 
     /// Sends the crops (long side 640 px, JPEG 0.8) in one request.
     static func run(client: GeminiClient, key: String, model: String, tier: VehicleTier, thinking: String?,
-                    images: [CGImage], context: Context) async throws -> GeminiVehicleAnswer {
+                    images: [CGImage], context: Context, media: String? = nil) async throws -> GeminiVehicleAnswer {
         let jpegs = images.compactMap { GeminiClient.jpeg(from: $0, maxDimension: 640, quality: 0.8) }
         guard !jpegs.isEmpty else { throw GeminiError.decoding }
         let text = try await client.generate(
             apiKey: key, model: model, system: system, prompt: prompt(context, imageCount: jpegs.count), jpegs: jpegs,
-            schema: schema, maxOutputTokens: tier == .lite ? 1400 : 3200, thinkingLevel: thinking
+            schema: schema, maxOutputTokens: tier == .lite ? 1400 : 3200, thinkingLevel: thinking, mediaResolution: media
         )
         guard let data = text.data(using: .utf8), let answer = try? JSONDecoder().decode(GeminiVehicleAnswer.self, from: data) else {
             throw GeminiError.decoding

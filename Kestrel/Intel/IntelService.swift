@@ -150,6 +150,10 @@ final class IntelService: ObservableObject {
     @Published private(set) var target: IntelTarget?
     @Published private(set) var callouts: [SceneCallout] = []
     @Published private(set) var intelStatus = "INTEL // NO KEY"
+    /// `FREE 212/500` on the free tier, empty on the paid tier.
+    @Published private(set) var quotaBadge = ""
+    /// Share of today's requests left (1 when unknown).
+    @Published private(set) var quotaFraction = 1.0
     @Published private(set) var lockedTrackID: String?
     /// Gemini's answer for the locked object, by lock id (`TargetLockState.id`).
     @Published private(set) var targetIdents: [Int: TargetIdent] = [:]
@@ -158,7 +162,7 @@ final class IntelService: ObservableObject {
     @Published private(set) var host = HostVehicleState()
 
     static let calloutLifetime: CFTimeInterval = 5
-    private static let sceneInterval: CFTimeInterval = 5
+    private static var sceneInterval: CFTimeInterval { Settings.apiTier == .free ? 18 : 5 }
     private static let minRequestGap: CFTimeInterval = 0.34
     private static let maxInFlight = 2
     private static let maxAttempts = 3
@@ -167,18 +171,37 @@ final class IntelService: ObservableObject {
     /// Multi-image and thinking requests need longer.
     let strongClient = GeminiClient(timeout: 16)
 
+    /// One Gemini request waiting for its turn. The queue is ordered by `kind`; stale jobs are dropped unsent.
     struct Job {
-        let priority: Int
+        let kind: IntelKind
+        let model: String
         var attempts = 0
+        let expires: CFTimeInterval
+        let isStale: () -> Bool
+        /// Called instead of sending when the job is dropped unsent (stale, expired, quota used up).
+        let onStale: () -> Void
         let work: () async throws -> Void
+        /// Called when the job failed for good.
         let onFail: () -> Void
+
+        init(kind: IntelKind, model: String, ttl: CFTimeInterval = 25, isStale: @escaping () -> Bool = { false },
+             onStale: @escaping () -> Void = {}, work: @escaping () async throws -> Void, onFail: @escaping () -> Void) {
+            self.kind = kind
+            self.model = model
+            self.expires = CACurrentMediaTime() + ttl
+            self.isStale = isStale
+            self.onStale = onStale
+            self.work = work
+            self.onFail = onFail
+        }
     }
 
+    let quota = QuotaManager.shared
     private var queue: [Job] = []
     private var inFlight = 0
     private var lastStart: CFTimeInterval = 0
-    var blockedUntil: CFTimeInterval = 0
-    private var backoff: CFTimeInterval = 0
+    /// No request before this time (connection lost).
+    var netBlockedUntil: CFTimeInterval = 0
     private var pumpScheduled = false
     private var lastError: String?
     var online = true
@@ -201,8 +224,8 @@ final class IntelService: ObservableObject {
     private var hostGrabID = 0
     private var lastHostAt: CFTimeInterval = 0
     private var hostStart: CFTimeInterval = 0
-    private static let hostInterval: CFTimeInterval = 4
-    private static let hostConfirmedInterval: CFTimeInterval = 20
+    private static var hostInterval: CFTimeInterval { Settings.apiTier == .free ? 12 : 4 }
+    private static var hostConfirmedInterval: CFTimeInterval { Settings.apiTier == .free ? 60 : 20 }
 
     private let monitor = NWPathMonitor()
     private var timer: Timer?
@@ -250,15 +273,18 @@ final class IntelService: ObservableObject {
     func identifyTarget(lockID: Int, crop: CGImage) -> Bool {
         guard Settings.intelEnabled, online, !identifiedLocks.contains(lockID) else { return false }
         let key = Settings.geminiApiKey
-        guard !key.isEmpty else { return false }
+        let model = Settings.geminiModel
+        guard !key.isEmpty, quota.policyAllows(.locked, model: model) else { return false }
         identifiedLocks.insert(lockID)
 
-        let model = Settings.geminiModel
         let client = self.client
-        enqueue(Job(priority: 0, work: { [weak self] in
-            let guess = try await IntelService.queryTarget(client: client, key: key, model: model, crop: crop)
+        let media = Self.res(GeminiClient.mediumRes)
+        enqueue(Job(kind: .locked, model: model, ttl: 40, work: { [weak self] in
+            let guess = try await IntelService.queryTarget(client: client, key: key, model: model, crop: crop, media: media)
             await MainActor.run { self?.applyTargetGuess(lockID: lockID, guess: guess) }
-        }, onFail: {}))
+        }, onFail: { [weak self] in
+            self?.identifiedLocks.remove(lockID)
+        }))
         return true
     }
 
@@ -294,7 +320,9 @@ final class IntelService: ObservableObject {
         let key = Settings.geminiApiKey
         guard !key.isEmpty, online else { return }
         let now = CACurrentMediaTime()
-        guard now - lastSceneAt >= Self.sceneInterval, blockedUntil <= now else { return }
+        let model = Settings.geminiModel
+        guard now - lastSceneAt >= Self.sceneInterval, !quota.isBlocked(model, now: now),
+              quota.policyAllows(.scene, model: model), now >= netBlockedUntil else { return }
 
         lastSceneAt = now
         sceneBusy = true
@@ -316,12 +344,15 @@ final class IntelService: ObservableObject {
         hostActive = true
         guard Settings.intelEnabled, !hostBusy else { return }
         let key = Settings.geminiApiKey
-        // The on-device model is only used when the cloud is not an option.
-        let local = (key.isEmpty || !online) && OnDeviceVehicleID.isAvailable
-        guard local || (!key.isEmpty && online) else { return }
+        // The on-device model is used when the cloud is not an option or is running low.
+        let model = Settings.geminiModel
         let now = CACurrentMediaTime()
+        let cloudOK = !key.isEmpty && online && quota.policyAllows(.host, model: model) && !quota.isBlocked(model, now: now)
+            && now >= netBlockedUntil
+        let local = !cloudOK && OnDeviceVehicleID.isAvailable
+        guard local || cloudOK else { return }
         let interval = host.confirmed ? Self.hostConfirmedInterval : Self.hostInterval
-        guard now - lastHostAt >= interval, blockedUntil <= now else { return }
+        guard now - lastHostAt >= interval else { return }
 
         if hostStart == 0 { hostStart = now }
         lastHostAt = now
@@ -367,13 +398,15 @@ final class IntelService: ObservableObject {
         }
         let model = Settings.geminiModel
         let client = self.client
-        enqueue(Job(priority: 1, work: { [weak self] in
-            let guess = try await IntelService.queryHost(client: client, key: key, model: model, frame: image)
-            await MainActor.run { self?.applyHost(guess) }
-        }, onFail: { [weak self] in
+        let media = Self.res(GeminiClient.mediumRes)
+        let reset: () -> Void = { [weak self] in
             self?.hostBusy = false
             self?.hostQueued = false
-        }))
+        }
+        enqueue(Job(kind: .host, model: model, ttl: 12, isStale: { !Settings.hostVehicleMode || !Settings.intelEnabled }, onStale: reset, work: { [weak self] in
+            let guess = try await IntelService.queryHost(client: client, key: key, model: model, frame: image, media: media)
+            await MainActor.run { self?.applyHost(guess) }
+        }, onFail: reset))
     }
 
     private func applyHost(_ guess: HostGuess, onDevice: Bool = false) {
@@ -395,13 +428,15 @@ final class IntelService: ObservableObject {
         sceneQueued = true
         let model = Settings.geminiModel
         let client = self.client
-        enqueue(Job(priority: 1, work: { [weak self] in
-            let items = try await IntelService.queryScene(client: client, key: key, model: model, frame: image)
-            await MainActor.run { self?.applyScene(items) }
-        }, onFail: { [weak self] in
+        let media = Self.res(GeminiClient.lowRes)
+        let reset: () -> Void = { [weak self] in
             self?.sceneBusy = false
             self?.sceneQueued = false
-        }))
+        }
+        enqueue(Job(kind: .scene, model: model, ttl: 10, isStale: { !Settings.sceneCalloutsEnabled || !Settings.intelEnabled }, onStale: reset, work: { [weak self] in
+            let items = try await IntelService.queryScene(client: client, key: key, model: model, frame: image, media: media)
+            await MainActor.run { self?.applyScene(items) }
+        }, onFail: reset))
     }
 
     // MARK: Applying results (main thread)
@@ -452,7 +487,7 @@ final class IntelService: ObservableObject {
 
     // MARK: Requests (off main)
 
-    private static func queryTarget(client: GeminiClient, key: String, model: String, crop: CGImage) async throws -> TargetGuess {
+    private static func queryTarget(client: GeminiClient, key: String, model: String, crop: CGImage, media: String?) async throws -> TargetGuess {
         guard let jpeg = GeminiClient.jpeg(from: crop, maxDimension: 384, quality: 0.7) else { throw GeminiError.decoding }
 
         let prompt = """
@@ -466,14 +501,14 @@ final class IntelService: ObservableObject {
             ("detail", Schema.string()),
             ("confidence", Schema.number("0 to 1")),
         ])
-        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 200)
+        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 200, mediaResolution: media)
         guard let data = text.data(using: .utf8), let guess = try? JSONDecoder().decode(TargetGuess.self, from: data) else {
             throw GeminiError.decoding
         }
         return guess
     }
 
-    private static func queryHost(client: GeminiClient, key: String, model: String, frame: CGImage) async throws -> HostGuess {
+    private static func queryHost(client: GeminiClient, key: String, model: String, frame: CGImage, media: String?) async throws -> HostGuess {
         guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw GeminiError.decoding }
 
         let prompt = """
@@ -489,14 +524,14 @@ final class IntelService: ObservableObject {
             ("clues", Schema.array(of: Schema.string())),
             ("confidence", Schema.number("0 to 1")),
         ])
-        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 400)
+        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 400, mediaResolution: media)
         guard let data = text.data(using: .utf8), let guess = try? JSONDecoder().decode(HostGuess.self, from: data) else {
             throw GeminiError.decoding
         }
         return guess
     }
 
-    private static func queryScene(client: GeminiClient, key: String, model: String, frame: CGImage) async throws -> [SceneItem] {
+    private static func queryScene(client: GeminiClient, key: String, model: String, frame: CGImage, media: String?) async throws -> [SceneItem] {
         guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw GeminiError.decoding }
 
         let prompt = """
@@ -510,7 +545,7 @@ final class IntelService: ObservableObject {
             ("box_2d", Schema.array(of: Schema.integer())),
             ("confidence", Schema.number("0 to 1")),
         ])
-        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: Schema.array(of: item), maxOutputTokens: 700)
+        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: Schema.array(of: item), maxOutputTokens: 700, mediaResolution: media)
         guard let data = text.data(using: .utf8), let items = try? JSONDecoder().decode([SceneItem].self, from: data) else {
             throw GeminiError.decoding
         }
@@ -519,46 +554,89 @@ final class IntelService: ObservableObject {
 
     // MARK: Rate limiting and queue
 
+    /// Image token budget on the free tier; the paid tier keeps the model default.
+    static func res(_ level: String) -> String? { Settings.apiTier == .free ? level : nil }
+
     func enqueue(_ job: Job) {
-        if let index = queue.firstIndex(where: { $0.priority > job.priority }) {
-            queue.insert(job, at: index)
-        } else {
-            queue.append(job)
-        }
+        insert(job, front: false)
+        let cap = quota.isFree ? 8 : 40
+        while queue.count > cap, let last = queue.popLast() { last.onStale() }
         pump()
     }
 
+    /// Keeps the queue ordered by kind (locked first, host last); first in, first out within a kind.
+    private func insert(_ job: Job, front: Bool) {
+        let index = queue.firstIndex(where: { front ? $0.kind >= job.kind : $0.kind > job.kind }) ?? queue.count
+        queue.insert(job, at: index)
+    }
+
+    /// Starts the most important job the quota manager lets through. Called on every enqueue, completion and tick.
     private func pump() {
-        guard !queue.isEmpty, inFlight < Self.maxInFlight else { return }
         let now = CACurrentMediaTime()
-        let wait = max(blockedUntil - now, lastStart + Self.minRequestGap - now)
-        if wait > 0 {
-            guard !pumpScheduled else { return }
+        var i = 0
+        while i < queue.count {
+            let job = queue[i]
+            if job.expires <= now || job.isStale() {
+                queue.remove(at: i)
+                job.onStale()
+            } else {
+                i += 1
+            }
+        }
+        guard !queue.isEmpty, inFlight < Self.maxInFlight else { return }
+
+        var wait: TimeInterval?
+        if now < netBlockedUntil {
+            wait = netBlockedUntil - now
+        } else if now < lastStart + Self.minRequestGap {
+            wait = lastStart + Self.minRequestGap - now
+        } else {
+            var index = 0
+            while index < queue.count {
+                let job = queue[index]
+                switch quota.admit(model: job.model, kind: job.kind, now: now) {
+                case .deny:
+                    queue.remove(at: index)
+                    job.onStale()
+                case .wait(let seconds):
+                    wait = min(wait ?? seconds, seconds)
+                    index += 1
+                case .go:
+                    queue.remove(at: index)
+                    start(job, now: now)
+                    pump()
+                    return
+                }
+            }
+        }
+
+        if let wait, !pumpScheduled {
             pumpScheduled = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + min(max(wait, 0.05), 2)) { [weak self] in
                 self?.pumpScheduled = false
                 self?.pump()
             }
-            return
         }
+    }
 
-        let job = queue.removeFirst()
+    private func start(_ job: Job, now: CFTimeInterval) {
         inFlight += 1
         lastStart = now
+        quota.started(model: job.model)
         Task { [weak self] in
             do {
                 try await job.work()
-                await MainActor.run { self?.jobSucceeded() }
+                await MainActor.run { self?.jobSucceeded(job) }
             } catch {
                 await MainActor.run { self?.jobFailed(job, error: error) }
             }
         }
-        pump()
     }
 
-    private func jobSucceeded() {
+    private func jobSucceeded(_ job: Job) {
         inFlight -= 1
-        backoff = 0
+        quota.finished(model: job.model)
+        quota.succeeded(model: job.model)
         lastError = nil
         refreshStatus()
         pump()
@@ -566,23 +644,26 @@ final class IntelService: ObservableObject {
 
     private func jobFailed(_ job: Job, error: Error) {
         inFlight -= 1
+        quota.finished(model: job.model)
         let now = CACurrentMediaTime()
         var retry = false
 
         if let gemini = error as? GeminiError {
             switch gemini {
-            case .rateLimited(let retryAfter):
-                backoff = min(60, max(backoff * 2, 2))
-                blockedUntil = now + max(backoff, retryAfter ?? 0)
-                lastError = "INTEL // RATE LIMITED"
+            case .rateLimited(let retryAfter, let daily):
+                quota.rateLimited(model: job.model, retryDelay: retryAfter, daily: daily, now: now)
+                lastError = daily ? nil : "INTEL // RATE LIMITED"
+                retry = !daily
+            case .verifyRequired:
+                quota.needsVerification(now: now)
+                lastError = nil
                 retry = true
             case .server:
-                backoff = min(60, max(backoff * 2, 2))
-                blockedUntil = now + backoff
+                quota.backOff(model: job.model, now: now)
                 lastError = "INTEL // SERVER ERROR"
                 retry = true
             case .offline:
-                blockedUntil = now + 3
+                netBlockedUntil = now + 3
                 lastError = "INTEL // OFFLINE"
                 retry = true
             case .timeout:
@@ -602,7 +683,7 @@ final class IntelService: ObservableObject {
         if retry, job.attempts + 1 < Self.maxAttempts {
             var again = job
             again.attempts += 1
-            queue.insert(again, at: 0)
+            insert(again, front: true)
         } else {
             job.onFail()
         }
@@ -619,13 +700,15 @@ final class IntelService: ObservableObject {
             callouts = callouts.filter { $0.expires > now }
         }
         reconsiderVehicles()
-        if lastError != nil, blockedUntil <= now, inFlight == 0, queue.isEmpty, now - lastStart > 10 {
+        if lastError != nil, !quota.isBlocked(Settings.geminiModel, now: now), inFlight == 0, queue.isEmpty, now - lastStart > 10 {
             lastError = nil
         }
+        pump()
         refreshStatus()
     }
 
     private func refreshStatus() {
+        let primary = Settings.geminiModel
         let status: String
         if !Settings.intelEnabled {
             status = "INTEL // OFF"
@@ -633,7 +716,11 @@ final class IntelService: ObservableObject {
             status = "INTEL // NO KEY"
         } else if !online {
             status = "INTEL // OFFLINE"
-        } else if blockedUntil > CACurrentMediaTime(), backoff > 0 {
+        } else if quota.verifyRequired {
+            status = "INTEL // VERIFY ACCOUNT IN AI STUDIO"
+        } else if quota.isExhausted(primary) {
+            status = "INTEL // DAILY QUOTA USED \u{2014} RESETS \(quota.resetText)"
+        } else if quota.blockedUntil(primary) > CACurrentMediaTime(), lastError == "INTEL // RATE LIMITED" {
             status = "INTEL // RATE LIMITED"
         } else if let lastError {
             status = lastError
@@ -641,5 +728,13 @@ final class IntelService: ObservableObject {
             status = "INTEL // ONLINE"
         }
         if status != intelStatus { intelStatus = status }
+
+        var models = [primary]
+        if Settings.escalationEnabled { models.append(Settings.effectiveEscalationModel) }
+        let badge = quota.badge(models: models)
+        let text = badge?.text ?? ""
+        let fraction = badge?.fraction ?? 1
+        if text != quotaBadge { quotaBadge = text }
+        if fraction != quotaFraction { quotaFraction = fraction }
     }
 }
