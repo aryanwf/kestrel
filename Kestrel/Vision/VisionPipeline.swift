@@ -57,6 +57,8 @@ final class VisionPipeline {
 
     // Analysis queue only.
     private let tracker = Tracker()
+    /// Multi-view crops per vehicle track for vehicle ID. Thread-safe; read it from any thread.
+    let gallery = CropGallery()
     private lazy var plateFinder = PlateFinder()
     private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
     private var detTick = 0
@@ -219,6 +221,7 @@ final class VisionPipeline {
         for s in tracker.states {
             s.track.plates.removeAll { time - $0.lastSeen > 0.7 }
         }
+        if detTick % 60 == 0 { gallery.prune(keeping: Set(tracker.states.map { $0.track.id })) }
 
         let focal = Ranging.focalPixels(fovDegrees: fov, frameSize: frameSize)
         let plateReady = plateFinder.isAvailable
@@ -269,6 +272,7 @@ final class VisionPipeline {
                 }
                 updateBestCrop(s, view: view, buffer: buffer, time: time, frameSize: frameSize,
                                widthPx: widthPx, heightPx: heightPx, plateReady: plateReady)
+                gallery.consider(trackID: s.track.id, rect: rect, time: time, view: view, buffer: buffer)
             }
         case .sig:
             if s.ticks % 2 == 1 && heightPx >= 8 {

@@ -1,0 +1,296 @@
+import Foundation
+import CoreImage
+import CoreVideo
+import CoreGraphics
+import Vision
+
+/// One saved view of a vehicle, cut from the full-resolution camera buffer.
+struct GalleryShot: Identifiable {
+    let id: Int
+    /// CACurrentMediaTime clock.
+    let time: Double
+    /// Normalized rect (top-left origin) in the frame it was taken from.
+    let rect: CGRect
+    let aspect: CGFloat
+    /// 0 front or rear (narrow), 1 three-quarter, 2 side (wide).
+    let bucket: Int
+    let score: Float
+    let sharpness: Float
+    /// At most 640 px on the long side, 10% padding, no plate masking.
+    let image: CGImage
+    var print: VNFeaturePrintObservation?
+    /// Classifier probabilities for this crop (top classes only).
+    var probs: [String: Float]?
+}
+
+/// What the intel side reads for a track.
+struct GallerySnapshot {
+    var version: Int
+    /// Best first.
+    var shots: [GalleryShot]
+    /// Classifier output averaged over the shots that have been classified, best first.
+    var classifier: [ClassifierPrediction]
+    /// Set when the first shot matched a car seen earlier.
+    var reid: CachedVehicleID?
+
+    var bestScore: Float { shots.first?.score ?? 0 }
+    var bestPrint: VNFeaturePrintObservation? { shots.first(where: { $0.print != nil })?.print }
+}
+
+/// Keeps up to 4 diverse, sharp, unclipped views per vehicle track. Thread-safe.
+///
+/// `consider` runs on the pipeline analysis queue and only renders a crop when it would be kept. Feature prints,
+/// the car classifier and re-ID lookups run afterwards on a background queue.
+final class CropGallery {
+    static let maxShots = 4
+    static let maxSide: CGFloat = 640
+    private static let padding: CGFloat = 0.10
+
+    private struct Entry {
+        var shots: [GalleryShot] = []
+        var version = 0
+        var lastAdd: Double = 0
+        var nextID = 1
+        var classifier: [ClassifierPrediction] = []
+        var reid: CachedVehicleID?
+    }
+
+    private enum Plan {
+        case add
+        case replace(Int)
+        case reject
+    }
+
+    private let lock = NSLock()
+    private var entries: [Int: Entry] = [:]
+    private var backlog = 0
+    private let background = DispatchQueue(label: "kestrel.gallery", qos: .utility)
+    private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+    private var lastRender: Double = 0
+
+    // MARK: Reading
+
+    func version(of trackID: Int) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[trackID]?.version ?? 0
+    }
+
+    func snapshot(of trackID: Int) -> GallerySnapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[trackID], !entry.shots.isEmpty else { return nil }
+        return GallerySnapshot(version: entry.version, shots: entry.shots.sorted { $0.score > $1.score },
+                               classifier: entry.classifier, reid: entry.reid)
+    }
+
+    /// Drops galleries of tracks that no longer exist.
+    func prune(keeping live: Set<Int>) {
+        lock.lock()
+        entries = entries.filter { live.contains($0.key) }
+        lock.unlock()
+    }
+
+    // MARK: Writing (analysis queue)
+
+    /// Call for a vehicle track with its current box. Cheap unless the view would be kept.
+    func consider(trackID: Int, rect: CGRect, time: Double, view: PixelView, buffer: CVPixelBuffer) {
+        let W = CGFloat(CVPixelBufferGetWidth(buffer))
+        let H = CGFloat(CVPixelBufferGetHeight(buffer))
+        let wPx = rect.width * W
+        let hPx = rect.height * H
+        let longSide = max(wPx, hPx)
+        guard longSide >= 120, min(wPx, hPx) >= 56, time - lastRender >= 0.05 else { return }
+
+        lock.lock()
+        let existing = entries[trackID]
+        lock.unlock()
+        if let existing, !existing.shots.isEmpty, time - existing.lastAdd < 0.5 { return }
+
+        let edge: CGFloat = 0.01
+        let clipped = rect.minX <= edge || rect.minY <= edge || rect.maxX >= 1 - edge || rect.maxY >= 1 - edge
+        let aspect = wPx / max(hPx, 1)
+        let bucket = aspect < 1.45 ? 0 : (aspect < 2.0 ? 1 : 2)
+        let viewFactor: Float = bucket == 0 ? 1.0 : (bucket == 1 ? 0.92 : 0.75)
+        let lap = Self.laplacianVariance(view, rect: rect)
+        let sharp = min(1, log10(1 + lap) / 2.8)
+        let size = Float(min(1, longSide / Self.maxSide))
+        let score = size * (0.2 + 0.8 * sharp) * viewFactor * (clipped ? 0.45 : 1)
+        guard score >= 0.06 else { return }
+
+        lock.lock()
+        let plan = Self.plan(shots: entries[trackID]?.shots ?? [], bucket: bucket, time: time, score: score)
+        lock.unlock()
+        if case .reject = plan { return }
+
+        guard let image = renderCrop(buffer, rect: rect) else { return }
+        lastRender = time
+
+        lock.lock()
+        var entry = entries[trackID] ?? Entry()
+        let shot = GalleryShot(id: entry.nextID, time: time, rect: rect, aspect: aspect, bucket: bucket,
+                               score: score, sharpness: lap, image: image, print: nil, probs: nil)
+        entry.nextID += 1
+        switch plan {
+        case .replace(let index) where entry.shots.indices.contains(index):
+            entry.shots[index] = shot
+        default:
+            if entry.shots.count < Self.maxShots { entry.shots.append(shot) } else { lock.unlock(); return }
+        }
+        entry.lastAdd = time
+        entry.version += 1
+        let first = entry.shots.count == 1
+        entries[trackID] = entry
+        lock.unlock()
+
+        analyseLater(trackID: trackID, shot: shot, lookupReID: first)
+    }
+
+    // MARK: Selection
+
+    /// Value of keeping a shot: its score, discounted when it duplicates another view.
+    private static func value(of shot: GalleryShot, among shots: [GalleryShot]) -> Float {
+        let others = shots.filter { $0.id != shot.id }
+        guard !others.isEmpty else { return shot.score }
+        var unique: Float = others.contains(where: { $0.bucket == shot.bucket }) ? 0.7 : 1.0
+        if others.contains(where: { $0.bucket == shot.bucket && abs($0.time - shot.time) < 1.5 }) { unique = 0.55 }
+        if shot.print != nil {
+            let distances = others.compactMap { other -> Float? in distance(shot, other) }
+            if let nearest = distances.min() {
+                var widest: Float = 0
+                for a in shots {
+                    for b in shots where a.id < b.id {
+                        if let d = distance(a, b) { widest = max(widest, d) }
+                    }
+                }
+                if widest > 0 { unique = (unique + (0.5 + 0.5 * min(1, nearest / widest))) / 2 }
+            }
+        }
+        return shot.score * unique
+    }
+
+    private static func distance(_ a: GalleryShot, _ b: GalleryShot) -> Float? {
+        guard let x = a.print, let y = b.print else { return nil }
+        var d: Float = 0
+        do { try x.computeDistance(&d, to: y) } catch { return nil }
+        return d
+    }
+
+    private static func plan(shots: [GalleryShot], bucket: Int, time: Double, score: Float) -> Plan {
+        if shots.isEmpty { return .add }
+        if shots.count < maxShots {
+            // A near duplicate (same viewpoint, taken moments ago) only replaces its twin when clearly better.
+            if let twin = shots.firstIndex(where: { $0.bucket == bucket && abs($0.time - time) < 1.5 }) {
+                return score > shots[twin].score * 1.2 ? .replace(twin) : .reject
+            }
+            return .add
+        }
+        let candidate: Float
+        if shots.contains(where: { $0.bucket == bucket && abs($0.time - time) < 1.5 }) {
+            candidate = score * 0.55
+        } else {
+            candidate = score * (shots.contains(where: { $0.bucket == bucket }) ? 0.7 : 1.0)
+        }
+        var victim = 0
+        var lowest = Float.greatestFiniteMagnitude
+        for (i, shot) in shots.enumerated() {
+            let v = value(of: shot, among: shots)
+            if v < lowest {
+                lowest = v
+                victim = i
+            }
+        }
+        return candidate > lowest * 1.15 ? .replace(victim) : .reject
+    }
+
+    // MARK: Rendering
+
+    private func renderCrop(_ buffer: CVPixelBuffer, rect: CGRect) -> CGImage? {
+        let W = CGFloat(CVPixelBufferGetWidth(buffer))
+        let H = CGFloat(CVPixelBufferGetHeight(buffer))
+        let padded = rect.insetBy(dx: -rect.width * Self.padding, dy: -rect.height * Self.padding)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        // Core Image uses a bottom-left origin.
+        let crop = CGRect(x: padded.minX * W, y: (1 - padded.maxY) * H, width: padded.width * W, height: padded.height * H).integral
+        guard crop.width >= 8, crop.height >= 8 else { return nil }
+
+        var image = CIImage(cvPixelBuffer: buffer)
+            .cropped(to: crop)
+            .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+        let scale = min(1, Self.maxSide / max(crop.width, crop.height))
+        if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
+        let out = CGRect(x: 0, y: 0, width: floor(crop.width * scale), height: floor(crop.height * scale))
+        return ciContext.createCGImage(image, from: out)
+    }
+
+    /// Variance of the 4-neighbour Laplacian of the green channel over a sparse grid. Higher is sharper.
+    static func laplacianVariance(_ view: PixelView, rect: CGRect) -> Float {
+        let w = CGFloat(view.width)
+        let h = CGFloat(view.height)
+        let x0 = max(1, Int((rect.minX + rect.width * 0.08) * w))
+        let x1 = min(view.width - 2, Int((rect.minX + rect.width * 0.92) * w))
+        let y0 = max(1, Int((rect.minY + rect.height * 0.08) * h))
+        let y1 = min(view.height - 2, Int((rect.minY + rect.height * 0.92) * h))
+        guard x1 - x0 >= 8, y1 - y0 >= 8 else { return 0 }
+        let nx = 40
+        let ny = 28
+        var sum = 0.0
+        var sumSq = 0.0
+        for j in 0..<ny {
+            let y = y0 + (y1 - y0) * j / (ny - 1)
+            for i in 0..<nx {
+                let x = x0 + (x1 - x0) * i / (nx - 1)
+                let l = 4 * view.green(x, y) - view.green(x - 1, y) - view.green(x + 1, y)
+                    - view.green(x, y - 1) - view.green(x, y + 1)
+                let v = Double(l)
+                sum += v
+                sumSq += v * v
+            }
+        }
+        let n = Double(nx * ny)
+        let mean = sum / n
+        return Float(max(0, sumSq / n - mean * mean))
+    }
+
+    // MARK: Background work
+
+    private func analyseLater(trackID: Int, shot: GalleryShot, lookupReID: Bool) {
+        lock.lock()
+        guard backlog < 6 else {
+            lock.unlock()
+            return
+        }
+        backlog += 1
+        lock.unlock()
+
+        background.async { [self] in
+            let print = Self.featurePrint(shot.image)
+            let classifier = CarClassifierService.shared
+            let probs = classifier.isAvailable ? classifier.classify(shot.image) : nil
+            let reid = (lookupReID && print != nil) ? ReIDCache.shared.lookup(print!) : nil
+
+            lock.lock()
+            backlog -= 1
+            if var entry = entries[trackID], let index = entry.shots.firstIndex(where: { $0.id == shot.id }) {
+                entry.shots[index].print = print
+                entry.shots[index].probs = probs
+                if probs != nil {
+                    entry.classifier = classifier.average(entry.shots.compactMap { $0.probs })
+                }
+                if let reid { entry.reid = reid }
+                entry.version += 1
+                entries[trackID] = entry
+            }
+            lock.unlock()
+        }
+    }
+
+    private static func featurePrint(_ image: CGImage) -> VNFeaturePrintObservation? {
+        let request = VNGenerateImageFeaturePrintRequest()
+        request.revision = VNGenerateImageFeaturePrintRequestRevision2
+        request.imageCropAndScaleOption = .scaleFill
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        do { try handler.perform([request]) } catch { return nil }
+        return request.results?.first
+    }
+}
