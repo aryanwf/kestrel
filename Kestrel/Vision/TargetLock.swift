@@ -84,6 +84,27 @@ struct VelocityMotionModel: LockMotionModel {
     }
 }
 
+/// Uses the gyro and image registration from `EgoMotion`: the target is carried along with the scene as the phone
+/// moves (exact for street furniture), plus whatever motion it had of its own at the moment it was lost.
+struct CameraCompensatedMotion: LockMotionModel {
+    var fallback = VelocityMotionModel()
+
+    func predict(_ k: LockKinematics, at time: Double) -> (rect: CGRect, velocity: CGVector) {
+        let elapsed = max(0, time - k.time)
+        let ego = EgoMotion.shared
+        let probe = 0.05
+        let probed = ego.warp(k.rect, from: k.time, elapsed: probe)
+        let warped = ego.warp(k.rect, from: k.time, elapsed: elapsed)
+        guard probed.midX.isFinite, probed.midY.isFinite, warped.midX.isFinite, warped.midY.isFinite,
+              warped.width > 0, warped.height > 0 else { return fallback.predict(k, at: time) }
+
+        // The part of the apparent velocity that is not the camera's.
+        let cameraX = (probed.midX - k.rect.midX) / CGFloat(probe)
+        let cameraY = (probed.midY - k.rect.midY) / CGFloat(probe)
+        let own = CGVector(dx: min(max(k.velocity.dx - cameraX, -1.5), 1.5), dy: min(max(k.velocity.dy - cameraY, -1.5), 1.5))
+        return fallback.predict(LockKinematics(rect: warped, time: k.time, velocity: own), at: time)
+    }
+}
 // MARK: - Tracker
 
 /// Single-target lock that follows one object at camera frame rate.
@@ -99,7 +120,7 @@ final class TargetLock {
     var onChange: ((TargetLockState?) -> Void)?
     /// Run the tracker on every Nth camera frame (2 under serious thermal pressure).
     var frameStride = 1
-    var motion: LockMotionModel = VelocityMotionModel()
+    var motion: LockMotionModel = CameraCompensatedMotion()
 
     static let searchTimeout = 5.0
     /// Feature print distances (smaller is more alike). Tuned by feel, adjust on device.
