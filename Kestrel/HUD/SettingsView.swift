@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var watchlist: [WatchItem] = []
     @State private var testResult: String?
     @State private var testing = false
+    @State private var logCount = 0
 
     private let mono = Font.system(size: 13, weight: .semibold, design: .monospaced)
     private let small = Font.system(size: 11, weight: .regular, design: .monospaced)
@@ -79,6 +80,24 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    ShareLink(item: SessionLogCSV(log: .shared), preview: SharePreview("kestrel-session.csv")) {
+                        Text("EXPORT CSV")
+                    }
+                    ShareLink(item: SessionLogJSON(log: .shared), preview: SharePreview("kestrel-session.json")) {
+                        Text("EXPORT JSON")
+                    }
+                    Button("CLEAR LOG", role: .destructive) {
+                        SessionLog.shared.clear()
+                        logCount = 0
+                    }
+                } header: {
+                    Text("SESSION LOG // \(logCount) TRACKS")
+                } footer: {
+                    Text("Per-track summaries only. No plate text, no images.")
+                        .font(small)
+                }
+
+                Section {
                     Picker("DETECTOR", selection: $detectorModel) {
                         Text("N // FAST").tag("n")
                         Text("S // QUALITY").tag("s")
@@ -105,7 +124,10 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear { watchlist = Settings.decodeWatchlist(watchlistJSON) }
+        .onAppear {
+            watchlist = Settings.decodeWatchlist(watchlistJSON)
+            logCount = SessionLog.shared.count
+        }
         .onChange(of: apiKey) { _, value in
             Settings.geminiApiKey = value
         }

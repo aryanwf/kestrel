@@ -84,6 +84,7 @@ final class AppModel: ObservableObject {
         frameSize = snapshot.frameSize
         inferenceMs = snapshot.inferenceMs
         feedIntel(snapshot)
+        SessionLog.shared.record(snapshot.tracks, intelText: { [intel] in intel.vehicles[$0]?.display })
 
         detCount += 1
         let now = CACurrentMediaTime()
