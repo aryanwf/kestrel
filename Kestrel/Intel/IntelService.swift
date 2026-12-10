@@ -157,15 +157,17 @@ final class IntelService: ObservableObject {
     /// Identify a vehicle track. Runs badge OCR on device and, with an API key, one Gemini call.
     /// Results are cached per track id; at most 2 queries per track. Pass `betterView: true` when the
     /// new crop is clearly better than the previous one (the 2nd query only runs if confidence < 0.6).
-    func identifyVehicle(trackID: String, crop: CGImage, betterView: Bool = false) {
-        guard Settings.intelEnabled, !busyTracks.contains(trackID) else { return }
+    /// Returns true when the crop was accepted (a query was started).
+    @discardableResult
+    func identifyVehicle(trackID: String, crop: CGImage, betterView: Bool = false) -> Bool {
+        guard Settings.intelEnabled, !busyTracks.contains(trackID) else { return false }
         let key = Settings.geminiApiKey
         let used = attempts[trackID] ?? 0
-        if used >= 2 { return }
+        if used >= 2 { return false }
         if used == 1 {
             let confidence = vehicles[trackID]?.confidence ?? 0
             let newKeyAvailable = !key.isEmpty && (geminiQueries[trackID] ?? 0) == 0
-            guard (betterView && confidence < 0.6) || newKeyAvailable else { return }
+            guard (betterView && confidence < 0.6) || newKeyAvailable else { return false }
         }
 
         attempts[trackID] = used + 1
@@ -194,6 +196,7 @@ final class IntelService: ObservableObject {
                 }))
             }
         }
+        return true
     }
 
     /// Lock the HUD target to a track (user tapped it).

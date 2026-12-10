@@ -11,6 +11,10 @@ struct OverlayLayer: View {
     let tracks: [Track]
     /// Pixel size of the upright frame the normalized rects refer to.
     let frameSize: CGSize
+    /// Vehicle intel by `Track.displayID`, from `IntelService`.
+    var intel: [String: VehicleIntel] = [:]
+    var target: IntelTarget?
+    var callouts: [SceneCallout] = []
 
     var body: some View {
         TimelineView(.animation) { _ in
@@ -43,17 +47,41 @@ struct OverlayLayer: View {
 
         for track in tracks {
             let rect = toView(track.predictedRect(at: now))
-            let colour = boxColour(track)
+            let isTarget = track.category == .veh && target?.trackID == track.displayID
+            let colour = isTarget ? Color.red : boxColour(track)
             drawBrackets(in: &context, rect: rect, colour: colour)
             drawLabel(in: &context, rect: rect, text: label(track), colour: colour)
 
             if track.category == .veh {
+                var line = 0
                 if let sub = rangeText(track) {
                     drawBelow(in: &context, rect: rect, text: sub, colour: colour)
+                    line += 1
+                }
+                if let info = intel[track.displayID] {
+                    drawBelow(in: &context, rect: rect, text: info.display, colour: colour, line: line)
+                    line += 1
+                }
+                if isTarget, let target {
+                    drawBelow(in: &context, rect: rect, text: "TARGET // \(target.label)", colour: .red, line: line)
                 }
                 for plate in track.plateRects(at: now) {
                     drawPlate(in: &context, rect: toView(plate))
                 }
+            }
+        }
+
+        for callout in callouts {
+            let remaining = callout.expires - now
+            let alpha = max(0, min(1, remaining / 1.0, (now - callout.created) / 0.25 + 0.2))
+            guard alpha > 0 else { continue }
+            let rect = toView(callout.rect)
+            var inner = context
+            inner.opacity = alpha
+            inner.stroke(Path(rect), with: .color(.white.opacity(0.8)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            drawLabel(in: &inner, rect: rect, text: callout.label, colour: .white, size: 10)
+            for (i, fact) in callout.facts.enumerated() {
+                drawBelow(in: &inner, rect: rect, text: fact, colour: .white, line: i)
             }
         }
     }
@@ -141,7 +169,7 @@ struct OverlayLayer: View {
         context.draw(resolved, at: CGPoint(x: bg.minX + pad, y: bg.minY + pad), anchor: .topLeading)
     }
 
-    private func drawBelow(in context: inout GraphicsContext, rect: CGRect, text: String, colour: Color) {
+    private func drawBelow(in context: inout GraphicsContext, rect: CGRect, text: String, colour: Color, line: Int = 0) {
         let resolved = context.resolve(
             Text(text)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -149,7 +177,7 @@ struct OverlayLayer: View {
         )
         let textSize = resolved.measure(in: CGSize(width: 400, height: 40))
         let pad: CGFloat = 3
-        let bg = CGRect(x: rect.minX, y: rect.maxY + 2, width: textSize.width + pad * 2, height: textSize.height + pad * 2)
+        let bg = CGRect(x: rect.minX, y: rect.maxY + 2 + CGFloat(line) * (textSize.height + pad * 2 + 1), width: textSize.width + pad * 2, height: textSize.height + pad * 2)
         context.fill(Path(bg), with: .color(.black.opacity(0.75)))
         context.draw(resolved, at: CGPoint(x: bg.minX + pad, y: bg.minY + pad), anchor: .topLeading)
     }

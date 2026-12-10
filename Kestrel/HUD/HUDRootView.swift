@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 
 struct HUDRootView: View {
     @EnvironmentObject var model: AppModel
@@ -6,14 +7,18 @@ struct HUDRootView: View {
     @State private var showSettings = false
 
     /// Vehicle boxes that can be tapped to lock. Normalized rects, top-left origin.
-    private var tapTargets: [(id: String, rect: CGRect)] { [] }
+    private var tapTargets: [(id: String, rect: CGRect)] {
+        let now = CACurrentMediaTime()
+        return model.tracks.filter { $0.category == .veh }.map { (id: $0.displayID, rect: $0.predictedRect(at: now)) }
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraPreview(camera: model.camera)
                 .ignoresSafeArea()
-            OverlayLayer(tracks: model.tracks, frameSize: model.frameSize)
+            OverlayLayer(tracks: model.tracks, frameSize: model.frameSize,
+                         intel: intel.vehicles, target: intel.target, callouts: intel.callouts)
                 .ignoresSafeArea()
 
             GeometryReader { geo in
