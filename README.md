@@ -8,7 +8,7 @@ Phase 1 (this state): working CI pipeline, camera preview, live detection boxes 
 
 There is no Mac in the loop. GitHub Actions does everything (`.github/workflows/build.yml`):
 
-1. **models** (Ubuntu): `scripts/export_models.py` exports YOLO26n, YOLO26s and a licence-plate model to INT8 Core ML packages with embedded NMS. The result is cached.
+1. **models** (Ubuntu): `scripts/export_models.py` exports YOLO26n, YOLO26s, YOLO26m and a licence-plate model to INT8 Core ML packages with embedded NMS. The result is cached.
 2. **build** (macOS): compiles the packages with `coremlcompiler` into `Models/`, generates the Xcode project with XcodeGen (`project.yml`), builds an unsigned Release app, zips it as `Kestrel.ipa`, and replaces the rolling `latest` release.
 
 To export models locally (macOS or x86-64 Linux, Python 3.13 or older):
