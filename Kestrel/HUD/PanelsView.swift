@@ -1,0 +1,200 @@
+import SwiftUI
+import QuartzCore
+
+/// Crop thumbnail. Fills the proposed width at a fixed aspect ratio.
+struct CropThumb: View {
+    let image: CGImage?
+    var aspect: CGFloat = 1.5
+    var stroke: Color = HUDStyle.hairline
+
+    var body: some View {
+        Color.black.opacity(0.45)
+            .aspectRatio(aspect, contentMode: .fit)
+            .overlay(
+                Group {
+                    if let image {
+                        Image(decorative: image, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                }
+            )
+            .clipped()
+            .overlay(Rectangle().stroke(stroke, lineWidth: HUDStyle.line))
+    }
+}
+
+// MARK: Subject
+
+/// `WATCHLIST HIT // PRIORITY 1` (or `TARGET LOCK // MANUAL`) with crop and intel rows.
+/// Reads `model` without observing it and refreshes at 20 Hz.
+struct SubjectPanel: View {
+    let model: AppModel
+    @ObservedObject var intel: IntelService
+    let landscape: Bool
+
+    var body: some View {
+        if let target = intel.target {
+            TimelineView(.periodic(from: .now, by: 0.05)) { _ in
+                content(target, now: CACurrentMediaTime())
+            }
+        }
+    }
+
+    private func content(_ target: IntelTarget, now: Double) -> some View {
+        let track = model.tracks.first { $0.displayID == target.trackID }
+        let info = intel.vehicles[target.trackID]
+        let masked = track.map { !$0.plates.isEmpty || ($0.bestCrop?.plateMasked ?? false) } ?? false
+
+        var vehicle: String
+        if let info, info.state == .resolved || info.state == .partial {
+            vehicle = info.display
+        } else if !target.manual {
+            vehicle = target.description.uppercased()
+        } else {
+            vehicle = info?.display ?? "ID PENDING"
+        }
+        if let colour = track?.colour { vehicle += " // \(colour.rawValue)" }
+
+        let plate = (masked ? "▮▮▮▮▮▮▮ MASKED" : "NO READ") + (target.manual ? "" : " // MATCH")
+        let tracked = track.map { "\(Format.track(now - $0.firstSeen))  READS \(Format.pad($0.hits))" } ?? "--:--.-"
+
+        let status: String
+        var statusColour = HUDStyle.red
+        if track == nil {
+            status = "LOST // SEARCHING"
+            statusColour = HUDStyle.amber
+        } else if track?.isCoasting == true {
+            status = "COASTING // PREDICTED"
+            statusColour = HUDStyle.amber
+        } else {
+            status = target.manual ? "LOCKED // FOLLOWING" : "ACTIVE // FOLLOWING"
+        }
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HUDStyle.text(target.manual ? "▲ TARGET LOCK // MANUAL" : "▲ WATCHLIST HIT // PRIORITY 1",
+                          size: HUDStyle.sizeSmall, weight: .bold, colour: HUDStyle.red)
+            HStack(alignment: .top, spacing: 8) {
+                CropThumb(image: track?.bestCrop?.image, aspect: 1.35, stroke: HUDStyle.red)
+                    .frame(width: landscape ? 84 : 100)
+                VStack(alignment: .leading, spacing: 2) {
+                    if target.manual {
+                        row("TRACK", target.trackID)
+                    } else {
+                        row("SUBJECT", target.label)
+                    }
+                    row("VEHICLE", vehicle)
+                    row("PLATE", plate)
+                    row("TRACKED", tracked)
+                    row("STATUS", status, colour: statusColour)
+                }
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: landscape ? 330 : .infinity, alignment: .leading)
+        .background(HUDStyle.redPanel)
+        .overlay(Rectangle().stroke(HUDStyle.red, lineWidth: HUDStyle.line))
+        .allowsHitTesting(false)
+    }
+
+    private func row(_ key: String, _ value: String, colour: Color = HUDStyle.fg) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HUDStyle.text(key, size: HUDStyle.sizeSmall, colour: HUDStyle.fgDim)
+                .frame(width: 50, alignment: .leading)
+            HUDStyle.text(value, size: HUDStyle.sizeSmall, weight: .semibold, colour: colour)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+        }
+    }
+}
+
+// MARK: Recent reads
+
+struct RecentReadsPanel: View {
+    @ObservedObject var reads: ReadsLog
+    let landscape: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                HUDStyle.text("RECENT READS", size: HUDStyle.sizeSmall, weight: .bold)
+                Spacer(minLength: 6)
+                HUDStyle.text("READS LOGGED \(Format.pad(reads.logged))", size: HUDStyle.sizeTiny, colour: HUDStyle.fgDim)
+            }
+            .lineLimit(1)
+            HStack(alignment: .top, spacing: 6) {
+                ForEach(0..<ReadsLog.capacity, id: \.self) { index in
+                    cell(index < reads.recent.count ? reads.recent[index] : nil)
+                        .frame(maxWidth: landscape ? 78 : .infinity)
+                }
+            }
+        }
+        .padding(6)
+        .background(HUDStyle.panel)
+        .overlay(Rectangle().stroke(HUDStyle.hairline, lineWidth: HUDStyle.line))
+        .allowsHitTesting(false)
+    }
+
+    private func cell(_ entry: ReadEntry?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            CropThumb(image: entry?.image, aspect: 1.5, stroke: Color.white.opacity(0.55))
+            HUDStyle.text(entry.map { "READ \(Format.pad($0.number, 4)) // \($0.time)" } ?? "READ ---- // --:--:--",
+                          size: HUDStyle.sizeTiny, weight: .semibold, colour: entry == nil ? HUDStyle.fgFaint : HUDStyle.fg)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            HUDStyle.text(entry?.label ?? "--", size: HUDStyle.sizeTiny, colour: HUDStyle.fgDim)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if let entry {
+                HUDStyle.text(entry.plateMasked ? "PLATE MASKED" : "PLATE NO READ", size: HUDStyle.sizeTiny,
+                              colour: entry.plateMasked ? HUDStyle.amber : HUDStyle.fgFaint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            } else {
+                HUDStyle.text("--", size: HUDStyle.sizeTiny, colour: HUDStyle.fgFaint)
+            }
+        }
+    }
+}
+
+// MARK: Footer
+
+/// `LPR DETECT // VEH 7 PLATE 4 SIG 9 PED 5  F0179` plus pipeline mode, inference time, fps and session timer.
+struct FooterView: View {
+    let model: AppModel
+    let landscape: Bool
+
+    private static let sessionStart = CACurrentMediaTime()
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.05)) { _ in
+            let tracks = model.tracks
+            let veh = tracks.filter { $0.category == .veh }
+            let plates = veh.filter { !$0.plates.isEmpty }.count
+            let sig = tracks.filter { $0.category == .sig }.count
+            let ped = tracks.filter { $0.category == .ped }.count
+            let left = "LPR DETECT // VEH \(veh.count) PLATE \(plates) SIG \(sig) PED \(ped)  F\(Format.pad(model.frameIndex, 4))"
+            let right = "\(model.pipelineMode)  INF \(String(format: "%.1f", model.inferenceMs))MS  \(Int(model.fps.rounded()))FPS  \(Format.hms(CACurrentMediaTime() - Self.sessionStart))"
+
+            VStack(alignment: .leading, spacing: 1) {
+                if landscape {
+                    HStack(spacing: 12) {
+                        HUDStyle.text(left, size: HUDStyle.sizeSmall)
+                        Spacer(minLength: 8)
+                        HUDStyle.text(right, size: HUDStyle.sizeSmall, colour: HUDStyle.fgDim)
+                    }
+                } else {
+                    HUDStyle.text(left, size: HUDStyle.sizeSmall)
+                    HUDStyle.text(right, size: HUDStyle.sizeSmall, colour: HUDStyle.fgDim)
+                }
+                if let status = model.plateStatus {
+                    HUDStyle.text("PLATE MODEL // \(status)", size: HUDStyle.sizeTiny, colour: HUDStyle.amber)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .allowsHitTesting(false)
+    }
+}

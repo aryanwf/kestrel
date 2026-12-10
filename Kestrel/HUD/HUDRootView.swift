@@ -4,6 +4,7 @@ import QuartzCore
 struct HUDRootView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var intel: IntelService
+    @StateObject private var reads = ReadsLog()
     @State private var showSettings = false
 
     /// Vehicle boxes that can be tapped to lock. Normalized rects, top-left origin.
@@ -32,60 +33,55 @@ struct HUDRootView: View {
             }
             .ignoresSafeArea()
 
+            // Panels respect the safe areas (Dynamic Island, home indicator); the camera stays full-bleed.
+            GeometryReader { geo in
+                let landscape = geo.size.width > geo.size.height
+                VStack(spacing: 0) {
+                    HeaderView(model: model, landscape: landscape) { showSettings = true }
+                    Spacer(minLength: 0)
+                    bottomStack(landscape: landscape)
+                }
+            }
+
             if let message = model.statusMessage {
                 Text(message)
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .font(HUDStyle.font(14, .bold))
                     .foregroundColor(HUDStyle.amber)
                     .multilineTextAlignment(.center)
                     .padding(12)
                     .background(Color.black.opacity(0.85))
                     .padding(24)
+                    .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .topLeading) { ContextHeader() }
-        .overlay(alignment: .bottom) { footer }
-        .overlay(alignment: .topTrailing) { settingsButton }
+        .onChange(of: model.frameIndex) { _, _ in
+            reads.ingest(model.tracks)
+        }
         .sheet(isPresented: $showSettings) { SettingsView() }
     }
 
-    private var settingsButton: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            Button { showSettings = true } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(HUDStyle.amber)
-                    .frame(width: 36, height: 36)
-                    .background(Color.black.opacity(0.6))
+    @ViewBuilder
+    private func bottomStack(landscape: Bool) -> some View {
+        VStack(spacing: 5) {
+            if landscape {
+                HStack(alignment: .bottom, spacing: 12) {
+                    SubjectPanel(model: model, intel: intel, landscape: true)
+                    Spacer(minLength: 0)
+                    RecentReadsPanel(reads: reads, landscape: true)
+                }
+            } else {
+                SubjectPanel(model: model, intel: intel, landscape: false)
+                RecentReadsPanel(reads: reads, landscape: false)
             }
-            Text(intel.intelStatus)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundColor(intel.intelStatus.hasSuffix("ONLINE") ? .green : HUDStyle.amber)
-                .padding(.horizontal, 4)
-                .background(Color.black.opacity(0.6))
+            FooterView(model: model, landscape: landscape)
         }
-        .padding(.top, 8)
-        .padding(.trailing, 8)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 14) {
-            Text("KESTREL")
-                .foregroundColor(HUDStyle.amber)
-            Text("FPS \(Int(model.fps.rounded()))")
-            Text("DET \(Int(model.detectFPS.rounded()))")
-            Text("INF \(String(format: "%.1f", model.inferenceMs))MS")
-            Text("OBJ \(model.detections.count)")
-            if !model.cameraInfo.isEmpty {
-                Text(model.cameraInfo)
-            }
-        }
-        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-        .foregroundColor(.white)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.black)
+        .padding(.horizontal, 8)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
+        .background(
+            LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: [.bottom, .horizontal])
+                .allowsHitTesting(false)
+        )
     }
 }
