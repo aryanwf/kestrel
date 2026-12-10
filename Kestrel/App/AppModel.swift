@@ -63,7 +63,11 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async { self?.fps = value }
         }
         camera.onInfo = { [weak self] text in
-            DispatchQueue.main.async { self?.cameraInfo = text }
+            // Frames are flowing, so an earlier camera error (denied, interrupted) no longer applies.
+            DispatchQueue.main.async {
+                self?.cameraInfo = text
+                self?.statusMessage = self?.pipeline.loadError
+            }
         }
         camera.onError = { [weak self] text in
             DispatchQueue.main.async { self?.statusMessage = text }
@@ -73,6 +77,17 @@ final class AppModel: ObservableObject {
         }
         context.start(camera: camera)
         camera.start()
+    }
+
+    /// App went to the background. iOS does not allow camera use there.
+    func pause() {
+        camera.stop()
+    }
+
+    /// App is active again.
+    func resume() {
+        guard started else { return }
+        camera.resume()
     }
 
     private func handle(_ snapshot: PipelineSnapshot) {

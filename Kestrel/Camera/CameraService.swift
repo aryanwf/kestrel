@@ -37,6 +37,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var configured = false
 
     // Session queue only.
+    private var wantsRunning = false
+    private var lastInfo: String?
     private var currentInput: AVCaptureDeviceInput?
     private var currentLens = CameraLens.wide
 
@@ -56,6 +58,29 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { [weak self] _ in
             self?.applyStoredLens()
+        }
+        let center = NotificationCenter.default
+        center.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: nil) { [weak self] _ in
+            self?.restartSoon()
+        }
+        center.addObserver(forName: .AVCaptureSessionWasInterrupted, object: session, queue: nil) { [weak self] note in
+            let raw = note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int
+            // Going to the background is handled by stop().
+            if raw == AVCaptureSession.InterruptionReason.videoDeviceNotAvailableInBackground.rawValue { return }
+            self?.onError?("CAMERA INTERRUPTED")
+        }
+        center.addObserver(forName: .AVCaptureSessionInterruptionEnded, object: session, queue: nil) { [weak self] _ in
+            self?.sessionQueue.async {
+                if let self, let info = self.lastInfo { self.onInfo?(info) }
+            }
+        }
+    }
+
+    /// Session queue work after a runtime error (for example media services were reset).
+    private func restartSoon() {
+        sessionQueue.asyncAfter(deadline: .now() + 0.5) { [self] in
+            guard wantsRunning, configured, !session.isRunning else { return }
+            session.startRunning()
         }
     }
 
@@ -78,19 +103,32 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
+    /// App went to the background: stop the camera and the stats timer.
     func stop() {
-        sessionQueue.async { [session] in
+        sessionQueue.async { [self] in
+            wantsRunning = false
+            statsTimer?.cancel()
+            statsTimer = nil
             if session.isRunning { session.stopRunning() }
         }
     }
 
+    /// App is active again. Does not ask for permission a second time while the system dialog is up.
+    func resume() {
+        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined { return }
+        start()
+    }
+
     private func run() {
         sessionQueue.async { [self] in
+            wantsRunning = true
             if !configured {
                 guard configure() else { return }
                 configured = true
             }
             if !session.isRunning { session.startRunning() }
+            if let device = currentInput?.device, statsTimer == nil { startStatsTimer(device) }
+            if let info = lastInfo { onInfo?(info) }
         }
     }
 
@@ -137,6 +175,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
 
         onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
+        lastInfo = "1080P\(fps)"
         onInfo?("1080P\(fps)")
         startStatsTimer(device)
         DispatchQueue.main.async { [self] in
@@ -190,6 +229,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             connection.preferredVideoStabilizationMode = .off
         }
         onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
+        lastInfo = "1080P\(fps)"
         onInfo?("1080P\(fps)")
         startStatsTimer(device)
         DispatchQueue.main.async { [self] in
