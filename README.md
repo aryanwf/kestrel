@@ -58,3 +58,17 @@ Kestrel/HUD      HUD root view + Canvas overlay
 scripts/         model export
 project.yml      XcodeGen project definition
 ```
+
+## Vehicle ID
+
+Each vehicle track keeps a gallery of up to 4 sharp, unclipped views (up to 640 px, cut from the full-resolution frame, 10% padding). The best ones go to Gemini (1 to 3 per request) and to the optional on-device classifier; badge OCR (fast, then accurate on the best crop) adds make and model-number evidence. `Intel/VehicleIDFusion.swift` combines everything as a weighted vote and the HUD text climbs: `ID PENDING` → `TOYOTA ?` → `TOYOTA CAMRY` → `TOYOTA CAMRY // XV70 // 2018-24` → `... // CONFIRMED` (two independent sources agree, confidence 0.85 or more). The target and subject panel add `GEN C6 // 2005-13`, `6.2L V8 // 430HP // RWD` and `ALT: ...` lines. Unsure, locked or watchlist cars are asked again with the escalation model (Settings).
+
+### Car classifier (optional)
+
+If `Models/CarClassifier.mlmodelc` is in the app, it runs on every gallery crop on the Neural Engine and its averaged top 5 goes into the fusion and into the Gemini prompt. Without it nothing changes.
+
+- Image input of any size; the app sends the padded vehicle crop stretched to the model input (`scaleFill`). Use `preprocess` in the labels file for `fit` (letterbox) or `center` (centre crop).
+- Output: a Core ML classifier (probabilities per class), or a plain score array plus `CarClassifier.labels.json`.
+- Class label: `make|model|generation|years`, for example `toyota|camry|xv70|2018-2024`. Underscores are spaces; generation may be empty (`bmw|3_series||2019-2025`); years may be `2018`, `2018-24` or `2018-2024`.
+- `CarClassifier.labels.json` (optional unless the model has no embedded class labels): `["toyota|camry|xv70|2018-2024", ...]` or `{"labels": [...], "preprocess": "stretch"}`.
+- CI picks it up from a GitHub release tagged `car-classifier` (attach `CarClassifier.mlpackage.zip` or `CarClassifier.mlmodelc.zip`, plus optionally `CarClassifier.labels.json`).

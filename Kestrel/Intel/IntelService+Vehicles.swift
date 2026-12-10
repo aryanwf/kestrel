@@ -265,7 +265,8 @@ extension IntelService {
 
         var chosen: VehicleTier?
         if d.calls == 0 {
-            chosen = .lite
+            // Wait briefly for a decent first view instead of spending a call on a small, blurry crop.
+            if best.score >= 0.18 || now - d.created > 1.5 { chosen = .lite }
         } else {
             let escalation = Settings.escalationEnabled
             if escalation, d.strongCalls == 0, wantsEscalation(d, priority: priority) {

@@ -139,11 +139,11 @@ final class CropGallery {
         }
         entry.lastAdd = time
         entry.version += 1
-        let first = entry.shots.count == 1
+        let needsReID = entry.reid == nil
         entries[trackID] = entry
         lock.unlock()
 
-        analyseLater(trackID: trackID, shot: shot, lookupReID: first)
+        analyseLater(trackID: trackID, shot: shot, lookupReID: needsReID)
     }
 
     // MARK: Selection
