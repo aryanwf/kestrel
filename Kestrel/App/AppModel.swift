@@ -40,6 +40,7 @@ final class AppModel: ObservableObject {
     let recorder = ScreenRecorder()
 
     private var started = false
+    private var modelError: String?
     private var detCount = 0
     private var detWindowStart = CACurrentMediaTime()
 
@@ -47,10 +48,17 @@ final class AppModel: ObservableObject {
         guard !started else { return }
         started = true
 
-        if let error = pipeline.loadError {
-            statusMessage = error
+        pipeline.onLoadError = { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.modelError = error
+                if let error {
+                    self.statusMessage = error
+                } else if self.statusMessage?.hasPrefix("MODEL") == true {
+                    self.statusMessage = nil
+                }
+            }
         }
-
         pipeline.egoSpeed = { [context] in context.egoSpeedMps }
         camera.onFrame = { [pipeline, weak self] buffer in
             self?.serviceSceneRequest(buffer)
@@ -66,7 +74,7 @@ final class AppModel: ObservableObject {
             // Frames are flowing, so an earlier camera error (denied, interrupted) no longer applies.
             DispatchQueue.main.async {
                 self?.cameraInfo = text
-                self?.statusMessage = self?.pipeline.loadError
+                self?.statusMessage = self?.modelError
             }
         }
         camera.onError = { [weak self] text in

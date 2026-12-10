@@ -10,8 +10,31 @@ import QuartzCore
 /// on the analysis queue; the receiver must hop to the main thread.
 final class VisionPipeline {
     var onSnapshot: ((PipelineSnapshot) -> Void)?
-    /// Error from loading the initial object detector, if any.
-    private(set) var loadError: String?
+    /// Error from loading the object detector, if any. The model loads in the background after launch.
+    var loadError: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _loadError
+    }
+    private var _loadError: String?
+    private var loadHandler: ((String?) -> Void)?
+
+    /// Called (on any thread) when a model load finishes: with the error, or nil when it worked. Also called right
+    /// away if an error is already known.
+    var onLoadError: ((String?) -> Void)? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return loadHandler
+        }
+        set {
+            lock.lock()
+            loadHandler = newValue
+            let error = _loadError
+            lock.unlock()
+            if let error { newValue?(error) }
+        }
+    }
     /// Our own speed in m/s (nil when unknown). Called on the analysis queue, so it must be thread-safe.
     /// Set before the camera starts.
     var egoSpeed: (() -> Double?)?
@@ -21,7 +44,7 @@ final class VisionPipeline {
 
     // Shared state, guarded by `lock`.
     private let lock = NSLock()
-    private var detector: Detector
+    private var detector: Detector?
     private var choice: DetectorChoice
     private var requested: DetectorChoice
     private var fovDegrees: Double = 0
@@ -44,10 +67,20 @@ final class VisionPipeline {
         let wanted = VisionPipeline.storedChoice()
         choice = wanted
         requested = wanted
-        detector = Detector(modelName: wanted.modelName)
-        loadError = detector.loadError
-        detector.onFrame = { [weak self] result, buffer, time in
-            self?.handle(result, buffer, time)
+
+        // Loading a Core ML model can take seconds the first time (Neural Engine compile). Keep it off the main thread.
+        loadQueue.async { [weak self] in
+            let first = Detector(modelName: wanted.modelName)
+            guard let self else { return }
+            first.onFrame = { [weak self] result, buffer, time in
+                self?.handle(result, buffer, time)
+            }
+            self.lock.lock()
+            self.detector = first
+            self._loadError = first.loadError
+            let handler = self.loadHandler
+            self.lock.unlock()
+            handler?(first.loadError)
         }
 
         NotificationCenter.default.addObserver(
@@ -97,6 +130,7 @@ final class VisionPipeline {
         let state = thermal
         lock.unlock()
 
+        guard let det else { return }
         if state.rawValue >= ProcessInfo.ThermalState.serious.rawValue && n % 2 == 1 { return }
         det.process(buffer, time: CACurrentMediaTime())
     }
@@ -121,17 +155,22 @@ final class VisionPipeline {
             let fresh = Detector(modelName: wanted.modelName)
             guard let self else { return }
             self.lock.lock()
-            defer { self.lock.unlock() }
+            var installed = false
             if fresh.loadError == nil && self.requested == wanted {
                 fresh.onFrame = { [weak self] result, buffer, time in
                     self?.handle(result, buffer, time)
                 }
-                self.detector.onFrame = nil
+                self.detector?.onFrame = nil
                 self.detector = fresh
                 self.choice = wanted
+                self._loadError = nil
+                installed = true
             } else {
                 self.requested = self.choice
             }
+            let handler = self.loadHandler
+            self.lock.unlock()
+            if installed { handler?(nil) }
         }
     }
 
