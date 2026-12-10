@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.showPlates) private var showPlates = true
     @AppStorage(SettingsKey.detectorModel) private var detectorModel = "n"
     @AppStorage(SettingsKey.units) private var units = "imperial"
+    @AppStorage(SettingsKey.cameraLens) private var cameraLens = "wide"
     @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
 
     @State private var watchlist: [WatchItem] = []
@@ -94,6 +95,19 @@ struct SettingsView: View {
                     Text("SESSION LOG // \(logCount) TRACKS")
                 } footer: {
                     Text("Per-track summaries only. No plate text, no images.")
+                        .font(small)
+                }
+
+                Section {
+                    Picker("LENS", selection: $cameraLens) {
+                        Text("1X // WIDE").tag("wide")
+                        Text("0.5X // ULTRA").tag("ultraWide")
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("CAMERA")
+                } footer: {
+                    Text("Ultra-wide fits more cars in frame but shortens detection range. Switches live.")
                         .font(small)
                 }
 

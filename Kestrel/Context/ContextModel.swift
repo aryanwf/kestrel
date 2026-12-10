@@ -72,7 +72,7 @@ final class ContextModel: ObservableObject {
     private func handle(_ stats: CameraStats) {
         guard stats != cameraStats else { return }
         cameraStats = stats
-        var line = "CAM // ISO \(Int(stats.iso.rounded())) \(stats.shutterLabel)"
+        var line = "CAM // \(stats.lensLabel) ISO \(Int(stats.iso.rounded())) \(stats.shutterLabel)"
         if let kelvin = stats.whiteBalanceKelvin { line += " WB \(kelvin)K" }
         if !stats.formatLabel.isEmpty { line += "  \(stats.formatLabel)" }
         if stats.fieldOfView > 0 { line += " FOV \(Int(stats.fieldOfView.rounded()))°" }

@@ -1,7 +1,21 @@
 import AVFoundation
 import UIKit
 
-/// Back wide camera, 1080p, 60 fps when the device offers it (30 otherwise), BGRA frames.
+/// Which back camera to use. Raw values are stored in the `cameraLens` setting.
+enum CameraLens: String {
+    case wide
+    case ultraWide
+
+    var deviceType: AVCaptureDevice.DeviceType {
+        self == .ultraWide ? .builtInUltraWideCamera : .builtInWideAngleCamera
+    }
+
+    static var stored: CameraLens {
+        CameraLens(rawValue: UserDefaults.standard.string(forKey: SettingsKey.cameraLens) ?? "") ?? .wide
+    }
+}
+
+/// Back wide or ultra-wide camera, 1080p, 60 fps when the device offers it (30 otherwise), BGRA frames.
 final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
 
@@ -22,6 +36,10 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private let output = AVCaptureVideoDataOutput()
     private var configured = false
 
+    // Session queue only.
+    private var currentInput: AVCaptureDeviceInput?
+    private var currentLens = CameraLens.wide
+
     // Main thread only.
     private var device: AVCaptureDevice?
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
@@ -31,6 +49,15 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     // Frame queue only.
     private var frameCount = 0
     private var windowStart = CACurrentMediaTime()
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.applyStoredLens()
+        }
+    }
 
     // MARK: Lifecycle
 
@@ -70,11 +97,17 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     // MARK: Configuration (session queue)
 
     private func configure() -> Bool {
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+        var lens = CameraLens.stored
+        if lens == .ultraWide, AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) == nil {
+            lens = .wide
+        }
+        guard let device = AVCaptureDevice.default(lens.deviceType, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device) else {
             onError?("NO BACK CAMERA AVAILABLE")
             return false
         }
+        currentLens = lens
+        currentInput = input
 
         session.beginConfiguration()
         session.sessionPreset = .hd1920x1080
@@ -111,6 +144,60 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             setupRotationIfReady()
         }
         return true
+    }
+
+    // MARK: Lens switching
+
+    /// Any thread. Switches the input when the stored lens differs from the active one.
+    private func applyStoredLens() {
+        sessionQueue.async { [self] in
+            guard configured else { return }
+            let wanted = CameraLens.stored
+            guard wanted != currentLens else { return }
+            switchLens(to: wanted)
+        }
+    }
+
+    /// Session queue. Swaps the camera input live, then re-selects the format and rebuilds rotation.
+    private func switchLens(to lens: CameraLens) {
+        guard let device = AVCaptureDevice.default(lens.deviceType, for: .video, position: .back),
+              let input = try? AVCaptureDeviceInput(device: device) else {
+            // Remember the failure so we do not retry on every defaults change.
+            currentLens = lens
+            onError?(lens == .ultraWide ? "ULTRA-WIDE CAMERA NOT AVAILABLE" : "WIDE CAMERA NOT AVAILABLE")
+            return
+        }
+
+        session.beginConfiguration()
+        let old = currentInput
+        if let old { session.removeInput(old) }
+        if session.canAddInput(input) {
+            session.addInput(input)
+            currentInput = input
+            currentLens = lens
+        } else {
+            if let old, session.canAddInput(old) { session.addInput(old) }
+            currentLens = lens
+            session.commitConfiguration()
+            onError?("CANNOT SWITCH CAMERA LENS")
+            return
+        }
+        session.sessionPreset = .hd1920x1080
+        session.commitConfiguration()
+
+        let fps = selectFormat(device)
+        if let connection = output.connection(with: .video), connection.isVideoStabilizationSupported {
+            connection.preferredVideoStabilizationMode = .off
+        }
+        onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
+        onInfo?("1080P\(fps)")
+        startStatsTimer(device)
+        DispatchQueue.main.async { [self] in
+            self.device = device
+            rotationObservation = nil
+            rotationCoordinator = nil
+            setupRotationIfReady()
+        }
     }
 
     /// Picks a 1080p format at 60 fps if available, else 30. Returns the fps used.

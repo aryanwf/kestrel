@@ -12,6 +12,7 @@ enum SettingsKey {
     static let showPlates = "showPlates"
     static let detectorModel = "detectorModel"
     static let units = "units"
+    static let cameraLens = "cameraLens"
 }
 
 struct WatchItem: Codable, Identifiable, Equatable {
@@ -105,6 +106,12 @@ enum Settings {
     static var units: String {
         get { defaults.string(forKey: SettingsKey.units) ?? "imperial" }
         set { defaults.set(newValue, forKey: SettingsKey.units) }
+    }
+
+    /// "wide" or "ultraWide".
+    static var cameraLens: String {
+        get { defaults.string(forKey: SettingsKey.cameraLens) ?? "wide" }
+        set { defaults.set(newValue, forKey: SettingsKey.cameraLens) }
     }
 
     static var isMetric: Bool { units == "metric" }

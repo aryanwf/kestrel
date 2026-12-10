@@ -14,9 +14,11 @@ struct CameraStats: Equatable {
     var width: Int = 0
     var height: Int = 0
     var fps: Int = 0
+    var ultraWide = false
 
     static func sample(_ device: AVCaptureDevice) -> CameraStats {
         var stats = CameraStats()
+        stats.ultraWide = device.deviceType == .builtInUltraWideCamera
         stats.iso = device.iso
         stats.exposureSeconds = CMTimeGetSeconds(device.exposureDuration)
         stats.lensPosition = device.lensPosition
@@ -39,6 +41,9 @@ struct CameraStats: Equatable {
         }
         return stats
     }
+
+    /// `LENS 0.5X` or `LENS 1X`.
+    var lensLabel: String { ultraWide ? "LENS 0.5X" : "LENS 1X" }
 
     /// Resolution label such as "1080P60".
     var formatLabel: String {
