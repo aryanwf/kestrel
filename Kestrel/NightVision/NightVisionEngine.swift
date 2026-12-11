@@ -8,6 +8,7 @@ struct DepthSnapshot {
     let height: Int
     let intrinsics: SIMD4<Float>
     let basis: SIMD4<Float>
+    let sensor: DepthSensor
 }
 
 struct DepthSummary {
@@ -105,7 +106,7 @@ final class NightVisionEngine {
         let now = CACurrentMediaTime()
         lock.lock()
         latest = DepthSnapshot(texture: texture, width: width, height: height,
-                               intrinsics: frame.intrinsics, basis: frame.basis)
+                               intrinsics: frame.intrinsics, basis: frame.basis, sensor: frame.sensor)
         latestClusters = analysis.clusters
         published.update(from: scratch, count: analysis.outlineCount)
         publishedCount = analysis.outlineCount

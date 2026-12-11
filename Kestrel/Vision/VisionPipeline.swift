@@ -39,7 +39,7 @@ final class VisionPipeline {
     private var choice: DetectorChoice
     private var requested: DetectorChoice
     private var fovDegrees: Double = 0
-    private var frontCamera = false
+    private var pausesVehicleJobs = false
     private var thermal = ProcessInfo.processInfo.thermalState
     private var thermalSince = CACurrentMediaTime()
 
@@ -123,16 +123,16 @@ final class VisionPipeline {
         return choice
     }
 
-    func setFrontCamera(_ value: Bool) {
+    func setSkipsVehicleJobs(_ value: Bool) {
         lock.lock()
-        frontCamera = value
+        pausesVehicleJobs = value
         lock.unlock()
     }
 
     private var skipsVehicleJobs: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return frontCamera
+        return pausesVehicleJobs
     }
 
     func setFieldOfView(_ degrees: Double) {

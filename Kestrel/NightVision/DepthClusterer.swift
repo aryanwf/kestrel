@@ -31,7 +31,7 @@ final class DepthClusterer {
     private var labels: [Int32]
     private var boundary: [Bool]
     private var stack: [Int32]
-    private var histogram = [Int](repeating: 0, count: 90)
+    private var histogram = [Int](repeating: 0, count: 120)
     private var previous: [DepthCluster] = []
     private var nextID = 1
 
@@ -59,8 +59,8 @@ final class DepthClusterer {
 
     func analyse(base: UnsafeRawPointer, rowBytes: Int, width: Int, height: Int, isHalf: Bool,
                  frame: DepthFrame, outline: UnsafeMutablePointer<SIMD4<Float>>, outlineCapacity: Int) -> DepthAnalysis {
-        let minRange = NightVisionSupport.minRangeMetres
-        let maxRange = NightVisionSupport.maxRangeMetres
+        let minRange = frame.sensor.minRangeMetres
+        let maxRange = frame.sensor.maxRangeMetres
         let blockW = max(1, width / gw)
         let blockH = max(1, height / gh)
         let strideX = max(1, blockW / 2)

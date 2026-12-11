@@ -10,6 +10,7 @@ struct TopBar: View {
     @AppStorage(SettingsKey.units) private var units = "metric"
     @AppStorage(NightVisionKey.cameraPosition) private var cameraPosition = CameraPosition.back.rawValue
     @AppStorage(NightVisionKey.nightVision) private var nightVision = false
+    @AppStorage(NightVisionKey.failedSensors) private var failedSensors = ""
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -76,7 +77,7 @@ struct TopBar: View {
                     recordingTimer(since: start)
                 }
 
-                if NightVisionSupport.isAvailable, cameraPosition == CameraPosition.front.rawValue {
+                if NightVisionSupport.isAvailable(at: CameraPosition(rawValue: cameraPosition) ?? .back, failures: failedSensors) {
                     Button(action: { nightVision.toggle() }) {
                         Image(systemName: nightVision ? "moon.stars.fill" : "moon.stars")
                             .font(.system(size: 15, weight: .semibold))
