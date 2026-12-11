@@ -49,7 +49,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.aryanwf.kestrel
         PRODUCT_NAME: Kestrel
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "0.9.0"
         CURRENT_PROJECT_VERSION: "1"
         KESTREL_COMMIT: dev
         INFOPLIST_FILE: Kestrel/Info.plist

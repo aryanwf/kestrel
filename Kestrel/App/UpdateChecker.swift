@@ -16,6 +16,7 @@ enum BuildInfo {
 }
 
 struct UpdateInfo: Decodable, Equatable {
+    let version: String?
     let build: Int
     let commit: String
     let notes: String?
@@ -79,7 +80,7 @@ struct UpdateBanner: View {
         if showBanner, let update = updater.updateAvailable, dismissedBuild < update.build {
             HStack(spacing: 4) {
                 Button(action: updater.install) {
-                    Text("Update available · Tap to install")
+                    Text(update.version.map { "Update available · \($0) · Tap to install" } ?? "Update available · Tap to install")
                         .font(HUDStyle.font(13, .medium))
                         .foregroundColor(HUDStyle.fg)
                         .padding(.leading, 12)

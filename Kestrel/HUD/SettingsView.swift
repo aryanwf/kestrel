@@ -296,7 +296,7 @@ struct SettingsView: View {
 
     private var aboutSection: some View {
         Section("About") {
-            LabeledContent("Version", value: "\(BuildInfo.version) (\(BuildInfo.build))")
+            LabeledContent("Version", value: "\(BuildInfo.version) (build \(BuildInfo.build))")
             LabeledContent("Commit", value: BuildInfo.shortCommit)
             Toggle("Check for updates automatically", isOn: $autoUpdateCheck)
             Toggle("Show update banner", isOn: $showUpdateBanner)
@@ -305,7 +305,7 @@ struct SettingsView: View {
             }
             .disabled(updater.checking)
             if let update = updater.updateAvailable {
-                Button("Update to build \(update.build)") { updater.install() }
+                Button("Update to \(update.version ?? "build \(update.build)")") { updater.install() }
                 if let notes = update.notes, !notes.isEmpty {
                     Text(notes).font(.footnote).foregroundColor(.secondary)
                 }
