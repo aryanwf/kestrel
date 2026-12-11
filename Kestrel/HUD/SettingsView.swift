@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @EnvironmentObject var intel: IntelService
     @AppStorage(SettingsKey.apiTier) private var apiTier = APITier.free.rawValue
     @ObservedObject private var quota = QuotaManager.shared
 
@@ -10,15 +11,14 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.geminiModel) private var geminiModel = Settings.defaultGeminiModel
     @AppStorage(SettingsKey.escalationEnabled) private var escalationEnabled = true
     @AppStorage(SettingsKey.escalationModel) private var escalationModel = Settings.defaultEscalationModel
-    @AppStorage(SettingsKey.unitName) private var unitName = Settings.defaultUnitName
     @AppStorage(SettingsKey.intelEnabled) private var intelEnabled = true
-    @AppStorage(SettingsKey.sceneCalloutsEnabled) private var sceneCallouts = true
+    @AppStorage(SettingsKey.sceneCalloutsEnabled) private var sceneCallouts = false
     @AppStorage(SettingsKey.showPlates) private var showPlates = true
     @AppStorage(SettingsKey.maskPlates) private var maskPlates = false
     @AppStorage(SettingsKey.perfProfile) private var perfProfile = PerfProfile.balanced.rawValue
     @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
     @ObservedObject private var bench = DetectorBenchmark.shared
-    @AppStorage(SettingsKey.units) private var units = "imperial"
+    @AppStorage(SettingsKey.units) private var units = "metric"
     @AppStorage(SettingsKey.cameraLens) private var cameraLens = "wide"
     @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
     @AppStorage(SettingsKey.recordMic) private var recordMic = false
@@ -38,225 +38,24 @@ struct SettingsView: View {
     @State private var testing = false
     @State private var logCount = 0
 
-    private let mono = Font.system(size: 13, weight: .semibold, design: .monospaced)
-    private let small = Font.system(size: 11, weight: .regular, design: .monospaced)
-
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Toggle("INTEL ENABLED", isOn: $intelEnabled)
-                    Toggle("SCENE CALLOUTS", isOn: $sceneCallouts)
-                    Toggle("HOST VEHICLE MODE", isOn: $hostVehicleMode)
-                    SecureField("GEMINI API KEY", text: $apiKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Picker("API TIER", selection: $apiTier) {
-                        Text("FREE").tag(APITier.free.rawValue)
-                        Text("PAID").tag(APITier.paid.rawValue)
-                    }
-                    .pickerStyle(.segmented)
-                    if apiTier == APITier.free.rawValue {
-                        Text("Free tier: Google may use submitted images to improve its products.")
-                            .font(small)
-                            .foregroundColor(.secondary)
-                    }
-                    Picker("MODEL", selection: $geminiModel) {
-                        ForEach(modelOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
-                    }
-                    Toggle("ESCALATE UNSURE CARS", isOn: $escalationEnabled)
-                    if escalationEnabled {
-                        Picker("ESCALATION MODEL", selection: $escalationModel) {
-                            ForEach(escalationOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
-                        }
-                    }
-                    HStack {
-                        Button(testing ? "TESTING..." : "TEST KEY") { testKey() }
-                            .disabled(testing || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                        Spacer()
-                        if let testResult {
-                            Text(testResult)
-                                .foregroundColor(testResult == "OK" ? .green : .red)
-                                .lineLimit(2)
-                        }
-                    }
-                } header: {
-                    Text("INTEL // GEMINI")
-                } footer: {
-                    Text("Key from aistudio.google.com/apikey. Stored on this device only. Plate text is never requested. Host vehicle mode sends a camera frame every few seconds to identify the car you are sitting in. Each car is first identified with MODEL from up to 2 views; unsure, locked or watchlist cars are asked again with the escalation model (up to 3 calls per car). gemini-4-neon needs a paid key.")
-                        .font(small)
-                }
-
-                if apiTier == APITier.free.rawValue {
-                    Section {
-                        ForEach(limitModels, id: \.self) { LimitRow(model: $0) }
-                        Button("OPEN AI STUDIO RATE LIMITS") {
-                            if let url = URL(string: "https://aistudio.google.com/rate-limit") { openURL(url) }
-                        }
-                    } header: {
-                        Text("GEMINI FREE TIER LIMITS")
-                    } footer: {
-                        Text("Copy RPM, RPD and TPM for each model from the AI Studio rate-limit page (signed in, same project as your key). Blank fields use the grey defaults, which are cautious. The app uses 70% of RPM, keeps 20% of each day for locked and watchlist cars, and turns features off as the day runs down: escalation below 30% left, scene callouts below 40%, host vehicle below 50%. gemini-4-neon is paid only.")
-                            .font(small)
-                    }
-                }
-
-                Section {
-                    ForEach(usageModels, id: \.self) { model in
-                        UsageRow(model: model, free: apiTier == APITier.free.rawValue, revision: quota.revision)
-                    }
-                    Text("RESETS \(quota.resetText) LOCAL // MIDNIGHT PACIFIC")
-                        .font(small)
-                        .foregroundColor(.secondary)
-                    Button("RESET TODAY'S COUNTERS", role: .destructive) { quota.resetToday() }
-                } header: {
-                    Text("GEMINI USAGE TODAY")
-                } footer: {
-                    Text("Counted by this app only. Other apps on the same key or project use the same limits.")
-                        .font(small)
-                }
-
-                Section {
-                    ForEach($watchlist) { $item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            TextField("DESCRIPTION, E.G. SILVER C6 CORVETTE", text: $item.description)
-                            TextField("LABEL (OPTIONAL)", text: $item.label)
-                                .textInputAutocapitalization(.characters)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                    .onDelete { watchlist.remove(atOffsets: $0) }
-                    Button("+ ADD WATCHLIST ENTRY") { watchlist.append(WatchItem(description: "")) }
-                } header: {
-                    Text("WATCHLIST")
-                } footer: {
-                    Text("A match becomes the red TARGET. Tap a vehicle box to lock it by hand.")
-                        .font(small)
-                }
-
-                Section("HUD") {
-                    TextField("UNIT NAME", text: $unitName)
-                        .textInputAutocapitalization(.characters)
-                    Toggle("SHOW PLATES", isOn: $showPlates)
-                    Toggle("MASK PLATES", isOn: $maskPlates)
-                    Picker("UNITS", selection: $units) {
-                        Text("IMPERIAL").tag("imperial")
-                        Text("METRIC").tag("metric")
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                Section {
-                    Toggle("STRICT DISPLAY", isOn: $strictDisplay)
-                    if strictDisplay {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(String(format: "DISPLAY CONFIDENCE %.2f", displayThreshold))
-                            Slider(value: $displayThreshold, in: 0.3...0.9, step: 0.05)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(String(format: "VEHICLE ID CONFIDENCE %.2f", vehicleIDThreshold))
-                            Slider(value: $vehicleIDThreshold, in: 0.5...0.95, step: 0.05)
-                        }
-                        Toggle("IGNORE TINY OBJECTS", isOn: $ignoreTiny)
-                    }
-                } header: {
-                    Text("CONFIDENCE")
-                } footer: {
-                    Text("Strict display shows only objects the app is sure about: a box needs 4 confident detections in a row and a smoothed confidence at the threshold (signs and signals +0.05, other objects +0.10), then stays until it drops 0.1 below. Class, colour, signal state and range are omitted unless steady. Car make and model appear only above the vehicle ID confidence; generation, years and spec need 0.85 or a CONFIRMED ID. Scene callouts and the host vehicle need Gemini's confidence at the threshold. Off shows everything. Tracker debug still draws hidden tracks (dim, dashed).")
-                        .font(small)
-                }
-
-                Section {
-                    ShareLink(item: SessionLogCSV(log: .shared), preview: SharePreview("kestrel-session.csv")) {
-                        Text("EXPORT CSV")
-                    }
-                    ShareLink(item: SessionLogJSON(log: .shared), preview: SharePreview("kestrel-session.json")) {
-                        Text("EXPORT JSON")
-                    }
-                    Button("CLEAR LOG", role: .destructive) {
-                        SessionLog.shared.clear()
-                        logCount = 0
-                    }
-                } header: {
-                    Text("SESSION LOG // \(logCount) TRACKS")
-                } footer: {
-                    Text("Per-track summaries only. No plate text, no images.")
-                        .font(small)
-                }
-
-                Section {
-                    Toggle("CLEAN RECORDING", isOn: $cleanRecording)
-                    Toggle("RECORD MICROPHONE", isOn: $recordMic)
-                } header: {
-                    Text("RECORDING")
-                } footer: {
-                    Text("Clean hides the gear and REC buttons while recording; tap where REC was to stop. Press REC on the HUD to start; when you stop, iOS lets you save the clip to Photos.")
-                        .font(small)
-                }
-
-                Section {
-                    Picker("LENS", selection: $cameraLens) {
-                        Text("1X // WIDE").tag("wide")
-                        Text("0.5X // ULTRA").tag("ultraWide")
-                    }
-                    .pickerStyle(.segmented)
-                } header: {
-                    Text("CAMERA")
-                } footer: {
-                    Text("Ultra-wide fits more cars in frame but shortens detection range. Switches live.")
-                        .font(small)
-                }
-
-                Section {
-                    Toggle("MOTION SHUTTER", isOn: $motionShutter)
-                    Toggle("TRACKER DEBUG", isOn: $trackerDebug)
-                    Toggle("SMOOTH BOXES", isOn: $boxSmoothing)
-                    Stepper("BOX LATENCY \(boxLatencyMs) MS", value: $boxLatencyMs, in: 0...150, step: 10)
-                } header: {
-                    Text("TRACKING")
-                } footer: {
-                    Text("Motion shutter caps the exposure at 1/250 s above 11 MPH in good light to cut motion blur. Tracker debug shows tentative and lost tracks, raw detections and the camera-motion readout (TRK n CMC dx,dy). Smooth boxes eases boxes between detections; turn it off to see the raw tracker. Box latency is how far behind the live camera the boxes are drawn so they line up with the preview: raise it if boxes lead a moving object, lower it if they trail.")
-                        .font(small)
-                }
-
-                Section {
-                    Picker("PROFILE", selection: $perfProfile) {
-                        ForEach(PerfProfile.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                    }
-                    .pickerStyle(.segmented)
-                    Toggle("PERF LINE IN FOOTER", isOn: $perfDebug)
-                    Button(bench.running ? bench.status : "BENCHMARK") { bench.start() }
-                        .disabled(bench.running)
-                    if !bench.running, !bench.status.isEmpty, bench.status != "DONE" {
-                        Text(bench.status).foregroundColor(.red)
-                    }
-                    if let report = bench.report {
-                        Text(report.text)
-                            .font(small)
-                            .textSelection(.enabled)
-                        HStack {
-                            Button("APPLY RECOMMENDATION") { bench.applyRecommendation() }
-                            Spacer()
-                            ShareLink(item: report.text) { Text("SHARE") }
-                        }
-                    }
-                } header: {
-                    Text("PERFORMANCE")
-                } footer: {
-                    Text("FAST: 1080p60 camera, YOLO26n. Coolest and lowest latency. BALANCED (default): 1080p45, YOLO26m. The extra 5.5 ms per frame buys plates on 5 vehicles, an always-accurate target lock and more vehicle-ID crops. MAX: 1080p30, YOLO26m on every frame, plates every frame, the most ID crops. Built for short sessions: nothing is reduced when the phone is warm (fair). When it is serious the ID classifier pauses first, 15 s later detection drops to 30 Hz, and only at critical does YOLO26m fall back to YOLO26s. Switches live; the footer shows the active model and rate (DET M 45HZ). BENCHMARK times the three detectors on live frames for about 3 s each (camera running, phone held still); send the result text back to tune the profiles.")
-                        .font(small)
-                }
+                detectionSection
+                displaySection
+                carIDSection
+                if apiTier == APITier.free.rawValue { limitsSection }
+                usageSection
+                watchlistSection
+                recordingSection
+                advancedSection
             }
-            .font(mono)
-            .scrollContentBackground(.hidden)
-            .background(Color.black)
-            .listRowBackground(Color(white: 0.1))
-            .tint(HUDStyle.amber)
-            .navigationTitle("KESTREL // SETTINGS")
+            .tint(HUDStyle.accent)
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("DONE") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
         }
@@ -270,6 +69,203 @@ struct SettingsView: View {
         }
         .onChange(of: watchlist) { _, items in
             watchlistJSON = Settings.encodeWatchlist(items)
+        }
+    }
+
+    // MARK: Detection
+
+    private var detectionSection: some View {
+        Section {
+            Picker("Profile", selection: $perfProfile) {
+                ForEach(PerfProfile.allCases, id: \.rawValue) { Text($0.title.capitalized).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            Toggle("Only show confident detections", isOn: $strictDisplay)
+            if strictDisplay {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Object confidence \(Int((displayThreshold * 100).rounded()))%")
+                    Slider(value: $displayThreshold, in: 0.3...0.9, step: 0.05)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Car ID confidence \(Int((vehicleIDThreshold * 100).rounded()))%")
+                    Slider(value: $vehicleIDThreshold, in: 0.5...0.95, step: 0.05)
+                }
+                Toggle("Ignore tiny, far away objects", isOn: $ignoreTiny)
+            }
+            Picker("Camera", selection: $cameraLens) {
+                Text("Wide 1×").tag("wide")
+                Text("Ultra wide 0.5×").tag("ultraWide")
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("Detection")
+        } footer: {
+            Text("Fast: 1080p60 camera, YOLO26n. Coolest and lowest latency. Balanced (default): 1080p45, YOLO26m. Max: 1080p30, YOLO26m on every frame, the most car ID crops. Confident-only mode shows a box after 4 confident detections in a row, and a car make and model only above the car ID confidence. Ultra wide fits more in frame but shortens detection range.")
+        }
+    }
+
+    private var displaySection: some View {
+        Section("Display") {
+            Picker("Units", selection: $units) {
+                Text("Metric").tag("metric")
+                Text("Imperial").tag("imperial")
+            }
+            .pickerStyle(.segmented)
+            Toggle("Outline licence plates", isOn: $showPlates)
+        }
+    }
+
+    // MARK: Car ID
+
+    private var carIDSection: some View {
+        Section {
+            Toggle("Identify cars with Gemini", isOn: $intelEnabled)
+            if let issue = intel.intelIssue {
+                Label(issue, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundColor(HUDStyle.amber)
+            }
+            SecureField("Gemini API key", text: $apiKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Picker("API tier", selection: $apiTier) {
+                Text("Free").tag(APITier.free.rawValue)
+                Text("Paid").tag(APITier.paid.rawValue)
+            }
+            .pickerStyle(.segmented)
+            if apiTier == APITier.free.rawValue {
+                Text("Free tier: Google may use submitted images to improve its products.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            Picker("Model", selection: $geminiModel) {
+                ForEach(modelOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
+            }
+            Toggle("Ask again when unsure", isOn: $escalationEnabled)
+            if escalationEnabled {
+                Picker("Second opinion model", selection: $escalationModel) {
+                    ForEach(escalationOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
+                }
+            }
+            HStack {
+                Button(testing ? "Testing…" : "Test key") { testKey() }
+                    .disabled(testing || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                Spacer()
+                if let testResult {
+                    Text(testResult)
+                        .foregroundColor(testResult == "OK" ? .green : .red)
+                        .lineLimit(2)
+                }
+            }
+        } header: {
+            Text("Car ID")
+        } footer: {
+            Text("Get a key at aistudio.google.com/apikey. It is stored on this device only. Plate text is never requested. Each car is first identified from up to 2 views; unsure, locked or watchlist cars are asked again with the second opinion model (up to 3 calls per car). gemini-4-neon needs a paid key.")
+        }
+    }
+
+    private var limitsSection: some View {
+        Section {
+            ForEach(limitModels, id: \.self) { LimitRow(model: $0) }
+            Button("Open AI Studio rate limits") {
+                if let url = URL(string: "https://aistudio.google.com/rate-limit") { openURL(url) }
+            }
+        } header: {
+            Text("Car ID free tier limits")
+        } footer: {
+            Text("Copy RPM, RPD and TPM for each model from the AI Studio rate-limit page (signed in, same project as your key). Blank fields use the grey defaults, which are cautious. The app uses 70% of RPM, keeps 20% of each day for locked and watchlist cars, and turns features off as the day runs down: second opinions below 30% left, scene callouts below 40%, host vehicle below 50%.")
+        }
+    }
+
+    private var usageSection: some View {
+        Section {
+            ForEach(usageModels, id: \.self) { model in
+                UsageRow(model: model, free: apiTier == APITier.free.rawValue, revision: quota.revision)
+            }
+            Text("Resets at \(quota.resetText) local time (midnight Pacific).")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            Button("Reset today's counters", role: .destructive) { quota.resetToday() }
+        } header: {
+            Text("Car ID usage today")
+        } footer: {
+            Text("Counted by this app only. Other apps on the same key or project use the same limits.")
+        }
+    }
+
+    // MARK: Lock and watchlist
+
+    private var watchlistSection: some View {
+        Section {
+            ForEach($watchlist) { $item in
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Describe the car, e.g. silver C6 Corvette", text: $item.description)
+                    TextField("Name on the lock card (optional)", text: $item.label)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .onDelete { watchlist.remove(atOffsets: $0) }
+            Button("Add watchlist entry") { watchlist.append(WatchItem(description: "")) }
+        } header: {
+            Text("Lock and watchlist")
+        } footer: {
+            Text("Tap a box to lock it, tap empty space to lock what is under your finger, or drag a rectangle. Double-tap or tap ✕ on the card to unlock. A car that matches a watchlist entry is locked automatically when nothing else is locked.")
+        }
+    }
+
+    // MARK: Recording
+
+    private var recordingSection: some View {
+        Section {
+            Toggle("Hide buttons while recording", isOn: $cleanRecording)
+            Toggle("Record microphone", isOn: $recordMic)
+        } header: {
+            Text("Recording")
+        } footer: {
+            Text("With the buttons hidden, tap where the record button was to stop. When you stop, iOS lets you save the clip to Photos.")
+        }
+    }
+
+    // MARK: Advanced
+
+    private var advancedSection: some View {
+        Section {
+            Toggle("Tracker debug", isOn: $trackerDebug)
+            Toggle("Performance line", isOn: $perfDebug)
+            Toggle("Smooth boxes", isOn: $boxSmoothing)
+            Stepper("Box latency \(boxLatencyMs) ms", value: $boxLatencyMs, in: 0...150, step: 10)
+            Toggle("Motion shutter", isOn: $motionShutter)
+            Toggle("Scene callouts", isOn: $sceneCallouts)
+            Toggle("Host vehicle mode", isOn: $hostVehicleMode)
+            Toggle("Mask plates", isOn: $maskPlates)
+            Button(bench.running ? bench.status : "Run benchmark") { bench.start() }
+                .disabled(bench.running)
+            if !bench.running, !bench.status.isEmpty, bench.status != "DONE" {
+                Text(bench.status).foregroundColor(.red)
+            }
+            if let report = bench.report {
+                Text(report.text)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                HStack {
+                    Button("Apply recommendation") { bench.applyRecommendation() }
+                    Spacer()
+                    ShareLink(item: report.text) { Text("Share") }
+                }
+            }
+            ShareLink(item: SessionLogCSV(log: .shared), preview: SharePreview("kestrel-session.csv")) {
+                Text("Export session log (CSV)")
+            }
+            ShareLink(item: SessionLogJSON(log: .shared), preview: SharePreview("kestrel-session.json")) {
+                Text("Export session log (JSON)")
+            }
+            Button("Clear session log (\(logCount) tracks)", role: .destructive) {
+                SessionLog.shared.clear()
+                logCount = 0
+            }
+        } header: {
+            Text("Advanced")
+        } footer: {
+            Text("Tracker debug and the performance line add a small text block at the bottom of the screen, and tracker debug draws tentative and lost tracks (dashed). Box latency is how far behind the live camera the boxes are drawn so they line up with the preview: raise it if boxes lead a moving object, lower it if they trail. Motion shutter caps the exposure at 1/250 s in good light above about 18 km/h. Scene callouts and host vehicle mode send camera frames to Gemini every few seconds and are off by default. Mask plates blacks out plates on the screen and in car crops. The session log has per-track summaries only: no plate text, no images. The benchmark times the three detectors on live frames for about 3 s each; hold the phone still.")
         }
     }
 
@@ -315,7 +311,6 @@ struct SettingsView: View {
     }
 }
 
-
 /// Per-model RPM / RPD / TPM entry. Blank fields fall back to the cautious defaults shown as placeholders.
 private struct LimitRow: View {
     let model: String
@@ -330,7 +325,7 @@ private struct LimitRow: View {
             HStack(spacing: 8) {
                 field("RPM", text: $rpm, placeholder: "\(defaults.rpm)")
                 field("RPD", text: $rpd, placeholder: "\(defaults.rpd)")
-                field("TPM", text: $tpm, placeholder: "OFF")
+                field("TPM", text: $tpm, placeholder: "Off")
             }
         }
         .onAppear {
@@ -371,14 +366,16 @@ private struct UsageRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(model)
             if free {
-                Text("CALLS \(u.calls)/\(limits.rpd) // LEFT \(max(0, limits.rpd - u.calls))" + (u.exhausted ? " // QUOTA USED" : ""))
+                Text("\(u.calls) of \(limits.rpd) calls, \(max(0, limits.rpd - u.calls)) left" + (u.exhausted ? " · limit reached" : ""))
+                    .font(.footnote)
             } else {
-                Text("CALLS \(u.calls)" + (u.exhausted ? " // QUOTA USED" : ""))
+                Text("\(u.calls) calls" + (u.exhausted ? " · limit reached" : ""))
+                    .font(.footnote)
             }
-            Text("TOKENS IN \(Self.short(u.prompt)) OUT \(Self.short(u.candidates)) THINK \(Self.short(u.thoughts))")
+            Text("Tokens in \(Self.short(u.prompt)), out \(Self.short(u.candidates)), thinking \(Self.short(u.thoughts))")
+                .font(.footnote)
                 .foregroundColor(.secondary)
         }
-        .font(.system(size: 11, weight: .regular, design: .monospaced))
     }
 
     static func short(_ n: Int) -> String {
