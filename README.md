@@ -5,7 +5,7 @@ Native iOS app (Swift / SwiftUI) that overlays live, on-device object detection 
 ## Install
 
 1. Open the [LiveContainer one-tap link](livecontainer://install?url=https%3A%2F%2Fgithub.com%2Faryanwf%2Fkestrel%2Freleases%2Fdownload%2Flatest%2FKestrel.ipa), or download [Kestrel.ipa](https://github.com/aryanwf/kestrel/releases/download/latest/Kestrel.ipa) and sideload it (for example with Sideloadly).
-2. When updating, choose **Replace** to keep your settings.
+2. When updating, choose **Replace** to keep your settings. The app shows a banner when an update is available.
 
 ## Setup
 

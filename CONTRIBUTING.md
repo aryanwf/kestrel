@@ -19,4 +19,5 @@ Don't add code comments; use clear names instead.
 
 - The required check is `build`. A new push to a PR cancels its older run.
 - Download the `Kestrel-ipa` artifact from a PR's run to test on a device.
+- Builds are versioned `<VERSION>.<commits since VERSION changed>`; bump the minor or major by editing `VERSION` in a PR.
 - Only a push to `main` publishes the `latest` release.

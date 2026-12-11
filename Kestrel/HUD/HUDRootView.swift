@@ -4,6 +4,7 @@ import QuartzCore
 struct HUDRootView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var intel: IntelService
+    @EnvironmentObject var updater: UpdateChecker
     @State private var showSettings = false
     @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
     @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
@@ -68,6 +69,8 @@ struct HUDRootView: View {
 
             VStack(spacing: 0) {
                 TopBar(onSettings: { showSettings = true })
+                UpdateBanner()
+                    .animation(.easeInOut(duration: 0.2), value: updater.updateAvailable)
                 Spacer(minLength: 0)
                 bottomStack
             }
@@ -83,7 +86,7 @@ struct HUDRootView: View {
                     .allowsHitTesting(false)
             }
         }
-        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(intel) }
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(intel).environmentObject(updater) }
     }
 
     private var drawnRect: CGRect? {

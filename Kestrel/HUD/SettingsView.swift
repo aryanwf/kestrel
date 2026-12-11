@@ -38,6 +38,9 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.displayThreshold) private var displayThreshold = Settings.defaultDisplayThreshold
     @AppStorage(SettingsKey.vehicleIDThreshold) private var vehicleIDThreshold = Settings.defaultVehicleIDThreshold
     @AppStorage(SettingsKey.ignoreTiny) private var ignoreTiny = true
+    @AppStorage(SettingsKey.autoUpdateCheck) private var autoUpdateCheck = true
+    @AppStorage(SettingsKey.showUpdateBanner) private var showUpdateBanner = true
+    @EnvironmentObject private var updater: UpdateChecker
 
     @State private var watchlist: [WatchItem] = []
     @State private var testResult: String?
@@ -57,6 +60,7 @@ struct SettingsView: View {
                 watchlistSection
                 recordingSection
                 advancedSection
+                aboutSection
             }
             .tint(HUDStyle.accent)
             .navigationTitle("Settings")
@@ -287,6 +291,27 @@ struct SettingsView: View {
             Text("Recording")
         } footer: {
             Text("With the buttons hidden, tap where the record button was to stop. When you stop, iOS lets you save the clip to Photos.")
+        }
+    }
+
+    private var aboutSection: some View {
+        Section("About") {
+            LabeledContent("Version", value: "\(BuildInfo.version) (build \(BuildInfo.build))")
+            LabeledContent("Commit", value: BuildInfo.shortCommit)
+            Toggle("Check for updates automatically", isOn: $autoUpdateCheck)
+            Toggle("Show update banner", isOn: $showUpdateBanner)
+            Button(updater.checking ? "Checking…" : "Check for updates") {
+                Task { await updater.check() }
+            }
+            .disabled(updater.checking)
+            if let update = updater.updateAvailable {
+                Button("Update to \(update.version ?? "build \(update.build)")") { updater.install() }
+                if let notes = update.notes, !notes.isEmpty {
+                    Text(notes).font(.footnote).foregroundColor(.secondary)
+                }
+            } else if updater.checkedOnce, !updater.checking {
+                Text("You are up to date.").font(.footnote).foregroundColor(.secondary)
+            }
         }
     }
 

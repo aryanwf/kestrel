@@ -58,8 +58,24 @@ jobs:
     needs: models
 
     runs-on: xcode-27
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute version
+        id: version
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          BASE=$(tr -d "[:space:]" < VERSION)
+          LAST=$(git log -1 --format=%H -- VERSION)
+          VERSION="$BASE.$(git rev-list --count "$LAST"..HEAD)"
+          if [ -n "$PR_NUMBER" ]; then VERSION="$VERSION-pr$PR_NUMBER"; fi
+          echo "Version $VERSION, build $GITHUB_RUN_NUMBER"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Select newest Xcode
         run: |
@@ -121,6 +137,7 @@ jobs:
           xcodebuild -project Kestrel.xcodeproj -scheme Kestrel -sdk iphoneos \
             -configuration Release -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION="${{ steps.version.outputs.version }}" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" KESTREL_COMMIT="$GITHUB_SHA" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="$FLAGS" build | tee build.log | tail -n 80
 
       - name: Package IPA
@@ -155,6 +172,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          RUN_NUMBER: ${{ github.run_number }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           retry() {
             for i in 1 2 3 4 5; do
@@ -164,7 +184,17 @@ jobs:
             done
             return 1
           }
-          NOTES="Unsigned IPA built from ${GITHUB_SHA::7}. Install with Sideloadly."
+          SUBJECT=$(printf '%s' "$HEAD_MESSAGE" | head -n 1)
+          TITLE="Kestrel $VERSION"
+          jq -n --argjson build "$RUN_NUMBER" --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg ipa "https://github.com/$GITHUB_REPOSITORY/releases/download/latest/Kestrel.ipa" \
+            --arg notes "$SUBJECT" \
+            '{version: $version, build: $build, commit: $commit, date: $date, ipa: $ipa, notes: $notes}' > version.json
+          cat version.json
+          tag_version() {
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" \
+              || gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/v$VERSION" -f sha="$GITHUB_SHA" -F force=true
+          }
           move_tag() {
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true \
               || gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA"
@@ -172,10 +202,11 @@ jobs:
           publish() {
             if gh release view latest >/dev/null 2>&1; then
               move_tag || return 1
-              gh release upload latest Kestrel.ipa --clobber || return 1
-              gh release edit latest --title "Kestrel (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
+              gh release upload latest Kestrel.ipa version.json --clobber || return 1
+              gh release edit latest --title "$TITLE" --notes "$SUBJECT" --target "$GITHUB_SHA"
             else
-              gh release create latest Kestrel.ipa --title "Kestrel (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
+              gh release create latest Kestrel.ipa version.json --title "$TITLE" --notes "$SUBJECT" --target "$GITHUB_SHA"
             fi
           }
           retry publish
+          retry tag_version
