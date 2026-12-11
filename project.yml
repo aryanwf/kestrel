@@ -26,6 +26,8 @@ targets:
       path: Kestrel/Info.plist
       properties:
         CFBundleDisplayName: Kestrel
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         KestrelCommit: $(KESTREL_COMMIT)
         LSApplicationQueriesSchemes:
           - livecontainer
