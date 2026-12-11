@@ -20,7 +20,7 @@ final class ScreenRecorder: NSObject, ObservableObject, RPPreviewViewControllerD
         let recorder = RPScreenRecorder.shared()
         guard !busy, !isRecording else { return }
         guard recorder.isAvailable else {
-            show("RECORDING UNAVAILABLE")
+            show("Recording unavailable")
             return
         }
         busy = true
@@ -32,7 +32,7 @@ final class ScreenRecorder: NSObject, ObservableObject, RPPreviewViewControllerD
                 self.busy = false
                 if let error {
                     let denied = (error as NSError).code == RPRecordingErrorCode.userDeclined.rawValue
-                    self.show(denied ? "RECORDING DECLINED" : "RECORDING FAILED")
+                    self.show(denied ? "Recording declined" : "Recording failed")
                 } else {
                     self.startDate = Date()
                     self.isRecording = true
@@ -60,7 +60,7 @@ final class ScreenRecorder: NSObject, ObservableObject, RPPreviewViewControllerD
             preview.previewControllerDelegate = self
             present(preview)
         } else if failed {
-            show("RECORDING FAILED")
+            show("Recording failed")
         }
     }
 

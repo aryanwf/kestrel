@@ -5,7 +5,6 @@ import Foundation
 enum SettingsKey {
     static let geminiApiKey = "geminiApiKey"
     static let geminiModel = "geminiModel"
-    static let unitName = "unitName"
     static let watchlist = "watchlist"
     static let intelEnabled = "intelEnabled"
     static let sceneCalloutsEnabled = "sceneCalloutsEnabled"
@@ -15,6 +14,7 @@ enum SettingsKey {
     static let detectorModel = "detectorModel"
     static let balancedUsesM = "balancedUsesM"
     static let perfMigration = "perfMigration"
+    static let hudMigration = "hudMigration"
     static let perfProfile = "perfProfile"
     static let perfDebug = "perfDebug"
     static let benchmarkReport = "benchmarkReport"
@@ -51,7 +51,7 @@ struct WatchItem: Codable, Identifiable, Equatable {
     var id = UUID()
     /// Free text, for example "silver C6 Corvette".
     var description: String
-    /// Optional short tag shown on the HUD, for example "PROBABLYROADLEGAL".
+    /// Optional short name for the lock card, for example "Probablyroadlegal".
     var label: String = ""
 }
 
@@ -60,13 +60,12 @@ enum Settings {
     static let geminiModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
     static let defaultEscalationModel = "gemini-3.8-flash"
     static let escalationModels = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-3.6-flash"]
-    static let defaultUnitName = "MOBILE UNIT 0117"
 
     /// Models that only work with a paid key.
     static let paidOnlyModels: Set<String> = ["gemini-4-neon"]
 
     static func modelLabel(_ model: String) -> String {
-        paidOnlyModels.contains(model) ? model + " (PAID ONLY)" : model
+        paidOnlyModels.contains(model) ? model + " (paid only)" : model
     }
 
     private static var defaults: UserDefaults { .standard }
@@ -128,21 +127,13 @@ enum Settings {
         set { defaults.set(newValue, forKey: SettingsKey.escalationModel) }
     }
 
-    static var unitName: String {
-        get {
-            let value = defaults.string(forKey: SettingsKey.unitName) ?? ""
-            return value.isEmpty ? defaultUnitName : value
-        }
-        set { defaults.set(newValue, forKey: SettingsKey.unitName) }
-    }
-
     static var intelEnabled: Bool {
         get { bool(SettingsKey.intelEnabled, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.intelEnabled) }
     }
 
     static var sceneCalloutsEnabled: Bool {
-        get { bool(SettingsKey.sceneCalloutsEnabled, default: true) }
+        get { bool(SettingsKey.sceneCalloutsEnabled, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.sceneCalloutsEnabled) }
     }
 
@@ -170,6 +161,13 @@ enum Settings {
     /// Runs once at launch. Version 2 (YOLO26m by default) resets a profile that an earlier build derived from the old
     /// detector setting; picks made after this change are kept.
     static func migrateIfNeeded() {
+        // Version 1 of the plain HUD: metric units and no scene callouts, once. Anything changed later is kept.
+        if defaults.integer(forKey: SettingsKey.hudMigration) < 1 {
+            defaults.set("metric", forKey: SettingsKey.units)
+            defaults.set(false, forKey: SettingsKey.sceneCalloutsEnabled)
+            defaults.removeObject(forKey: "unitName")
+            defaults.set(1, forKey: SettingsKey.hudMigration)
+        }
         guard defaults.integer(forKey: SettingsKey.perfMigration) < 2 else { return }
         defaults.set(PerfProfile.balanced.rawValue, forKey: SettingsKey.perfProfile)
         defaults.removeObject(forKey: SettingsKey.detectorModel)
@@ -177,15 +175,15 @@ enum Settings {
         defaults.set(2, forKey: SettingsKey.perfMigration)
     }
 
-    /// Show the per-stage timing line in the footer.
+    /// Show the per-stage timing line in the debug text.
     static var perfDebug: Bool {
         get { bool(SettingsKey.perfDebug, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.perfDebug) }
     }
 
-    /// "imperial" or "metric".
+    /// "metric" (default) or "imperial".
     static var units: String {
-        get { defaults.string(forKey: SettingsKey.units) ?? "imperial" }
+        get { defaults.string(forKey: SettingsKey.units) ?? "metric" }
         set { defaults.set(newValue, forKey: SettingsKey.units) }
     }
 
@@ -195,7 +193,7 @@ enum Settings {
         set { defaults.set(newValue, forKey: SettingsKey.cameraLens) }
     }
 
-    /// Hide the gear and REC buttons while recording.
+    /// Hide the settings and record buttons while recording.
     static var cleanRecording: Bool {
         get { bool(SettingsKey.cleanRecording, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.cleanRecording) }
