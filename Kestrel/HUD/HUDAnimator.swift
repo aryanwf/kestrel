@@ -57,12 +57,15 @@ final class DisplayState {
 
     static let trailCapacity = 16
     private static let trailInterval = 1.0 / 30
-    private static let movingStart = 0.05
-    private static let movingFull = 0.12
+    private static let movingEnter = 0.08
+    private static let movingExit = 0.045
+    private static let movingFull = 0.14
 
     var track: Track?
     var appearSeconds = 0.2
     private(set) var movingAmount = 0.0
+    private var isMoving = false
+    private var relativeVelocity = SIMD2<Double>(repeating: 0)
     private(set) var trailCount = 0
     private var trailHead = 0
     private var trailPoints = [SIMD2<Double>](repeating: .zero, count: DisplayState.trailCapacity)
@@ -92,15 +95,41 @@ final class DisplayState {
         started = false
         trailCount = 0
         movingAmount = 0
+        isMoving = false
+        relativeVelocity = .zero
     }
 
-    var velocity: CGVector { CGVector(dx: v[0], dy: v[1]) }
+    var velocity: CGVector { CGVector(dx: relativeVelocity[0], dy: relativeVelocity[1]) }
 
-    func updateMotion(now: Double, dt: Double) {
-        let speed = (v[0] * v[0] + v[1] * v[1]).squareRoot()
-        let t = min(max((speed - Self.movingStart) / (Self.movingFull - Self.movingStart), 0), 1)
-        let target = t * t * (3 - 2 * t)
+    private static func egoVelocity(_ ego: FrameMotion, at p: SIMD2<Double>) -> SIMD2<Double> {
+        guard ego.isActive, ego.dt > 0.001 else { return .zero }
+        let moved = ego.map(CGPoint(x: p[0], y: p[1]))
+        let result = SIMD2<Double>((Double(moved.x) - p[0]) / ego.dt, (Double(moved.y) - p[1]) / ego.dt)
+        guard result[0].isFinite, result[1].isFinite else { return .zero }
+        return result
+    }
+
+    func updateMotion(now: Double, dt: Double, ego: FrameMotion) {
+        let centre = SIMD2<Double>(x[0], x[1])
+        let relative = SIMD2<Double>(v[0], v[1]) - Self.egoVelocity(ego, at: centre)
+        relativeVelocity += (relative - relativeVelocity) * min(1, dt * 10)
+        let speed = (relativeVelocity[0] * relativeVelocity[0] + relativeVelocity[1] * relativeVelocity[1]).squareRoot()
+        if speed > Self.movingEnter {
+            isMoving = true
+        } else if speed < Self.movingExit {
+            isMoving = false
+        }
+        let t = min(max((speed - Self.movingExit) / (Self.movingFull - Self.movingExit), 0), 1)
+        let target = isMoving ? max(t * t * (3 - 2 * t), 0.6) : 0
         movingAmount += (target - movingAmount) * min(1, dt * 6)
+        for slot in 0..<Self.trailCapacity {
+            let point = trailPoints[slot]
+            trailPoints[slot] = point + Self.egoVelocity(ego, at: point) * dt
+        }
+        guard isMoving else {
+            trailCount = 0
+            return
+        }
         guard now - lastTrailSample >= Self.trailInterval else { return }
         lastTrailSample = now
         trailPoints[trailHead] = SIMD2<Double>(x[0], x[1])
@@ -254,6 +283,7 @@ final class HUDAnimator {
         dt = min(max(dt, 1.0 / 240), 0.1)
         frameDT = dt
         let renderTime = now - latency
+        let ego = EgoMotion.shared.motion(from: now - 0.05, elapsed: 0.03)
 
         var out: [DisplayTrack] = []
         out.reserveCapacity(tracks.count)
@@ -268,7 +298,7 @@ final class HUDAnimator {
             s.advance(visible: isVisible?(t) ?? true, dt: dt)
             s.step(a: t.displayRect(at: renderTime), b: t.displayRect(at: renderTime + 0.02), probe: 0.02,
                    dt: dt, smoothing: smoothing, params: params)
-            s.updateMotion(now: now, dt: dt)
+            s.updateMotion(now: now, dt: dt, ego: ego)
             out.append(make(t, s))
         }
 
@@ -285,7 +315,7 @@ final class HUDAnimator {
             }
             s.step(a: t.displayRect(at: renderTime), b: t.displayRect(at: renderTime + 0.02), probe: 0.02,
                    dt: dt, smoothing: smoothing, params: params)
-            s.updateMotion(now: now, dt: dt)
+            s.updateMotion(now: now, dt: dt, ego: ego)
             out.append(make(t, s))
         }
         for id in finished { states.removeValue(forKey: id) }
