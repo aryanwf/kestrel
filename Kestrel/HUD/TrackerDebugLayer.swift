@@ -1,6 +1,42 @@
 import SwiftUI
 import QuartzCore
 
+/// Debug text block at the bottom of the screen (Settings > Advanced): pipeline mode, fps, tracker and camera-motion
+/// numbers, the per-stage timing line and the plate model status. Not shown in normal use.
+struct DebugInfoView: View {
+    let model: AppModel
+    let tracker: Bool
+    let perf: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { _ in
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(model.pipelineMode)  \(String(format: "%.1f", model.inferenceMs)) ms  \(Int(model.fps.rounded())) fps")
+                if tracker {
+                    let t = model.trackerInfo
+                    Text(String(format: "tracks %d (+%d tentative, %d lost)  motion %+.1f,%+.1f scale %+.1f%%  %@%@ gain %.2f  vis %.1f ms",
+                                t.confirmed, t.tentative, t.lost, t.cmcDX, t.cmcDY, t.cmcScale * 100,
+                                t.gyroOK ? "gyro " : "no gyro ", t.visualOK ? "img" : "no img", t.gyroGain, t.visualMs))
+                }
+                if tracker || perf {
+                    Text(PerfStats.shared.line(profile: Settings.perfProfile.title, mode: model.pipelineMode,
+                                               fps: model.fps, thermal: ProcessInfo.processInfo.thermalState))
+                }
+                if let status = model.plateStatus {
+                    Text("Plate model: \(status)")
+                }
+            }
+            .font(.system(size: 9, weight: .medium, design: .monospaced))
+            .foregroundColor(HUDStyle.amber)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .shadow(color: .black.opacity(0.6), radius: 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// Tracker debug overlay (Settings > tracker debug): tentative tracks in cyan, lost tracks in orange (dashed, at
 /// the position the tracker predicts for them), and for every confirmed track the last matched detection in magenta
 /// next to the smoothed box that the HUD draws.

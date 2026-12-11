@@ -99,6 +99,26 @@ extension VehicleIntel {
         return text
     }
 
+    /// `Toyota Camry` for the screen; nil until make and model are good enough to show.
+    func carName(_ policy: DisplayPolicy) -> String? {
+        guard passes(policy), !make.isEmpty else { return nil }
+        let name = CarName.make(make)
+        return model.isEmpty ? name + "?" : name + " " + CarName.model(model)
+    }
+
+    /// `2018–24` when the generation is known well enough.
+    func carYears(_ policy: DisplayPolicy) -> String? {
+        guard passes(policy), detailsAllowed(policy), !years.isEmpty else { return nil }
+        return years.replacingOccurrences(of: "-", with: "–")
+    }
+
+    /// `Toyota Camry · 2018–24` for the second line of a box.
+    func carTitle(_ policy: DisplayPolicy) -> String? {
+        guard var title = carName(policy) else { return nil }
+        if let years = carYears(policy) { title += " · " + years }
+        return title
+    }
+
     /// Generation, trim and spec lines. Strict mode never shows `ALT:` lines.
     func shownDetailLines(_ policy: DisplayPolicy) -> [String] {
         guard policy.strict else { return detailLines }

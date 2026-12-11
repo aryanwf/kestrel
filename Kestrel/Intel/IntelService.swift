@@ -87,7 +87,7 @@ struct VehicleIntel: Equatable {
 
 struct IntelTarget: Equatable {
     let trackID: String
-    /// Watchlist label (for example `PROBABLYROADLEGAL`) or `MANUAL LOCK`.
+    /// Watchlist label or `MANUAL LOCK`.
     let label: String
     let description: String
     let manual: Bool
@@ -95,7 +95,7 @@ struct IntelTarget: Equatable {
 
 struct SceneCallout: Identifiable, Equatable {
     let id = UUID()
-    /// For example `NATURE // DECIDUOUS`.
+    /// For example `Deciduous tree`.
     let label: String
     let facts: [String]
     /// Normalized rect, top-left origin, relative to the upright camera frame.
@@ -150,6 +150,8 @@ final class IntelService: ObservableObject {
     @Published private(set) var target: IntelTarget?
     @Published private(set) var callouts: [SceneCallout] = []
     @Published private(set) var intelStatus = "INTEL // NO KEY"
+    /// Plain-words problem with the Gemini connection (`No Gemini API key`, `Gemini limit reached`); nil when all is well.
+    @Published private(set) var intelIssue: String? = "No Gemini API key"
     /// `FREE 212/500` on the free tier, empty on the paid tier.
     @Published private(set) var quotaBadge = ""
     /// Share of today's requests left (1 when unknown).
@@ -454,8 +456,8 @@ final class IntelService: ObservableObject {
             let xmax = min(max(box[3], 0), 1000) / 1000
             guard xmax > xmin, ymax > ymin else { continue }
             result.append(SceneCallout(
-                label: label.uppercased(),
-                facts: Array((item.facts ?? []).prefix(2)).map { $0.uppercased() },
+                label: DisplayText.plain(label),
+                facts: Array((item.facts ?? []).prefix(2)).map { DisplayText.sentence($0) },
                 rect: CGRect(x: xmin, y: ymin, width: xmax - xmin, height: ymax - ymin),
                 created: now,
                 expires: now + Self.calloutLifetime,
@@ -491,7 +493,7 @@ final class IntelService: ObservableObject {
         guard let jpeg = GeminiClient.jpeg(from: crop, maxDimension: 384, quality: 0.7) else { throw GeminiError.decoding }
 
         let prompt = """
-        Identify the single main object in this image, which a heads-up display has locked onto. It may be street furniture, a sign, a pole, a building part, a tree, a vehicle, an animal or anything else.
+        Identify the single main object in this image, which a camera app has locked onto. It may be street furniture, a sign, a pole, a building part, a tree, a vehicle, an animal or anything else.
         label is a short name in 1 to 3 words, for example "street lamp", "bus shelter", "stop sign", "parked van".
         detail is at most 3 words about type or material, for example "cast iron", "red brick", "white, high roof".
         Never read licence plates or identify people. If the image is too small, blurry or unclear, leave label empty and use confidence 0. confidence is between 0 and 1.
@@ -535,8 +537,8 @@ final class IntelService: ObservableObject {
         guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw GeminiError.decoding }
 
         let prompt = """
-        You are the scene analysis module of a heads-up display. Pick up to 4 distinct, interesting things in this image that are NOT vehicles and NOT people: trees, sky or sun, buildings, signs, street furniture, animals.
-        For each give: label as "CATEGORY // TYPE" in capitals (for example "NATURE // DECIDUOUS"), exactly 2 short facts (at most 28 characters each), and box_2d as [ymin, xmin, ymax, xmax] on a 0 to 1000 scale, and confidence from 0 to 1 for how sure you are of the label. Skip anything you are not sure about.
+        You are the scene analysis module of a camera app. Pick up to 4 distinct, interesting things in this image that are NOT vehicles and NOT people: trees, sky or sun, buildings, signs, street furniture, animals.
+        For each give: label as a short plain name in 1 to 3 words (for example "Deciduous tree", "Brick building", "Street lamp"), exactly 2 short facts (at most 28 characters each), and box_2d as [ymin, xmin, ymax, xmax] on a 0 to 1000 scale, and confidence from 0 to 1 for how sure you are of the label. Skip anything you are not sure about.
         Never read licence plates or identify people.
         """
         let item = Schema.object([
@@ -709,6 +711,20 @@ final class IntelService: ObservableObject {
         refreshStatus()
     }
 
+    /// Plain words for a status line that means something is wrong; nil when it does not.
+    static func issue(for status: String) -> String? {
+        switch status {
+        case "INTEL // ONLINE", "INTEL // OFF": return nil
+        case "INTEL // NO KEY": return "No Gemini API key"
+        case "INTEL // OFFLINE": return "Offline"
+        case "INTEL // RATE LIMITED": return "Gemini rate limited"
+        case "INTEL // VERIFY ACCOUNT IN AI STUDIO": return "Verify your account in AI Studio"
+        case "INTEL // BAD KEY": return "Gemini key rejected"
+        case "INTEL // SERVER ERROR", "INTEL // TIMEOUT": return "Gemini unavailable"
+        default: return status.hasPrefix("INTEL // DAILY QUOTA") ? "Gemini limit reached" : "Gemini error"
+        }
+    }
+
     private func refreshStatus() {
         let primary = Settings.geminiModel
         let status: String
@@ -730,6 +746,8 @@ final class IntelService: ObservableObject {
             status = "INTEL // ONLINE"
         }
         if status != intelStatus { intelStatus = status }
+        let issue = Self.issue(for: status)
+        if issue != intelIssue { intelIssue = issue }
 
         var models = [primary]
         if Settings.escalationEnabled { models.append(Settings.effectiveEscalationModel) }

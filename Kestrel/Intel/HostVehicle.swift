@@ -124,12 +124,11 @@ struct HostEvidence {
     }
 }
 
-// MARK: - Panel
+// MARK: - Card
 
-/// Reel 1 `HOST VEHICLE` panel: growing clue list, top match, confidence bar, profile.
-struct HostVehiclePanel: View {
+/// Small card for host vehicle mode (Settings > Advanced, off by default): the car the phone is in, the latest clues.
+struct HostVehicleCard: View {
     @ObservedObject var intel: IntelService
-    let landscape: Bool
     @AppStorage(SettingsKey.hostVehicleMode) private var enabled = false
 
     var body: some View {
@@ -139,83 +138,45 @@ struct HostVehiclePanel: View {
     /// Strict mode hides the top match until its confidence passes the vehicle ID threshold.
     private func shownName(_ state: HostVehicleState) -> String {
         let policy = DisplayPolicy.current
-        return policy.strict && state.confidence < policy.idThreshold ? "" : state.name
+        return policy.strict && state.confidence < policy.idThreshold ? "" : CarName.full(state.name)
     }
 
-    private var statusWord: String {
-        if intel.host.confirmed, !shownName(intel.host).isEmpty { return "CONFIRMED" }
-        if intel.host.answers == 0, !OnDeviceVehicleID.isAvailable {
-            if intel.intelStatus.hasSuffix("NO KEY") { return "NO KEY" }
-            if intel.intelStatus.hasSuffix("OFFLINE") { return "OFFLINE" }
-        }
-        return "ANALYSING"
+    /// `STEERING WHEEL // DODGE BADGE` -> `Steering wheel: dodge badge`.
+    private func clueText(_ clue: HostClue) -> String {
+        let parts = clue.text.components(separatedBy: "//").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let first = parts.first else { return "" }
+        let rest = parts.dropFirst().joined(separator: " ").lowercased()
+        return DisplayText.sentence(first) + (rest.isEmpty ? "" : ": " + rest)
     }
 
     private func content(_ state: HostVehicleState) -> some View {
-        let rows = state.clues.suffix(landscape ? 3 : 5)
-        let accent = state.confirmed ? HUDStyle.green : HUDStyle.red
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                HUDStyle.text("HOST VEHICLE // \(statusWord)", size: HUDStyle.sizeSmall, weight: .bold, colour: HUDStyle.red)
-                Spacer(minLength: 6)
-                HUDStyle.text(state.confirmed ? "MATCH" : (state.onDevice ? "ON-DEVICE" : "ID IN PROGRESS"), size: HUDStyle.sizeTiny,
-                              colour: state.confirmed ? HUDStyle.green : HUDStyle.amber)
+        let name = shownName(state)
+        let clues = Array(state.clues.suffix(2))
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("Your car")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(HUDStyle.fgDim)
+            Text(name.isEmpty ? "Looking at the interior…" : name + (state.confirmed ? "" : "?"))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if state.confirmed, !state.generation.isEmpty {
+                Text(state.generation)
+                    .font(HUDStyle.font(12))
+                    .foregroundColor(HUDStyle.fgDim)
             }
-            .lineLimit(1)
-
-            VStack(alignment: .leading, spacing: 2) {
-                if rows.isEmpty {
-                    HUDStyle.text("SCANNING INTERIOR...", size: HUDStyle.sizeSmall, colour: HUDStyle.fgFaint)
-                }
-                ForEach(Array(rows)) { clue in
-                    HStack(spacing: 6) {
-                        HUDStyle.text("\u{2713}", size: HUDStyle.sizeSmall, weight: .bold, colour: HUDStyle.red)
-                        HUDStyle.text(clue.text, size: HUDStyle.sizeSmall)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                        Spacer(minLength: 4)
-                        HUDStyle.text(Format.track(clue.time), size: HUDStyle.sizeTiny, colour: HUDStyle.fgDim)
-                    }
-                }
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                HUDStyle.text("TOP MATCH", size: HUDStyle.sizeSmall, colour: HUDStyle.fgDim)
-                HUDStyle.text(shownName(state).isEmpty ? "--" : "\(shownName(state)) // \(state.confirmed ? "CONFIRMED" : "ANALYSING")",
-                              size: HUDStyle.sizeSmall + 1, weight: .bold)
+            ForEach(clues) { clue in
+                Text(clueText(clue))
+                    .font(.system(size: 12))
+                    .foregroundColor(HUDStyle.fgDim)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
             }
-
-            HStack(spacing: 8) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Rectangle().stroke(accent, lineWidth: HUDStyle.line)
-                        Rectangle()
-                            .fill(accent)
-                            .frame(width: max(0, geo.size.width * CGFloat(state.confidence)))
-                            .padding(1.5)
-                    }
-                }
-                .frame(height: 7)
-                HUDStyle.text("CONF \(String(format: "%.2f", state.confidence))", size: HUDStyle.sizeSmall)
-                    .frame(width: 66, alignment: .trailing)
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                HUDStyle.text("PROFILE", size: HUDStyle.sizeSmall, colour: HUDStyle.fgDim)
-                if state.confirmed, !state.generation.isEmpty {
-                    HUDStyle.text(state.generation.uppercased(), size: HUDStyle.sizeSmall, weight: .semibold)
-                } else {
-                    HUDStyle.text("AWAITING CONFIRMATION", size: HUDStyle.sizeSmall, colour: HUDStyle.fgFaint)
-                }
-            }
-            .lineLimit(1)
         }
-        .padding(6)
-        .frame(maxWidth: landscape ? 330 : .infinity, alignment: .leading)
-        .background(HUDStyle.redPanel)
-        .overlay(Rectangle().stroke(HUDStyle.red, lineWidth: HUDStyle.line))
+        .padding(10)
+        .frame(maxWidth: 340, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .environment(\.colorScheme, .dark)
         .allowsHitTesting(false)
     }
 }

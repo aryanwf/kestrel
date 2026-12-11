@@ -1,0 +1,127 @@
+import SwiftUI
+
+/// Top row: one quiet status line (time, speed, weather) on the left; on the right a warning icon when Gemini has a
+/// problem, the recording timer while recording, and the record and settings buttons.
+/// Redraws at most once a second.
+struct TopBar: View {
+    let onSettings: () -> Void
+
+    @EnvironmentObject var context: ContextModel
+    @EnvironmentObject var intel: IntelService
+    @EnvironmentObject var recorder: ScreenRecorder
+    @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
+    @AppStorage(SettingsKey.units) private var units = "metric"
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            statusLine
+            Spacer(minLength: 8)
+            controls
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
+        .background(
+            LinearGradient(colors: [Color.black.opacity(0.4), Color.black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: [.top, .horizontal])
+                .allowsHitTesting(false)
+        )
+    }
+
+    // MARK: Status line
+
+    private var statusLine: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            Text(statusText(at: timeline.date))
+                .font(HUDStyle.font(14, .medium))
+                .foregroundColor(HUDStyle.fg.opacity(0.9))
+                .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(height: 36)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func statusText(at date: Date) -> String {
+        let metric = units != "imperial"
+        var parts = [Format.time(date)]
+        if let speed = context.egoSpeedMps, speed * 3.6 >= 3 {
+            parts.append(Format.speed(mps: speed, metric: metric))
+        }
+        if let weather = context.weather {
+            let condition = weather.conditions == "UNKNOWN" ? "" : " " + DisplayText.sentence(weather.conditions)
+            parts.append(Format.temperature(fahrenheit: weather.temperatureF, metric: metric) + condition)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        let hidden = cleanRecording && recorder.isRecording
+        return VStack(alignment: .trailing, spacing: 6) {
+            HStack(spacing: 8) {
+                if let issue = intel.intelIssue {
+                    Button(action: onSettings) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(HUDStyle.amber)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(.ultraThinMaterial))
+                    }
+                    .accessibilityLabel(issue)
+                    .opacity(hidden ? 0 : 1)
+                }
+                if recorder.isRecording, let start = recorder.startDate {
+                    recordingTimer(since: start)
+                }
+                // Hidden buttons stay in place so the record button can still stop a clean recording.
+                Button(action: { recorder.toggle() }) {
+                    Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(recorder.isRecording ? HUDStyle.red : HUDStyle.fg)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(.ultraThinMaterial))
+                }
+                .accessibilityLabel(recorder.isRecording ? "Stop recording" : "Record")
+                .opacity(hidden ? 0 : 1)
+                Button(action: onSettings) {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(HUDStyle.fg)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(.ultraThinMaterial))
+                }
+                .accessibilityLabel("Settings")
+                .opacity(hidden ? 0 : 1)
+                .allowsHitTesting(!hidden)
+            }
+            if let message = recorder.message {
+                Text(message)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(.ultraThinMaterial))
+                    .allowsHitTesting(false)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func recordingTimer(since start: Date) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            HStack(spacing: 5) {
+                Circle().fill(HUDStyle.red).frame(width: 7, height: 7)
+                Text(Format.duration(timeline.date.timeIntervalSince(start)))
+                    .font(HUDStyle.font(13, .medium))
+                    .foregroundColor(.white)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Capsule().fill(.ultraThinMaterial))
+        }
+        .allowsHitTesting(false)
+    }
+}

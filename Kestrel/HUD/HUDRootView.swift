@@ -4,9 +4,9 @@ import QuartzCore
 struct HUDRootView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var intel: IntelService
-    @StateObject private var reads = ReadsLog()
     @State private var showSettings = false
     @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
+    @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
 
     // Touch state for the lock gestures.
     @State private var touchStart: CGPoint?
@@ -32,8 +32,7 @@ struct HUDRootView: View {
                 .ignoresSafeArea()
             OverlayLayer(tracks: model.tracks, frameSize: model.frameSize,
                          intel: intel.vehicles, callouts: intel.callouts,
-                         lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() },
-                         lockIdents: intel.targetIdents)
+                         lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() })
                 .ignoresSafeArea()
             if trackerDebug {
                 TrackerDebugLayer(tracks: model.tracks, debugTracks: model.debugTracks, frameSize: model.frameSize)
@@ -59,10 +58,10 @@ struct HUDRootView: View {
                         )
                     if let rect = drawnRect {
                         Path(rect)
-                            .fill(HUDStyle.red.opacity(0.12))
+                            .fill(HUDStyle.accent.opacity(0.1))
                             .allowsHitTesting(false)
-                        Path(rect)
-                            .stroke(HUDStyle.red, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                        Path(roundedRect: rect, cornerRadius: HUDStyle.boxRadius, style: .continuous)
+                            .stroke(HUDStyle.accent, style: StrokeStyle(lineWidth: HUDStyle.boxLine, dash: [6, 4]))
                             .allowsHitTesting(false)
                     }
                 }
@@ -70,30 +69,24 @@ struct HUDRootView: View {
             .ignoresSafeArea()
 
             // Panels respect the safe areas (Dynamic Island, home indicator); the camera stays full-bleed.
-            GeometryReader { geo in
-                let landscape = geo.size.width > geo.size.height
-                VStack(spacing: 0) {
-                    HeaderView(model: model, landscape: landscape) { showSettings = true }
-                    Spacer(minLength: 0)
-                    bottomStack(landscape: landscape)
-                }
+            VStack(spacing: 0) {
+                TopBar(onSettings: { showSettings = true })
+                Spacer(minLength: 0)
+                bottomStack
             }
 
             if let message = model.statusMessage {
                 Text(message)
-                    .font(HUDStyle.font(14, .bold))
-                    .foregroundColor(HUDStyle.amber)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
                     .multilineTextAlignment(.center)
-                    .padding(12)
-                    .background(Color.black.opacity(0.85))
+                    .padding(14)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .padding(24)
                     .allowsHitTesting(false)
             }
         }
-        .onChange(of: model.frameIndex) { _, _ in
-            reads.ingest(model.tracks, intel: intel.vehicles)
-        }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(intel) }
     }
 
     // MARK: Lock gestures
@@ -149,32 +142,17 @@ struct HUDRootView: View {
         }
     }
 
-    @ViewBuilder
-    private func bottomStack(landscape: Bool) -> some View {
-        VStack(spacing: 5) {
-            if landscape {
-                HStack(alignment: .bottom, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HostVehiclePanel(intel: intel, landscape: true)
-                        SubjectPanel(model: model, intel: intel, landscape: true, lock: model.lock)
-                    }
-                    Spacer(minLength: 0)
-                    RecentReadsPanel(reads: reads, landscape: true)
-                }
-            } else {
-                HostVehiclePanel(intel: intel, landscape: false)
-                SubjectPanel(model: model, intel: intel, landscape: false, lock: model.lock)
-                RecentReadsPanel(reads: reads, landscape: false)
+    /// Cards sit at the bottom edge, inside the safe area, so the middle of the picture stays clear.
+    private var bottomStack: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HostVehicleCard(intel: intel)
+            LockCard(model: model, intel: intel, lock: model.lock)
+            if trackerDebug || perfDebug {
+                DebugInfoView(model: model, tracker: trackerDebug, perf: perfDebug)
             }
-            FooterView(model: model, landscape: landscape)
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 14)
-        .padding(.bottom, 4)
-        .background(
-            LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea(edges: [.bottom, .horizontal])
-                .allowsHitTesting(false)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 }
