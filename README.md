@@ -130,7 +130,7 @@ Each vehicle track keeps a gallery of up to 4 sharp, unclipped views (up to 640 
 
 ### Car classifier (optional)
 
-If `Models/CarClassifier.mlmodelc` is in the app, it runs on every gallery crop on the Neural Engine and its averaged top 5 goes into the fusion and into the Gemini prompt. Without it nothing changes.
+If `Models/CarClassifier.mlmodelc` and/or `Models/CarReranker.mlmodelc` are in the app, they run on every gallery crop on the Neural Engine (classifier first, both paused at thermal `.serious`). Scores are averaged per track and fused: `f = s + 0.25 * a` for the 897 classifier labels and `f = s - 3.0` for the extra labels (`s` = reranker log-softmax without background, `a` = classifier log-softmax; parameters come from `CarReranker.labels.json`). With one model alone, that model's top label is used. The fused top 5 goes into the VehicleIDFusion "classifier" source and into the Gemini prompt (which also says the user drives in India). Maruti Suzuki and Suzuki count as the same make. Settings > Tracker debug shows the on-device top 3 with scores and per-model milliseconds. The two models add roughly 330 MB to the IPA, which is fine for sideloading.
 
 - Image input of any size; the app sends the padded vehicle crop stretched to the model input (`scaleFill`). Use `preprocess` in the labels file for `fit` (letterbox) or `center` (centre crop).
 - Output: a Core ML classifier (probabilities per class), or a plain score array plus `CarClassifier.labels.json`.

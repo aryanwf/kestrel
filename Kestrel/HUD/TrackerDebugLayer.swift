@@ -18,6 +18,11 @@ struct DebugInfoView: View {
                                 t.confirmed, t.tentative, t.lost, t.cmcDX, t.cmcDY, t.cmcScale * 100,
                                 t.gyroOK ? "gyro " : "no gyro ", t.visualOK ? "img" : "no img", t.gyroGain, t.visualMs))
                 }
+                if tracker {
+                    ForEach(Array(CarIDDebug.shared.lines().enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                    }
+                }
                 if tracker || perf {
                     Text(PerfStats.shared.line(profile: Settings.perfProfile.title, mode: model.pipelineMode,
                                                fps: model.fps, thermal: ProcessInfo.processInfo.thermalState))

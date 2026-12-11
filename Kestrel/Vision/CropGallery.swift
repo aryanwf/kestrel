@@ -19,8 +19,10 @@ struct GalleryShot: Identifiable {
     /// At most 640 px on the long side, 10% padding, no plate masking.
     let image: CGImage
     var print: VNFeaturePrintObservation?
-    /// Classifier probabilities for this crop (top classes only).
-    var probs: [String: Float]?
+    /// log_softmax of the car classifier logits for this crop (897 values).
+    var logA: [Float]?
+    /// log_softmax of the car reranker scores for this crop, background removed (1652 values).
+    var logS: [Float]?
 }
 
 /// What the intel side reads for a track.
@@ -136,7 +138,7 @@ final class CropGallery {
         lock.lock()
         var entry = entries[trackID] ?? Entry()
         let shot = GalleryShot(id: entry.nextID, time: time, rect: rect, aspect: aspect, bucket: bucket,
-                               score: score, sharpness: lap, image: image, print: nil, probs: nil)
+                               score: score, sharpness: lap, image: image, print: nil, logA: nil, logS: nil)
         entry.nextID += 1
         switch plan {
         case .replace(let index) where entry.shots.indices.contains(index):
@@ -266,19 +268,15 @@ final class CropGallery {
     private func analyseLater(trackID: Int, shot: GalleryShot, lookupReID: Bool) {
         let scheduler = ANEScheduler.shared
         let classifier = CarClassifierService.shared
+        let reranker = CarRerankerService.shared
         if classifier.isAvailable {
             scheduler.submit(.classifier, maxAge: 4, work: { [self] in
-                let probs = classifier.classify(shot.image)
-                lock.lock()
-                if var entry = entries[trackID], let index = entry.shots.firstIndex(where: { $0.id == shot.id }) {
-                    entry.shots[index].probs = probs
-                    if probs != nil {
-                        entry.classifier = classifier.average(entry.shots.compactMap { $0.probs })
-                    }
-                    entry.version += 1
-                    entries[trackID] = entry
-                }
-                lock.unlock()
+                store(trackID: trackID, shotID: shot.id, scores: classifier.logScores(shot.image), reranked: false)
+            })
+        }
+        if reranker.isAvailable {
+            scheduler.submit(.reranker, maxAge: 4, work: { [self] in
+                store(trackID: trackID, shotID: shot.id, scores: reranker.logScores(shot.image), reranked: true)
             })
         }
         scheduler.submit(.prints, maxAge: 4, work: { [self] in
@@ -293,6 +291,27 @@ final class CropGallery {
             }
             lock.unlock()
         })
+    }
+
+    /// Saves one crop's scores and refreshes the track's fused answer (mean over the crops scored so far).
+    private func store(trackID: Int, shotID: Int, scores: [Float]?, reranked: Bool) {
+        guard let scores else { return }
+        let params = CarRerankerService.shared.params
+        let ranker = CarRerankerService.shared
+        let labels = ranker.labels.isEmpty ? CarClassifierService.shared.classLabels : ranker.labels
+        lock.lock()
+        defer { lock.unlock() }
+        guard var entry = entries[trackID], let index = entry.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        if reranked { entry.shots[index].logS = scores } else { entry.shots[index].logA = scores }
+        let a = entry.shots.compactMap { $0.logA }.filter { $0.count == params.autovisionCount || $0.count == labels.count }
+        let s = entry.shots.compactMap { $0.logS }
+        let fused = CarFusion.fuse(logA: a, logS: s, labels: labels, params: params)
+        if !fused.isEmpty {
+            entry.classifier = fused
+            CarIDDebug.shared.record(top: fused, fused: !a.isEmpty && !s.isEmpty)
+        }
+        entry.version += 1
+        entries[trackID] = entry
     }
 
     private static func featurePrint(_ image: CGImage) -> VNFeaturePrintObservation? {
