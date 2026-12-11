@@ -1,8 +1,19 @@
 # Kestrel
 
-Kestrel is a native iOS app (Swift / SwiftUI) that puts a live, on-device object-detection HUD over the camera feed, in the style of a licence-plate-reader "flock camera". Everything runs on the phone: camera at 1080p (45 fps by default, 60 or 30 with another profile), a YOLO26 Core ML model on the Neural Engine, and a SwiftUI Canvas overlay.
+Kestrel is a native iOS app (Swift / SwiftUI) that puts a live, on-device object-detection view over the camera feed: thin boxes with short labels, car make and model, and a lock card for the object you tap. Everything runs on the phone: camera at 1080p (45 fps by default, 60 or 30 with another profile), a YOLO26 Core ML model on the Neural Engine, and a SwiftUI Canvas overlay.
 
-Phase 1 (this state): working CI pipeline, camera preview, live detection boxes with `CAR 0.93` style labels, and an fps / inference footer.
+## What is on screen
+
+The screen is kept simple. Plain system type, sentence case, metric units (switchable in Settings).
+
+- **Boxes and labels**: a thin rounded box per object with a small dark label on its top-left corner: `Car 91%`, `Truck 88%`, `Person 94%`, `Bicycle`, `Traffic light · Red` (with a dot in the light's colour), `Stop sign`, or the object's name (`Bench`, `Dog`). Vehicles are white, people soft yellow, other objects light grey.
+- **Car make and model**: when the app is confident, a second line on the car's label: `Toyota Camry · 2018–24`. Nothing is shown for a guess.
+- **Plates**: a thin outline only, no label.
+- **Locked target**: tap an object to lock it. Its box turns yellow and slightly thicker, and a small card at the bottom shows a thumbnail, the name (make and model, or what Gemini calls it, for example `Street lamp`), the colour, the distance (`12 m`) and how long it has been tracked (`0:14`). The card says `Searching…` or `Lost` when the target is not tracked normally. Tap ✕ on the card to unlock. When the target is outside the view, a small chevron on the screen edge points to it.
+- **Top line**: local time, GPS speed (only when moving) and weather, for example `14:02 · 42 km/h · 18°C Cloudy`.
+- **Buttons**: round translucent settings and record buttons in the top right corner, a small red timer while recording, and a warning icon only when Gemini has a problem (no key, daily limit reached, offline). Tap the warning icon to open Settings.
+
+Session totals, recent reads, frame counters, pixel readouts and per-box distance are not shown. The performance line, tracker numbers and plate model status are in Settings > Advanced (turn on **Performance line** or **Tracker debug**).
 
 ## How it is built
 
@@ -35,23 +46,23 @@ A free Apple ID signature lasts **7 days**. Re-install the IPA with Sideloadly e
 Make and model ID, the watchlist and scene callouts use the Gemini API (optional; badge OCR still works offline without it).
 
 1. Get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
-2. In Kestrel tap the gear (top right), paste it into **GEMINI API KEY** and press **TEST KEY**.
+2. In Kestrel tap the gear (top right), open **Car ID**, paste it into **Gemini API key** and press **Test key**.
 
-The key is kept in the app's UserDefaults on the phone (fine for a sideloaded personal app). Plates are shown as detected boxes (`PLATE 0.82`); plate text is never read or requested. The **MASK PLATES** setting (off by default) blacks out the plate box and vehicle crops.
+The key is kept in the app's UserDefaults on the phone (fine for a sideloaded personal app). Plates are shown as thin outlines; plate text is never read or requested. The **Mask plates** setting (Advanced) (off by default) blacks out the plate box and vehicle crops.
 
 ## Gemini free tier
 
-Settings > Intel has an **API TIER** switch, **FREE** by default. On FREE the app budgets its Gemini calls so a drive does not burn the day's quota in minutes.
+Settings > Car ID has an **API tier** switch, **Free** by default. On Free the app budgets its Gemini calls so a drive does not burn the day's quota in minutes.
 
-**Find your limits.** Per-model requests per minute (RPM), per day (RPD) and tokens per minute (TPM) are not published; they are shown only at [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit) (signed in, project of your key). Limits are per project, not per key, and RPD resets at midnight Pacific. Settings > **GEMINI FREE TIER LIMITS** has a button that opens that page; type the numbers into the RPM / RPD / TPM boxes. Blank boxes use cautious defaults: flash-lite 10 RPM / 500 RPD, 3.8-flash and 4-hydrogen 5 RPM / 100 RPD, TPM not enforced.
+**Find your limits.** Per-model requests per minute (RPM), per day (RPD) and tokens per minute (TPM) are not published; they are shown only at [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit) (signed in, project of your key). Limits are per project, not per key, and RPD resets at midnight Pacific. Settings > **Car ID free tier limits** has a button that opens that page; type the numbers into the RPM / RPD / TPM boxes. Blank boxes use cautious defaults: flash-lite 10 RPM / 500 RPD, 3.8-flash and 4-hydrogen 5 RPM / 100 RPD, TPM not enforced.
 
 **Models.** gemini-3.5-flash-lite, gemini-3.8-flash and gemini-4-hydrogen are free. gemini-4-neon is paid only (marked, and hidden on FREE). Thinking is always sent explicitly: `minimal` only to flash-lite, `low` at the least for the others (they reject `minimal`).
 
 **Quota manager.**
 - One token bucket per model at 70% of RPM, one request in flight per model.
-- Daily counters per model (calls and prompt / output / thinking tokens), reset at midnight America/Los_Angeles, shown in Settings > **GEMINI USAGE TODAY** and on the HUD as `FREE 212/500`.
-- On HTTP 429 it waits for the server's `retryDelay`, or 5 s x 2^n (max 60 s) with jitter. A per-day 429 pauses that model until the reset. HTTP 403 `FREE_TIER_VERIFICATION_REQUIRED` shows `INTEL // VERIFY ACCOUNT IN AI STUDIO` (verify your phone number in AI Studio).
-- At zero the HUD shows `INTEL // DAILY QUOTA USED — RESETS HH:MM` (local time) and Gemini calls pause.
+- Daily counters per model (calls and prompt / output / thinking tokens), reset at midnight America/Los_Angeles, shown in Settings > **Car ID usage today**.
+- On HTTP 429 it waits for the server's `retryDelay`, or 5 s x 2^n (max 60 s) with jitter. A per-day 429 pauses that model until the reset. HTTP 403 `FREE_TIER_VERIFICATION_REQUIRED` shows a warning icon (`Verify your account in AI Studio` in Settings; verify your phone number in AI Studio).
+- At zero the warning icon appears (`Gemini limit reached` in Settings) and Gemini calls pause until the reset.
 
 **Priority.** One queue, most important first: locked target (vehicle or non-vehicle) > watchlist candidates > new-vehicle first pass > escalations > scene callouts > host vehicle. 20% of each day is kept for the first two. Requests whose track ended, or whose car was confirmed meanwhile, are dropped unsent.
 
@@ -74,15 +85,15 @@ PAID keeps the old behaviour (no budget, 2 requests at once) but still sends val
 
 All of these are in **Settings** (gear, top right of the HUD).
 
-- **Camera lens**: 1X wide or 0.5X ultra-wide. Switches live; the CAM line shows `LENS 0.5X` and range estimates use the new lens' field of view.
-- **Screen recording**: press the record button next to the gear. The header shows `REC // RECORDING 00:12`. Press the stop button to finish; iOS then shows its preview sheet where you can trim and **Save Video** to Photos. It uses ReplayKit (in-app capture, no special entitlement, so it works with a free Apple ID); the first time iOS asks permission. The microphone is off unless you enable **RECORD MICROPHONE**. **CLEAN RECORDING** hides the gear and record buttons while recording (they stay in place, invisible, so tap where the record button was to stop).
-- **Host vehicle mode** (needs the Gemini key): every ~4 s a downscaled camera frame is sent to Gemini to work out which car you are sitting in from interior clues. The panel shows the clue list growing, a confidence bar, and `<MAKE MODEL> // CONFIRMED` once several answers agree. When there is no key or no network and the build has the iOS 27 SDK, Apple's on-device model is used instead (needs Apple Intelligence and iOS 27).
-- **Target lock**: tap any box, tap empty space (the salient object under your finger, else a small box), or drag a rectangle to lock it. A dedicated Vision tracker follows it every camera frame (60 Hz) and is corrected by the detector's tighter box. If it is lost the HUD shows `TARGET // REACQUIRING` with dashed brackets and an edge arrow, predicts the position with gyro camera motion, and re-finds it by appearance for 5 s before `TARGET // LOST`. Tap the locked box, long-press it, or double-tap anywhere to unlock. Watchlist matches lock automatically when nothing is locked; non-vehicle targets are named by one Gemini call.
-- **Adaptive quality**: if detection takes more than 90% of a camera frame on average for 3 s (20 ms at 45 fps, so YOLO26m normally never trips it), the detector drops to 30 Hz (boxes stay smooth through interpolation) and returns to full rate after 10 s under 62% of a frame. The footer shows `DET M 30HZ ADAPTIVE` (active model, then rate); a hot phone shows `DET M 30HZ THERMAL`. MAX never lowers the rate.
+- **Camera lens**: 1X wide or 0.5X ultra-wide. Switches live; range estimates use the new lens' field of view.
+- **Screen recording**: press the record button next to the gear. A small red timer (`0:12`) shows while recording. Press the stop button to finish; iOS then shows its preview sheet where you can trim and **Save Video** to Photos. It uses ReplayKit (in-app capture, no special entitlement, so it works with a free Apple ID); the first time iOS asks permission. The microphone is off unless you enable **Record microphone**. **Hide buttons while recording** hides the gear and record buttons while recording (they stay in place, invisible, so tap where the record button was to stop).
+- **Host vehicle mode** (needs the Gemini key): every ~4 s a downscaled camera frame is sent to Gemini to work out which car you are sitting in from interior clues. A small card shows `Your car`, the best match once several answers agree, and the latest clues. Off by default. When there is no key or no network and the build has the iOS 27 SDK, Apple's on-device model is used instead (needs Apple Intelligence and iOS 27).
+- **Target lock**: tap any box, tap empty space (the salient object under your finger, else a small box), or drag a rectangle to lock it. A dedicated Vision tracker follows it every camera frame (60 Hz) and is corrected by the detector's tighter box. If it is lost the box turns dashed and the card says `Searching…`, with an edge chevron; it predicts the position with gyro camera motion and re-finds it by appearance for 5 s before the card says `Lost`. Tap ✕ on the card, tap the locked box, long-press it, or double-tap anywhere to unlock. Watchlist matches lock automatically when nothing is locked; non-vehicle targets are named by one Gemini call.
+- **Adaptive quality**: if detection takes more than 90% of a camera frame on average for 3 s (20 ms at 45 fps, so YOLO26m normally never trips it), the detector drops to 30 Hz (boxes stay smooth through interpolation) and returns to full rate after 10 s under 62% of a frame. The debug text shows `DET M 30HZ ADAPTIVE` (active model, then rate); a hot phone shows `DET M 30HZ THERMAL`. MAX never lowers the rate.
 
 ## Performance profiles
 
-Settings > PERFORMANCE > PROFILE trades quality for heat. Switches live (the camera format and the detector change in the background).
+Settings > Detection > **Profile** trades quality for heat. Switches live (the camera format and the detector change in the background).
 
 | Profile | Camera | Detector | What the time is spent on |
 | --- | --- | --- | --- |
@@ -90,7 +101,7 @@ Settings > PERFORMANCE > PROFILE trades quality for heat. Switches live (the cam
 | BALANCED (default) | 1080p45 | YOLO26m | The extra 5.5 ms per frame buys plates on the 5 nearest vehicles every detection, a target lock that always stays `.accurate`, a vehicle crop every 0.3 s per car and up to 3 classifier crops per detector window. |
 | MAX | 1080p30 | YOLO26m, every frame | Plates every frame, a crop every 0.25 s per car, 3 classifier crops per window. |
 
-Everyone starts on BALANCED with YOLO26m: the old FAST/QUALITY detector setting is ignored (it was mostly the untouched default) and a profile derived from it by an earlier build is reset once; later picks are kept. Heat handling is lenient because sessions are short (3 to 4 minutes): `fair` changes nothing; at `serious` the ID classifier and reranker pause first, and if it lasts 15 s more detection drops to 30 Hz, plates are throttled and the lock may use its cheaper level; only at `critical` does YOLO26m fall back to YOLO26s. The camera pins the frame duration to the profile's rate (so the auto-exposure time never exceeds 1/45 s in BALANCED, which helps at night) and picks, among the 1080p formats that can do that rate, the one with the lowest top frame rate. Header, panels and footer redraw at 15 Hz; the box canvas follows the display link.
+Everyone starts on BALANCED with YOLO26m: the old FAST/QUALITY detector setting is ignored (it was mostly the untouched default) and a profile derived from it by an earlier build is reset once; later picks are kept. Heat handling is lenient because sessions are short (3 to 4 minutes): `fair` changes nothing; at `serious` the ID classifier and reranker pause first, and if it lasts 15 s more detection drops to 30 Hz, plates are throttled and the lock may use its cheaper level; only at `critical` does YOLO26m fall back to YOLO26s. The camera pins the frame duration to the profile's rate (so the auto-exposure time never exceeds 1/45 s in BALANCED, which helps at night) and picks, among the 1080p formats that can do that rate, the one with the lowest top frame rate. The top line and cards redraw at 15 Hz; the box canvas follows the display link.
 
 ### Neural Engine scheduler
 
@@ -98,9 +109,9 @@ Everyone starts on BALANCED with YOLO26m: the old FAST/QUALITY detector setting 
 
 ### Timings and benchmark
 
-Settings > PERF LINE IN FOOTER (or tracker debug) adds `PRF 45FPS DET 10.4 PLT 2.1 LCK 1.8 MOT 0.6 TRK 0.3 CLS 9.7 PRT 1.1 HUD 3.2 THERM NOM`: rolling average milliseconds per stage (detector, plates, lock, motion, tracker, classifier, reranker, feature prints, main-thread HUD canvas draw), camera fps and thermal state. Every call is also an `os_signpost` interval (subsystem `com.aryanwf.kestrel`, category `perf`) for Instruments.
+Settings > Advanced > **Performance line** (or **Tracker debug**) adds `PRF 45FPS DET 10.4 PLT 2.1 LCK 1.8 MOT 0.6 TRK 0.3 CLS 9.7 PRT 1.1 HUD 3.2 THERM NOM`: rolling average milliseconds per stage (detector, plates, lock, motion, tracker, classifier, reranker, feature prints, main-thread HUD canvas draw), camera fps and thermal state. Every call is also an `os_signpost` interval (subsystem `com.aryanwf.kestrel`, category `perf`) for Instruments.
 
-Settings > BENCHMARK runs YOLO26n, s and m for about 3 s each on live camera frames (first results skipped), shows mean and p95 inference time and rate, recommends BALANCED unless YOLO26m averages over 20 ms (where the governor would drop to 30 Hz), and can apply it. Share the text it produces.
+Settings > Advanced > **Run benchmark** runs YOLO26n, s and m for about 3 s each on live camera frames (first results skipped), shows mean and p95 inference time and rate, recommends BALANCED unless YOLO26m averages over 20 ms (where the governor would drop to 30 Hz), and can apply it. Share the text it produces.
 
 ## Layout
 
@@ -108,14 +119,14 @@ Settings > BENCHMARK runs YOLO26n, s and m for about 3 s each on live camera fra
 Kestrel/App      app entry + AppModel (shared state)
 Kestrel/Camera   AVCaptureSession service + preview layer
 Kestrel/Vision   Detection types + Core ML detector
-Kestrel/HUD      HUD root view + Canvas overlay
+Kestrel/HUD      Root view, box overlay (Canvas), top bar, lock card, settings
 scripts/         model export
 project.yml      XcodeGen project definition
 ```
 
 ## Vehicle ID
 
-Each vehicle track keeps a gallery of up to 4 sharp, unclipped views (up to 640 px, cut from the full-resolution frame, 10% padding). The best ones go to Gemini (1 to 3 per request) and to the optional on-device classifier; badge OCR (fast, then accurate on the best crop) adds make and model-number evidence. `Intel/VehicleIDFusion.swift` combines everything as a weighted vote and the HUD text climbs: `ID PENDING` → `TOYOTA ?` → `TOYOTA CAMRY` → `TOYOTA CAMRY // XV70 // 2018-24` → `... // CONFIRMED` (two independent sources agree, confidence 0.85 or more). The target and subject panel add `GEN C6 // 2005-13`, `6.2L V8 // 430HP // RWD` and `ALT: ...` lines. Unsure, locked or watchlist cars are asked again with the escalation model (Settings).
+Each vehicle track keeps a gallery of up to 4 sharp, unclipped views (up to 640 px, cut from the full-resolution frame, 10% padding). The best ones go to Gemini (1 to 3 per request) and to the optional on-device classifier; badge OCR (fast, then accurate on the best crop) adds make and model-number evidence. `Intel/VehicleIDFusion.swift` combines everything as a weighted vote and the text on screen climbs from nothing to `Toyota Camry` to `Toyota Camry · 2018–24` (the strings inside the app stay upper case and are converted to normal capitalisation with a brand table: BMW, GMC, Mercedes-Benz, McLaren, and so on). Nothing is shown until the make and model pass the strict display threshold. Unsure, locked or watchlist cars are asked again with the second opinion model (Settings > Car ID).
 
 ### Car classifier (optional)
 
@@ -128,5 +139,5 @@ If `Models/CarClassifier.mlmodelc` is in the app, it runs on every gallery crop 
 - CI picks it up from a GitHub release tagged `car-classifier` (attach `CarClassifier.mlpackage.zip` or `CarClassifier.mlmodelc.zip`, plus optionally `CarClassifier.labels.json`).
 ## Strict display
 
-Settings > CONFIDENCE (on by default) shows only what the app is sure about. A box needs 4 confident detections in a row, a smoothed confidence of at least 0.60 (signs and signals 0.65, other objects 0.70) and a minimum size (vehicles 0.6% of the frame); it stays until the confidence drops 0.1 below. A box with no new detection disappears after 0.2 s, while the tracker keeps coasting it internally. Class names need a 70% vote, colours and signal states 70% agreement, range a steady estimate. Car make and model appear at 0.75 fusion confidence (generation, years and spec at 0.85 or CONFIRMED); no TOYOTA ?, ALT: or per-box UNRESOLVED. Scene callouts and the host vehicle need Gemini confidence at the threshold. Tracker debug draws hidden tracks dim and dashed. Turn strict display off for everything the tracker keeps.
+Settings > Detection > **Only show confident detections** (on by default) shows only what the app is sure about. A box needs 4 confident detections in a row, a smoothed confidence of at least 0.60 (signs and signals 0.65, other objects 0.70) and a minimum size (vehicles 0.6% of the frame); it stays until the confidence drops 0.1 below. A box with no new detection disappears after 0.2 s, while the tracker keeps coasting it internally. Class names need a 70% vote, colours and signal states 70% agreement, range a steady estimate. Car make and model appear at 0.75 fusion confidence (generation, years and spec at 0.85 or CONFIRMED); no `Toyota?`, alternatives or unresolved labels. Scene callouts and the host vehicle need Gemini confidence at the threshold. Tracker debug draws hidden tracks dim and dashed. Turn strict display off for everything the tracker keeps.
 
