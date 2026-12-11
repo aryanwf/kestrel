@@ -2,12 +2,6 @@ import Foundation
 
 /// String formatting for HUD readouts.
 enum Format {
-    /// Zero padded integer, for example `pad(7) == "007"`.
-    static func pad(_ value: Int, _ width: Int = 3) -> String {
-        let text = String(max(0, value))
-        return text.count >= width ? text : String(repeating: "0", count: width - text.count) + text
-    }
-
     /// `12 m` (metric) or `39 ft`; one decimal under 10 m.
     static func distance(_ metres: Double, metric: Bool) -> String {
         guard metric else { return "\(Int((metres * 3.280_84).rounded())) ft" }
@@ -31,24 +25,12 @@ enum Format {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
-    private static let clockFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm:ss"
-        return f
-    }()
-
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "HH:mm"
         return f
     }()
-
-    /// `02:19:26`.
-    static func clock(_ date: Date = Date()) -> String {
-        clockFormatter.string(from: date)
-    }
 
     /// `14:02`.
     static func time(_ date: Date = Date()) -> String {
