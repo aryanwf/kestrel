@@ -283,7 +283,7 @@ final class VisionPipeline {
             } else {
                 // Keep the old detector running, but say so: the settings picker already shows the new choice.
                 if fresh.loadError != nil {
-                    failure = "MODEL SWITCH FAILED // \(wanted.title) // \(fresh.loadError ?? "")"
+                    failure = "Could not switch to \(wanted.title): \(fresh.loadError ?? "")"
                     self.failedChoice = wanted
                     self._loadError = failure
                 }
@@ -298,7 +298,7 @@ final class VisionPipeline {
 
     /// The loaded model throws on every frame. Detector queue.
     private func reportRunFailure(_ model: DetectorChoice, _ message: String) {
-        let text = "MODEL RUN FAILED // \(model.title) // \(message)"
+        let text = "Detection model \(model.title) failed: \(message)"
         lock.lock()
         failedChoice = model
         _loadError = text

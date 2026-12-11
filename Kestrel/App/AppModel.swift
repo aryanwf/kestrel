@@ -59,10 +59,11 @@ final class AppModel: ObservableObject {
         pipeline.onLoadError = { [weak self] error in
             DispatchQueue.main.async {
                 guard let self else { return }
+                let previous = self.modelError
                 self.modelError = error
                 if let error {
                     self.statusMessage = error
-                } else if self.statusMessage?.hasPrefix("MODEL") == true {
+                } else if previous != nil, self.statusMessage == previous {
                     self.statusMessage = nil
                 }
             }

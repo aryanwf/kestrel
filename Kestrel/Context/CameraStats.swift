@@ -41,20 +41,4 @@ struct CameraStats: Equatable {
         }
         return stats
     }
-
-    /// `LENS 0.5X` or `LENS 1X`.
-    var lensLabel: String { ultraWide ? "LENS 0.5X" : "LENS 1X" }
-
-    /// Resolution label such as "1080P60".
-    var formatLabel: String {
-        guard height > 0 else { return "" }
-        return fps > 0 ? "\(height)P\(fps)" : "\(height)P"
-    }
-
-    /// "1/60S" style shutter text.
-    var shutterLabel: String {
-        guard exposureSeconds > 0 else { return "--" }
-        if exposureSeconds >= 0.5 { return String(format: "%.1fS", exposureSeconds) }
-        return "1/\(Int((1 / exposureSeconds).rounded()))S"
-    }
 }

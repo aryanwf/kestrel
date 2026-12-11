@@ -239,7 +239,7 @@ struct SettingsView: View {
             Toggle("Mask plates", isOn: $maskPlates)
             Button(bench.running ? bench.status : "Run benchmark") { bench.start() }
                 .disabled(bench.running)
-            if !bench.running, !bench.status.isEmpty, bench.status != "DONE" {
+            if !bench.running, !bench.status.isEmpty, bench.status != "Done" {
                 Text(bench.status).foregroundColor(.red)
             }
             if let report = bench.report {

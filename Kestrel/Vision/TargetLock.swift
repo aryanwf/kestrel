@@ -54,7 +54,6 @@ struct TargetLockState {
     /// Centre velocity of the target itself, with the camera's motion taken out (frame units per second).
     var ownVelocity: CGVector = .zero
 
-    var idText: String { "LCK " + Format.pad(id) }
 
     /// Rect at time `t`, for drawing between camera frames. The target's own motion (capped to 0.25 s ahead), then the
     /// camera's ego-motion since the frame the box was measured on, so a fixed object stays under the brackets while

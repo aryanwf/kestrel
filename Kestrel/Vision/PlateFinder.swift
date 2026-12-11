@@ -21,7 +21,7 @@ final class PlateFinder {
 
     init(modelName: String = "PlateDetector") {
         guard let url = Bundle.main.url(forResource: modelName, withExtension: "mlmodelc", subdirectory: "Models") else {
-            loadError = "PLATE MODEL MISSING"
+            loadError = "Plate model missing"
             return
         }
         do {
@@ -32,7 +32,7 @@ final class PlateFinder {
             request.imageCropAndScaleOption = .scaleFill
             self.request = request
         } catch {
-            loadError = "PLATE MODEL LOAD FAILED"
+            loadError = "Plate model failed to load"
         }
     }
 
@@ -63,7 +63,7 @@ final class PlateFinder {
         guard let results = request.results, !results.isEmpty else { return nil }
         guard let observations = results as? [VNRecognizedObjectObservation] else {
             problemLock.lock()
-            _formatProblem = "PLATE MODEL OUTPUT \(type(of: results[0]))"
+            _formatProblem = "Plate model output not supported: \(type(of: results[0]))"
             problemLock.unlock()
             return nil
         }

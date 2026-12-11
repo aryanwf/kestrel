@@ -23,9 +23,38 @@ final class OverlayCache {
         let weight: Int
     }
 
+    /// One label waiting for a place this frame.
+    struct LabelRequest {
+        var id: Int
+        var priority: Double
+        var base: CGRect
+        var slide: CGFloat
+        var title: String
+        var previous: String?
+        var mix: Double
+        var second: String?
+        var dot: Color?
+        var opacity: Double
+        var size: CGSize
+    }
+
+    /// Where a track's label sat last frame, so it keeps the same slot while that slot is free.
+    struct LabelSlot {
+        var index: Int
+        var alpha: Double
+        var rect: CGRect
+    }
+
     var texts: [Int: Texts] = [:]
     var sizes: [SizeKey: CGSize] = [:]
     var lastPrune = 0.0
+
+    // Label layout scratch space, reused every frame.
+    var requests: [LabelRequest] = []
+    var placed: [CGRect] = []
+    var slots: [Int: LabelSlot] = [:]
+    var lastPlace = 0.0
+    var insets = UIEdgeInsets.zero
 }
 
 /// Draws tracks over an aspect-fill camera preview, redrawn every display frame with boxes
@@ -113,7 +142,7 @@ struct OverlayLayer: View {
                 drawBox(&tc, rect: rect, colour: HUDStyle.boxVehicle, flash: d.flash, hidden: hidden)
                 if !hidden {
                     // Make and model only fit on boxes wide enough to carry them.
-                    drawLabel(&tc, d, base: base, wide: rect.width >= 70, dot: nil, emphasis: 1, bounds: size, now: now)
+                    queueLabel(&tc, d, base: base, wide: rect.width >= 70, dot: nil, emphasis: 1, bounds: size, now: now)
                 }
                 // Plates sit on the smoothed vehicle box, so they move with it.
                 let plates = track.plates.map { p in
@@ -124,18 +153,20 @@ struct OverlayLayer: View {
             case .sig:
                 let colour = HUDStyle.signalColour(track.signal)
                 drawBox(&tc, rect: rect, colour: colour, flash: d.flash)
-                drawLabel(&tc, d, base: base, wide: false, dot: track.signal == .unknown ? nil : colour, emphasis: 1, bounds: size, now: now)
+                queueLabel(&tc, d, base: base, wide: false, dot: track.signal == .unknown ? nil : colour, emphasis: 1, bounds: size, now: now)
             case .ped, .cyc:
                 drawBox(&tc, rect: rect, colour: HUDStyle.boxPerson, flash: d.flash)
-                drawLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 1, bounds: size, now: now)
+                queueLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 1, bounds: size, now: now)
             case .sgn:
                 drawBox(&tc, rect: rect, colour: HUDStyle.boxSign, flash: d.flash)
-                drawLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 0.9, bounds: size, now: now)
+                queueLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 0.9, bounds: size, now: now)
             case .anm, .obj:
                 drawBox(&tc, rect: rect, colour: HUDStyle.boxObject, flash: d.flash)
-                drawLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 0.7, bounds: size, now: now)
+                queueLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 0.7, bounds: size, now: now)
             }
         }
+
+        placeLabels(&context, size: size, now: now)
 
         for callout in callouts where !policy.strict || callout.confidence >= Double(policy.threshold) {
             drawCallout(&context, callout: callout, rect: toView(callout.rect), size: size, now: now)
@@ -184,17 +215,118 @@ struct OverlayLayer: View {
 
     // MARK: Labels
 
-    /// Label for a track: eases in after the box, crossfades when the name changes.
-    private func drawLabel(_ context: inout GraphicsContext, _ d: DisplayTrack, base: CGRect, wide: Bool, dot: Color?,
-                           emphasis: Double, bounds: CGSize, now: Double) {
+    /// Queues the label for a track (it eases in after the box, crossfades when the name changes).
+    /// `placeLabels` then gives every queued label a spot that does not overlap a more important one.
+    private func queueLabel(_ context: inout GraphicsContext, _ d: DisplayTrack, base: CGRect, wide: Bool, dot: Color?,
+                            emphasis: Double, bounds: CGSize, now: Double) {
         let texts = texts(for: d.track, now: now)
         guard !texts.title.isEmpty else { return }
-        var ctx = context
-        ctx.opacity = context.opacity * d.tabAlpha * emphasis
+        let opacity = context.opacity * d.tabAlpha * emphasis
+        guard opacity > 0.01 else { return }
         let label = d.state.label(key: texts.key, text: texts.title, now: now)
         let second = wide ? d.state.throttled(1, texts.second, now: now) : nil
-        drawPill(&ctx, title: label.current, previous: label.previous, mix: label.mix, second: second, dot: dot,
-                 x: base.minX, bottom: base.minY - 2 + d.tabSlide, bounds: bounds)
+
+        // Vehicles first (bigger first), then people, then everything else.
+        let weight: Double
+        switch d.track.category {
+        case .veh: weight = 30
+        case .ped, .cyc: weight = 20
+        default: weight = 10
+        }
+        let area = Double(base.width * base.height) / Double(max(1, bounds.width * bounds.height))
+        let labelSize = pillSize(&context, title: label.current, previous: label.previous, mix: label.mix, second: second, dot: dot)
+        cache.requests.append(OverlayCache.LabelRequest(
+            id: d.track.id, priority: weight + min(1, area), base: base, slide: d.tabSlide, title: label.current,
+            previous: label.previous, mix: label.mix, second: second, dot: dot, opacity: opacity, size: labelSize))
+    }
+
+    /// Greedy layout, most important label first. Each label tries the slot it had last frame, then the others:
+    /// above the box, below it, inside at the top, inside at the bottom. A label that finds no free slot fades out
+    /// (its box stays), and slots only change when the old one is taken, so labels do not hop around.
+    private func placeLabels(_ context: inout GraphicsContext, size: CGSize, now: Double) {
+        let count = cache.requests.count
+        guard count > 0 else { return }
+        defer { cache.requests.removeAll(keepingCapacity: true) }
+
+        let dt = cache.lastPlace > 0 ? min(0.1, max(0, now - cache.lastPlace)) : 1.0 / 60
+        cache.lastPlace = now
+        let blend = min(1, dt * 14)
+
+        // Insertion sort: a screen holds a few dozen labels at most.
+        var i = 1
+        while i < count {
+            let item = cache.requests[i]
+            var j = i - 1
+            while j >= 0, cache.requests[j].priority < item.priority {
+                cache.requests[j + 1] = cache.requests[j]
+                j -= 1
+            }
+            cache.requests[j + 1] = item
+            i += 1
+        }
+
+        cache.placed.removeAll(keepingCapacity: true)
+        let px = 1 / max(1, context.environment.displayScale)
+        let minX: CGFloat = 2
+        let minY = max(2, cache.insets.top)
+        let maxX = size.width - 2
+        let maxY = size.height - max(2, cache.insets.bottom)
+
+        for r in cache.requests {
+            let w = r.size.width, h = r.size.height
+            func candidate(_ k: Int) -> CGRect {
+                var x = r.base.minX
+                var y: CGFloat
+                switch k {
+                case 0: y = r.base.minY - 2 - h
+                case 1: y = r.base.maxY + 2
+                case 2: x += 3; y = r.base.minY + 3
+                default: x += 3; y = r.base.maxY - 3 - h
+                }
+                y += r.slide
+                x = min(max(x, minX), max(minX, maxX - w))
+                y = min(max(y, minY), max(minY, maxY - h))
+                return CGRect(x: (x / px).rounded() * px, y: (y / px).rounded() * px, width: w, height: h)
+            }
+            func isFree(_ rect: CGRect) -> Bool {
+                for other in cache.placed where other.intersects(rect) { return false }
+                return true
+            }
+
+            let old = cache.slots[r.id]
+            var chosen: (index: Int, rect: CGRect)?
+            if let old {
+                let rect = candidate(old.index)
+                if isFree(rect) { chosen = (old.index, rect) }
+            }
+            if chosen == nil {
+                for k in 0..<4 where k != old?.index {
+                    let rect = candidate(k)
+                    if isFree(rect) { chosen = (k, rect); break }
+                }
+            }
+
+            if let chosen {
+                cache.placed.append(chosen.rect.insetBy(dx: -2, dy: -1))
+                let alpha = old.map { $0.alpha + (1 - $0.alpha) * blend } ?? 1
+                cache.slots[r.id] = OverlayCache.LabelSlot(index: chosen.index, alpha: alpha, rect: chosen.rect)
+                drawQueued(&context, r, tab: chosen.rect, alpha: alpha)
+            } else if let old {
+                // No room: fade out where it was.
+                let alpha = old.alpha * (1 - blend)
+                cache.slots[r.id] = OverlayCache.LabelSlot(index: old.index, alpha: alpha, rect: old.rect)
+                if alpha > 0.02 { drawQueued(&context, r, tab: old.rect, alpha: alpha) }
+            } else {
+                cache.slots[r.id] = OverlayCache.LabelSlot(index: 0, alpha: 0, rect: .zero)
+            }
+        }
+    }
+
+    private func drawQueued(_ context: inout GraphicsContext, _ r: OverlayCache.LabelRequest, tab: CGRect, alpha: Double) {
+        guard alpha > 0.02 else { return }
+        var ctx = context
+        ctx.opacity = r.opacity * alpha
+        renderPill(&ctx, tab: tab, title: r.title, previous: r.previous, mix: r.mix, second: r.second, dot: r.dot)
     }
 
     private func texts(for t: Track, now: Double) -> OverlayCache.Texts {
@@ -228,6 +360,9 @@ struct OverlayLayer: View {
         cache.lastPrune = now
         let live = Set(tracks.map { $0.id })
         cache.texts = cache.texts.filter { live.contains($0.key) }
+        cache.slots = cache.slots.filter { live.contains($0.key) }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        cache.insets = scene?.keyWindow?.safeAreaInsets ?? .zero
     }
 
     // MARK: Primitives
@@ -248,21 +383,48 @@ struct OverlayLayer: View {
     private func drawPill(_ context: inout GraphicsContext, title: String, previous: String? = nil, mix: Double = 1,
                           second: String? = nil, dot: Color? = nil, x: CGFloat, bottom: CGFloat, bounds: CGSize) -> CGRect {
         guard !title.isEmpty else { return CGRect(x: x, y: bottom, width: 0, height: 0) }
+        let fit = pillSize(&context, title: title, previous: previous, mix: mix, second: second, dot: dot)
+        let px = 1 / max(1, context.environment.displayScale)
+        let tabX = ((min(max(x, 2), max(2, bounds.width - fit.width - 2))) / px).rounded() * px
+        let tabY = (max(2, bottom - fit.height) / px).rounded() * px
+        let tab = CGRect(x: tabX, y: tabY, width: fit.width, height: fit.height)
+        renderPill(&context, tab: tab, title: title, previous: previous, mix: mix, second: second, dot: dot)
+        return tab
+    }
+
+    private func measure(_ context: inout GraphicsContext, _ string: String, size: CGFloat, weight: Font.Weight) -> CGSize {
+        let key = OverlayCache.SizeKey(text: string, size: size, weight: weight == .semibold ? 1 : (weight == .bold ? 2 : 0))
+        if let cached = cache.sizes[key] { return cached }
+        let resolved = context.resolve(Text(string).font(HUDStyle.font(size, weight)).foregroundColor(.white))
+        let measured = resolved.measure(in: CGSize(width: 800, height: 60))
+        cache.sizes[key] = measured
+        return measured
+    }
+
+    private static let padX: CGFloat = 7
+    private static let padY: CGFloat = 4
+
+    /// Size of a label: while text crossfades it grows or shrinks to the new width instead of jumping.
+    private func pillSize(_ context: inout GraphicsContext, title: String, previous: String?, mix: Double,
+                          second: String?, dot: Color?) -> CGSize {
+        let item = measure(&context, title, size: HUDStyle.sizeLabel, weight: .semibold)
+        let old = previous.flatMap { $0.isEmpty ? nil : measure(&context, $0, size: HUDStyle.sizeLabel, weight: .semibold) }
+        let sub = second.flatMap { $0.isEmpty ? nil : measure(&context, $0, size: HUDStyle.sizeSecond, weight: .regular) }
+        let dotSpace: CGFloat = dot == nil ? 0 : 13
+        var textWidth = item.width
+        if let old { textWidth = old.width + (item.width - old.width) * CGFloat(mix) }
+        let w = max(textWidth + dotSpace, sub?.width ?? 0) + Self.padX * 2
+        let h = item.height + (sub.map { $0.height + 1 } ?? 0) + Self.padY * 2
+        return CGSize(width: w, height: h)
+    }
+
+    private func renderPill(_ context: inout GraphicsContext, tab: CGRect, title: String, previous: String?, mix: Double,
+                            second: String?, dot: Color?) {
         let item = prepare(&context, title, size: HUDStyle.sizeLabel, weight: .semibold, colour: .white)
         let old = previous.flatMap { $0.isEmpty ? nil : prepare(&context, $0, size: HUDStyle.sizeLabel, weight: .semibold, colour: .white) }
         let sub = second.flatMap { $0.isEmpty ? nil : prepare(&context, $0, size: HUDStyle.sizeSecond, weight: .regular, colour: Color.white.opacity(0.85)) }
-        let padX: CGFloat = 7, padY: CGFloat = 4
+        let padX = Self.padX, padY = Self.padY
         let dotSpace: CGFloat = dot == nil ? 0 : 13
-
-        // While text crossfades the label grows or shrinks to the new width instead of jumping.
-        var textWidth = item.size.width
-        if let old { textWidth = old.size.width + (item.size.width - old.size.width) * CGFloat(mix) }
-        let w = max(textWidth + dotSpace, sub?.size.width ?? 0) + padX * 2
-        let h = item.size.height + (sub.map { $0.size.height + 1 } ?? 0) + padY * 2
-        let px = 1 / max(1, context.environment.displayScale)
-        let tabX = ((min(max(x, 2), max(2, bounds.width - w - 2))) / px).rounded() * px
-        let tabY = (max(2, bottom - h) / px).rounded() * px
-        let tab = CGRect(x: tabX, y: tabY, width: w, height: h)
         context.fill(Path(roundedRect: tab, cornerRadius: 7, style: .continuous), with: .color(HUDStyle.pill))
 
         let textX = tab.minX + padX + dotSpace
@@ -284,7 +446,6 @@ struct OverlayLayer: View {
         if let sub {
             context.draw(sub.text, at: CGPoint(x: tab.minX + padX, y: tab.minY + padY + item.size.height + 1), anchor: .topLeading)
         }
-        return tab
     }
 
     // MARK: Scene callouts

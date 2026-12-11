@@ -99,11 +99,11 @@ struct BenchReport: Codable, Equatable {
     var note: String
 
     var text: String {
-        var lines = ["KESTREL BENCHMARK // \(device) // CAM \(Int(cameraFPS.rounded()))FPS // PROFILE \(profile) // THERM \(thermalStart)>\(thermalEnd)"]
+        var lines = ["Kestrel benchmark: \(device), camera \(Int(cameraFPS.rounded())) fps, profile \(profile), thermal \(thermalStart) to \(thermalEnd)"]
         for e in entries {
-            lines.append(String(format: "YOLO26%@ MEAN %.1fMS P95 %.1fMS %.0fHZ (%d RUNS)", e.model.uppercased(), e.meanMs, e.p95Ms, e.hz, e.samples))
+            lines.append(String(format: "YOLO26%@ mean %.1f ms, p95 %.1f ms, %.0f Hz (%d runs)", e.model.uppercased(), e.meanMs, e.p95Ms, e.hz, e.samples))
         }
-        lines.append("RECOMMENDED // \(recommended)")
+        lines.append("Recommended profile: \(recommended)")
         if !note.isEmpty { lines.append(note) }
         return lines.joined(separator: "\n")
     }
@@ -133,7 +133,7 @@ final class DetectorBenchmark: ObservableObject {
     func start() {
         guard !running, let pipeline else { return }
         running = true
-        status = "STARTING"
+        status = "Starting"
         step(0, [], pipeline: pipeline, thermalStart: ProcessInfo.processInfo.thermalState)
     }
 
@@ -144,7 +144,7 @@ final class DetectorBenchmark: ObservableObject {
             return
         }
         let choice = choices[index]
-        status = "TESTING \(choice.title) (\(index + 1)/\(choices.count))"
+        status = "Testing \(choice.title) (\(index + 1)/\(choices.count))"
         pipeline.runBenchmark(choice, seconds: Self.seconds) { [weak self] stats in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -160,7 +160,7 @@ final class DetectorBenchmark: ObservableObject {
     private func finish(_ entries: [BenchEntry], pipeline: VisionPipeline, thermalStart: ProcessInfo.ThermalState) {
         running = false
         guard !entries.isEmpty else {
-            status = "FAILED // IS THE CAMERA RUNNING?"
+            status = "Benchmark failed. Is the camera running?"
             return
         }
         let pick = Self.recommend(entries)
@@ -171,7 +171,7 @@ final class DetectorBenchmark: ObservableObject {
             entries: entries, recommended: pick.profile.title, note: pick.note
         )
         self.report = report
-        status = "DONE"
+        status = "Done"
         if let data = try? JSONEncoder().encode(report), let json = String(data: data, encoding: .utf8) {
             UserDefaults.standard.set(json, forKey: SettingsKey.benchmarkReport)
         }
@@ -191,11 +191,11 @@ final class DetectorBenchmark: ObservableObject {
         guard let m else { return (.balanced, "YOLO26M DID NOT RUN") }
         var notes: [String] = []
         if m > 20 {
-            notes.append(String(format: "YOLO26M %.1fMS IS OVER 20MS: BALANCED WOULD DROP TO 30HZ.", m))
+            notes.append(String(format: "YOLO26m %.1f ms is over 20 ms: Balanced would drop to 30 Hz.", m))
             return (.fast, notes.joined(separator: " "))
         }
-        notes.append(String(format: "YOLO26M %.1fMS FITS BALANCED (LIMIT 20MS).", m))
-        if m <= 16 { notes.append("MAX FITS TOO. EXPECT HEAT.") }
+        notes.append(String(format: "YOLO26m %.1f ms fits Balanced (limit 20 ms).", m))
+        if m <= 16 { notes.append("Max fits too. Expect heat.") }
         return (.balanced, notes.joined(separator: " "))
     }
     private static func deviceID() -> String {
