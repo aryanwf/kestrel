@@ -40,12 +40,12 @@ struct VehicleAlternative: Equatable {
 /// One piece of evidence about a vehicle from one source.
 struct VehicleEvidence {
     enum Source: String {
-        case geminiLite, geminiStrong, classifier, badge, modelNumber, onDevice, reid
+        case geminiLite, geminiStrong, openRouter, classifier, badge, modelNumber, onDevice, reid
     }
 
     /// Sources in the same group are not independent of each other.
     enum Group: String {
-        case geminiLite, geminiStrong, classifier, text, onDevice, reid
+        case geminiLite, geminiStrong, openRouter, classifier, text, onDevice, reid
     }
 
     var source: Source
@@ -71,6 +71,7 @@ struct VehicleEvidence {
         switch source {
         case .geminiLite: return .geminiLite
         case .geminiStrong: return .geminiStrong
+        case .openRouter: return .openRouter
         case .classifier: return .classifier
         case .badge, .modelNumber: return .text
         case .onDevice: return .onDevice
@@ -83,6 +84,7 @@ struct VehicleEvidence {
         switch source {
         case .geminiLite: return 0.80
         case .geminiStrong: return 0.92
+        case .openRouter: return VehicleIDFusion.openRouterWeight
         case .classifier: return 0.85
         case .badge: return 0.78
         case .modelNumber: return 0.65
@@ -275,6 +277,7 @@ enum ModelNumberParser {
 /// (`1 - prod(1 - strength)`), and opposing votes from other candidates reduce the result by up to 70%.
 /// Gemini Lite and Gemini strong share most of their blind spots, so the weaker of the two is discounted by 20%.
 enum VehicleIDFusion {
+    static let openRouterWeight = 0.75
     static let modelThreshold = 0.5
     static let makeThreshold = 0.4
     static let generationThreshold = 0.45

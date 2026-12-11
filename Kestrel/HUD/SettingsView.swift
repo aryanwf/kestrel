@@ -8,6 +8,12 @@ struct SettingsView: View {
     @ObservedObject private var quota = QuotaManager.shared
 
     @State private var apiKey = Settings.geminiApiKey
+    @AppStorage(SettingsKey.aiProvider) private var aiProvider = VisionProviderID.gemini.rawValue
+    @AppStorage(SettingsKey.openRouterModel) private var openRouterModel = Settings.defaultOpenRouterModel
+    @State private var openRouterKey = Settings.openRouterApiKey
+    @State private var openRouterFallback = Settings.openRouterFallback
+    @State private var openRouterTestResult: String?
+    @State private var openRouterTesting = false
     @AppStorage(SettingsKey.geminiModel) private var geminiModel = Settings.defaultGeminiModel
     @AppStorage(SettingsKey.escalationEnabled) private var escalationEnabled = true
     @AppStorage(SettingsKey.escalationModel) private var escalationModel = Settings.defaultEscalationModel
@@ -44,7 +50,9 @@ struct SettingsView: View {
                 detectionSection
                 displaySection
                 carIDSection
-                if apiTier == APITier.free.rawValue { limitsSection }
+                openRouterSection
+                if apiTier == APITier.free.rawValue, usesGemini { limitsSection }
+                if openRouterBucket == QuotaManager.openRouterFreeKey { openRouterLimitsSection }
                 usageSection
                 watchlistSection
                 recordingSection
@@ -66,6 +74,13 @@ struct SettingsView: View {
         }
         .onChange(of: apiKey) { _, value in
             Settings.geminiApiKey = value
+        }
+        .onChange(of: openRouterKey) { _, value in
+            Settings.openRouterApiKey = value
+            if !Settings.openRouterFallbackIsSet { openRouterFallback = Settings.openRouterFallback }
+        }
+        .onChange(of: openRouterFallback) { _, value in
+            Settings.openRouterFallback = value
         }
         .onChange(of: watchlist) { _, items in
             watchlistJSON = Settings.encodeWatchlist(items)
@@ -119,47 +134,99 @@ struct SettingsView: View {
 
     private var carIDSection: some View {
         Section {
-            Toggle("Identify cars with Gemini", isOn: $intelEnabled)
+            Toggle("Identify cars with cloud AI", isOn: $intelEnabled)
             if let issue = intel.intelIssue {
                 Label(issue, systemImage: "exclamationmark.triangle.fill")
                     .foregroundColor(HUDStyle.amber)
             }
-            SecureField("Gemini API key", text: $apiKey)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Picker("API tier", selection: $apiTier) {
-                Text("Free").tag(APITier.free.rawValue)
-                Text("Paid").tag(APITier.paid.rawValue)
+            Picker("AI provider", selection: $aiProvider) {
+                Text("Gemini").tag(VisionProviderID.gemini.rawValue)
+                Text("OpenRouter").tag(VisionProviderID.openRouter.rawValue)
             }
             .pickerStyle(.segmented)
-            if apiTier == APITier.free.rawValue {
-                Text("Free tier: Google may use submitted images to improve its products.")
+            if usesGemini {
+                SecureField("Gemini API key", text: $apiKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Picker("API tier", selection: $apiTier) {
+                    Text("Free").tag(APITier.free.rawValue)
+                    Text("Paid").tag(APITier.paid.rawValue)
+                }
+                .pickerStyle(.segmented)
+                if apiTier == APITier.free.rawValue {
+                    Text("Free tier: Google may use submitted images to improve its products.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                Picker("Model", selection: $geminiModel) {
+                    ForEach(modelOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
+                }
+                Toggle("Ask again when unsure", isOn: $escalationEnabled)
+                if escalationEnabled {
+                    Picker("Second opinion model", selection: $escalationModel) {
+                        ForEach(escalationOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
+                    }
+                }
+                HStack {
+                    Button(testing ? "Testing…" : "Test key") { testKey() }
+                        .disabled(testing || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Spacer()
+                    if let testResult {
+                        Text(testResult)
+                            .foregroundColor(testResult == "OK" ? .green : .red)
+                            .lineLimit(2)
+                    }
+                }
+            } else {
+                Text("Cars, locked objects and scene callouts are identified by the OpenRouter model set below.")
                     .font(.footnote)
                     .foregroundColor(.secondary)
-            }
-            Picker("Model", selection: $geminiModel) {
-                ForEach(modelOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
-            }
-            Toggle("Ask again when unsure", isOn: $escalationEnabled)
-            if escalationEnabled {
-                Picker("Second opinion model", selection: $escalationModel) {
-                    ForEach(escalationOptions, id: \.self) { Text(Settings.modelLabel($0)).tag($0) }
-                }
-            }
-            HStack {
-                Button(testing ? "Testing…" : "Test key") { testKey() }
-                    .disabled(testing || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                Spacer()
-                if let testResult {
-                    Text(testResult)
-                        .foregroundColor(testResult == "OK" ? .green : .red)
-                        .lineLimit(2)
-                }
             }
         } header: {
             Text("Car ID")
         } footer: {
-            Text("Get a key at aistudio.google.com/apikey. It is stored on this device only. Plate text is never requested. Each car is first identified from up to 2 views; unsure, locked or watchlist cars are asked again with the second opinion model (up to 3 calls per car). gemini-4-neon needs a paid key.")
+            Text(usesGemini
+                 ? "Get a key at aistudio.google.com/apikey. It is stored on this device only. Plate text is never requested. Each car is first identified from up to 2 views; unsure, locked or watchlist cars are asked again with the second opinion model (up to 3 calls per car). gemini-4-neon needs a paid key."
+                 : "Plate text is never requested. Each car is identified from up to 2 views. OpenRouter has one model here, so there is no second opinion step.")
+        }
+    }
+
+
+    private var openRouterSection: some View {
+        Section {
+            SecureField("OpenRouter API key", text: $openRouterKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            TextField("Model ID", text: $openRouterModel, prompt: Text(Settings.defaultOpenRouterModel))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if usesGemini {
+                Toggle("Use OpenRouter as backup when Gemini is rate limited or out of quota", isOn: $openRouterFallback)
+            }
+            HStack {
+                Button(openRouterTesting ? "Testing…" : "Test key") { testOpenRouterKey() }
+                    .disabled(openRouterTesting || openRouterKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                Spacer()
+                if let openRouterTestResult {
+                    Text(openRouterTestResult)
+                        .foregroundColor(openRouterTestResult == "OK" ? .green : .red)
+                        .lineLimit(2)
+                }
+            }
+        } header: {
+            Text("OpenRouter")
+        } footer: {
+            Text("Get a key at openrouter.ai/settings/keys. It is kept in the Keychain on this device. The default model nvidia/nemotron-3.5-super-vl:free costs nothing, but the free endpoint may log and train on the prompts and images you send. Free limits are 20 requests a minute and 50 a day, or 1000 a day once you have bought 10 credits.")
+        }
+    }
+
+    private var openRouterLimitsSection: some View {
+        Section {
+            LimitRow(model: QuotaManager.openRouterFreeKey, title: "OpenRouter free models (shared)", showsTokens: false)
+        } header: {
+            Text("OpenRouter free limits")
+        } footer: {
+            Text("All :free models share one limit. The default is the cautious 20 per minute and 50 per day. If you have bought 10 credits or more, enter 1000 per day. Counted by this app only; the day resets at 00:00 UTC.")
         }
     }
 
@@ -179,11 +246,18 @@ struct SettingsView: View {
     private var usageSection: some View {
         Section {
             ForEach(usageModels, id: \.self) { model in
-                UsageRow(model: model, free: apiTier == APITier.free.rawValue, revision: quota.revision)
+                UsageRow(model: model, free: quota.limited(model), revision: quota.revision)
             }
-            Text("Resets at \(quota.resetText) local time (midnight Pacific).")
-                .font(.footnote)
-                .foregroundColor(.secondary)
+            if usesGemini {
+                Text("Gemini resets at \(quota.resetText) local time (midnight Pacific).")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            if openRouterBucket != nil {
+                Text("OpenRouter resets at \(quota.resetTime(for: QuotaManager.openRouterFreeKey)) local time (midnight UTC).")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
             Button("Reset today's counters", role: .destructive) { quota.resetToday() }
         } header: {
             Text("Car ID usage today")
@@ -289,11 +363,37 @@ struct SettingsView: View {
         Settings.geminiModels.filter { !Settings.paidOnlyModels.contains($0) }
     }
 
+    private var usesGemini: Bool { aiProvider != VisionProviderID.openRouter.rawValue }
+
+    private var openRouterBucket: String? {
+        let key = QuotaManager.openRouterKey(for: Settings.openRouterModel)
+        let inUse = !usesGemini || !openRouterKey.trimmingCharacters(in: .whitespaces).isEmpty || quota.today(key).calls > 0
+        return inUse ? key : nil
+    }
+
     private var usageModels: [String] {
-        var list = [geminiModel]
-        if escalationEnabled, !list.contains(escalationModel) { list.append(Settings.effectiveEscalationModel) }
-        for model in Settings.geminiModels where !list.contains(model) && quota.today(model).calls > 0 { list.append(model) }
+        var list: [String] = []
+        if usesGemini {
+            list.append(geminiModel)
+            if escalationEnabled, !list.contains(escalationModel) { list.append(Settings.effectiveEscalationModel) }
+            for model in Settings.geminiModels where !list.contains(model) && quota.today(model).calls > 0 { list.append(model) }
+        }
+        if let bucket = openRouterBucket { list.append(bucket) }
         return list
+    }
+
+    private func testOpenRouterKey() {
+        openRouterTesting = true
+        openRouterTestResult = nil
+        let key = openRouterKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = Settings.openRouterModel
+        Task {
+            let result = await OpenRouterProvider(timeout: 20).testKey(apiKey: key, model: model)
+            await MainActor.run {
+                openRouterTestResult = result
+                openRouterTesting = false
+            }
+        }
     }
 
     private func testKey() {
@@ -314,6 +414,8 @@ struct SettingsView: View {
 /// Per-model RPM / RPD / TPM entry. Blank fields fall back to the cautious defaults shown as placeholders.
 private struct LimitRow: View {
     let model: String
+    var title: String?
+    var showsTokens = true
     @State private var rpm = ""
     @State private var rpd = ""
     @State private var tpm = ""
@@ -321,11 +423,11 @@ private struct LimitRow: View {
     var body: some View {
         let defaults = Settings.defaultLimits(for: model)
         VStack(alignment: .leading, spacing: 4) {
-            Text(model)
+            Text(title ?? model)
             HStack(spacing: 8) {
                 field("RPM", text: $rpm, placeholder: "\(defaults.rpm)")
                 field("RPD", text: $rpd, placeholder: "\(defaults.rpd)")
-                field("TPM", text: $tpm, placeholder: "Off")
+                if showsTokens { field("TPM", text: $tpm, placeholder: "Off") }
             }
         }
         .onAppear {
@@ -364,7 +466,7 @@ private struct UsageRow: View {
         let u = QuotaManager.shared.today(model)
         let limits = Settings.limits(for: model)
         VStack(alignment: .leading, spacing: 2) {
-            Text(model)
+            Text(QuotaManager.isOpenRouter(model) ? "OpenRouter" + (model == QuotaManager.openRouterFreeKey ? " free models" : " " + String(model.dropFirst(3))) : model)
             if free {
                 Text("\(u.calls) of \(limits.rpd) calls, \(max(0, limits.rpd - u.calls)) left" + (u.exhausted ? " · limit reached" : ""))
                     .font(.footnote)
