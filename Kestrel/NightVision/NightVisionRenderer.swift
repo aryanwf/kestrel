@@ -1,0 +1,321 @@
+import MetalKit
+import CoreMotion
+import QuartzCore
+
+struct SimUniforms {
+    var grid: SIMD4<UInt32>
+    var timing: SIMD4<Float>
+    var intrinsics: SIMD4<Float>
+    var basis: SIMD4<Float>
+    var depthSize: SIMD4<UInt32>
+}
+
+struct RenderUniforms {
+    var view: SIMD4<Float>
+    var scene: SIMD4<Float>
+    var trig: SIMD4<Float>
+    var counts: SIMD4<UInt32>
+    var params: SIMD4<Float>
+    var palette0: SIMD4<Float>
+    var palette1: SIMD4<Float>
+    var palette2: SIMD4<Float>
+    var palette3: SIMD4<Float>
+}
+
+struct ProjectedCluster: Equatable, Identifiable {
+    var id: Int
+    var rect: CGRect
+    var depth: Float
+}
+
+final class NightVisionRenderer: NSObject, MTKViewDelegate {
+    static let maxParticles = 60_000
+    private static let particleStride = 48
+    private static let pivotMetres: Float = 1.5
+    private static let fieldOfView: Float = 66 * .pi / 180
+
+    var onProjected: (([ProjectedCluster]) -> Void)?
+
+    private let engine: NightVisionEngine
+    private weak var view: MTKView?
+    private let queue: MTLCommandQueue
+    private let simulation: MTLComputePipelineState
+    private let spritePipeline: MTLRenderPipelineState
+    private let outlinePipeline: MTLRenderPipelineState
+    private let particleBuffer: MTLBuffer
+    private let outlineBuffers: [MTLBuffer]
+    private let placeholderDepth: MTLTexture
+    private let inflight = DispatchSemaphore(value: 3)
+    private let motion = CMMotionManager()
+
+    private var frameNumber = 0
+    private var lastTime = CACurrentMediaTime()
+    private var clock: Float = 0
+    private var lastProjection = 0.0
+
+    private var density = NightVisionSettings.density
+    private var palette = NightVisionSettings.palette
+    private var thermal = ProcessInfo.processInfo.thermalState
+
+    private var userYaw: Float = 0
+    private var userPitch: Float = 0
+    private var userZoom: Float = 1
+    private var yaw: Float = 0
+    private var pitch: Float = 0
+    private var zoom: Float = 1
+    private var parallaxYaw: Float = 0
+    private var parallaxPitch: Float = 0
+    private var motionReference: CMAttitude?
+    private var motionBaseline = SIMD2<Float>(0, 0)
+    private var quarterTurns = 1
+    private var aspect: Float = 0.5
+    private var observers: [NSObjectProtocol] = []
+
+    init?(view: MTKView, engine: NightVisionEngine) {
+        guard let queue = engine.device.makeCommandQueue(),
+              let library = engine.device.makeDefaultLibrary(),
+              let simFunction = library.makeFunction(name: "updateParticles"),
+              let simulation = try? engine.device.makeComputePipelineState(function: simFunction),
+              let spriteVertex = library.makeFunction(name: "particleVertex"),
+              let outlineVertex = library.makeFunction(name: "outlineVertex"),
+              let fragment = library.makeFunction(name: "spriteFragment"),
+              let particleBuffer = engine.device.makeBuffer(length: Self.maxParticles * Self.particleStride, options: .storageModeShared)
+        else { return nil }
+
+        func pipeline(_ vertex: MTLFunction) -> MTLRenderPipelineState? {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = vertex
+            descriptor.fragmentFunction = fragment
+            let attachment = descriptor.colorAttachments[0]!
+            attachment.pixelFormat = view.colorPixelFormat
+            attachment.isBlendingEnabled = true
+            attachment.rgbBlendOperation = .add
+            attachment.alphaBlendOperation = .add
+            attachment.sourceRGBBlendFactor = .one
+            attachment.destinationRGBBlendFactor = .one
+            attachment.sourceAlphaBlendFactor = .one
+            attachment.destinationAlphaBlendFactor = .one
+            return try? engine.device.makeRenderPipelineState(descriptor: descriptor)
+        }
+        guard let spritePipeline = pipeline(spriteVertex), let outlinePipeline = pipeline(outlineVertex) else { return nil }
+
+        let outlineLength = NightVisionEngine.outlineCapacity * MemoryLayout<SIMD4<Float>>.stride
+        var outlines: [MTLBuffer] = []
+        for _ in 0..<3 {
+            guard let buffer = engine.device.makeBuffer(length: outlineLength, options: .storageModeShared) else { return nil }
+            outlines.append(buffer)
+        }
+        let placeholderDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: 1, height: 1, mipmapped: false)
+        guard let placeholder = engine.device.makeTexture(descriptor: placeholderDescriptor) else { return nil }
+
+        memset(particleBuffer.contents(), 0, particleBuffer.length)
+        self.engine = engine
+        self.view = view
+        self.queue = queue
+        self.simulation = simulation
+        self.spritePipeline = spritePipeline
+        self.outlinePipeline = outlinePipeline
+        self.particleBuffer = particleBuffer
+        self.outlineBuffers = outlines
+        self.placeholderDepth = placeholder
+        super.init()
+
+        view.device = engine.device
+        view.colorPixelFormat = .bgra8Unorm
+        view.framebufferOnly = true
+        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        view.isOpaque = true
+        view.delegate = self
+        applyFrameRate()
+
+        observers.append(NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.thermal = ProcessInfo.processInfo.thermalState
+            self?.applyFrameRate()
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.density = NightVisionSettings.density
+            self?.palette = NightVisionSettings.palette
+        })
+        startMotion()
+    }
+
+    deinit {
+        motion.stopDeviceMotionUpdates()
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    func orbit(by translation: CGSize) {
+        userYaw = min(max(userYaw - Float(translation.width) * 0.004, -0.7), 0.7)
+        userPitch = min(max(userPitch + Float(translation.height) * 0.004, -0.5), 0.5)
+    }
+
+    func pinch(by scale: CGFloat) {
+        userZoom = min(max(userZoom * Float(scale), 0.7), 2.5)
+    }
+
+    func resetView() {
+        userYaw = 0
+        userPitch = 0
+        userZoom = 1
+    }
+
+    private var effectiveDensity: NightDensity {
+        switch thermal {
+        case .nominal, .fair: return density
+        case .serious: return density.reduced
+        default: return .low
+        }
+    }
+
+    private func applyFrameRate() {
+        switch thermal {
+        case .nominal: view?.preferredFramesPerSecond = 120
+        case .fair: view?.preferredFramesPerSecond = 90
+        case .serious: view?.preferredFramesPerSecond = 60
+        default: view?.preferredFramesPerSecond = 40
+        }
+    }
+
+    private func startMotion() {
+        guard motion.isDeviceMotionAvailable else { return }
+        motion.deviceMotionUpdateInterval = 1.0 / 60
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let data else { return }
+            self.consume(data.attitude)
+        }
+    }
+
+    private func consume(_ attitude: CMAttitude) {
+        guard let reference = motionReference else {
+            motionReference = attitude.copy() as? CMAttitude
+            return
+        }
+        attitude.multiply(byInverseOf: reference)
+        var horizontal = Float(attitude.roll)
+        var vertical = Float(attitude.pitch)
+        if quarterTurns % 2 == 0 { swap(&horizontal, &vertical) }
+        if abs(horizontal) > 0.8 || abs(vertical) > 0.8 {
+            motionReference = nil
+            motionBaseline = .zero
+            return
+        }
+        motionBaseline += (SIMD2(horizontal, vertical) - motionBaseline) * 0.02
+        let offset = SIMD2(horizontal, vertical) - motionBaseline
+        parallaxYaw = min(max(-offset.x * 1.2, -0.12), 0.12)
+        parallaxPitch = min(max(offset.y * 1.2, -0.12), 0.12)
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    func draw(in view: MTKView) {
+        let now = CACurrentMediaTime()
+        let dt = Float(min(0.05, max(0.001, now - lastTime)))
+        lastTime = now
+        clock += dt
+        if clock > 3600 { clock -= 3600 }
+
+        guard let drawable = view.currentDrawable, let pass = view.currentRenderPassDescriptor else { return }
+        inflight.wait()
+        guard let commands = queue.makeCommandBuffer() else {
+            inflight.signal()
+            return
+        }
+        let semaphore = inflight
+        commands.addCompletedHandler { _ in semaphore.signal() }
+
+        let snapshot = engine.snapshot()
+        let blend = 1 - exp(-dt * 10)
+        yaw += (userYaw + parallaxYaw - yaw) * blend
+        pitch += (userPitch + parallaxPitch - pitch) * blend
+        zoom += (userZoom - zoom) * blend
+        quarterTurns = ((Int((MotionService.shared.captureAngle / 90).rounded()) % 4) + 4) % 4
+        let size = view.drawableSize
+        aspect = size.height > 0 ? Float(size.width / size.height) : 0.5
+
+        let grid = effectiveDensity.grid
+        let count = min(grid.width * grid.height, Self.maxParticles)
+        if let compute = commands.makeComputeCommandEncoder() {
+            var sim = SimUniforms(
+                grid: SIMD4(UInt32(grid.width), UInt32(grid.height), UInt32(count), snapshot == nil ? 0 : 1),
+                timing: SIMD4(dt, clock, NightVisionSupport.minRangeMetres, NightVisionSupport.maxRangeMetres),
+                intrinsics: snapshot?.intrinsics ?? .zero,
+                basis: snapshot?.basis ?? SIMD4(1, 0, 0, 1),
+                depthSize: SIMD4(UInt32(snapshot?.width ?? 1), UInt32(snapshot?.height ?? 1), 0, 0))
+            compute.setComputePipelineState(simulation)
+            compute.setBuffer(particleBuffer, offset: 0, index: 0)
+            compute.setBytes(&sim, length: MemoryLayout<SimUniforms>.stride, index: 1)
+            compute.setTexture(snapshot?.texture ?? placeholderDepth, index: 0)
+            let width = min(256, simulation.maxTotalThreadsPerThreadgroup)
+            compute.dispatchThreads(MTLSize(width: count, height: 1, depth: 1),
+                                    threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
+            compute.endEncoding()
+        }
+
+        let outlineBuffer = outlineBuffers[frameNumber % outlineBuffers.count]
+        let outlineCount = engine.copyOutline(
+            into: outlineBuffer.contents().assumingMemoryBound(to: SIMD4<Float>.self),
+            capacity: NightVisionEngine.outlineCapacity)
+        frameNumber += 1
+
+        let focal = zoom / tan(Self.fieldOfView / 2)
+        let stops = palette.stops
+        let sizePoints = 2.4 * pow(280 / Float(grid.width), 0.8)
+        var uniforms = RenderUniforms(
+            view: SIMD4(Float(size.width), Float(size.height), focal, Float(view.contentScaleFactor)),
+            scene: SIMD4(Self.pivotMetres, clock, 1, sizePoints),
+            trig: SIMD4(cos(yaw), sin(yaw), cos(pitch), sin(pitch)),
+            counts: SIMD4(UInt32(count), UInt32(outlineCount), 0, 0),
+            params: SIMD4(0.25, 3.0, 0, 0),
+            palette0: stops[0], palette1: stops[1], palette2: stops[2], palette3: stops[3])
+
+        if let encoder = commands.makeRenderCommandEncoder(descriptor: pass) {
+            encoder.setRenderPipelineState(spritePipeline)
+            encoder.setVertexBuffer(particleBuffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 1)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count * 2)
+            if outlineCount > 0 {
+                encoder.setRenderPipelineState(outlinePipeline)
+                encoder.setVertexBuffer(outlineBuffer, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: outlineCount)
+            }
+            encoder.endEncoding()
+        }
+        commands.present(drawable)
+        commands.commit()
+
+        if now - lastProjection >= 0.05 {
+            lastProjection = now
+            publishProjection(focal: focal)
+        }
+    }
+
+    private func publishProjection(focal: Float) {
+        guard let onProjected else { return }
+        var projected: [ProjectedCluster] = []
+        for cluster in engine.clusters() {
+            let z = cluster.depth
+            guard let low = project(SIMD3(cluster.bounds.x, cluster.bounds.y, z), focal: focal),
+                  let high = project(SIMD3(cluster.bounds.z, cluster.bounds.w, z), focal: focal) else { continue }
+            let rect = CGRect(x: min(low.x, high.x), y: min(low.y, high.y),
+                              width: abs(high.x - low.x), height: abs(high.y - low.y))
+            projected.append(ProjectedCluster(id: cluster.id, rect: rect, depth: z))
+        }
+        DispatchQueue.main.async { onProjected(projected) }
+    }
+
+    private func project(_ point: SIMD3<Float>, focal: Float) -> CGPoint? {
+        let q = point - SIMD3(0, 0, Self.pivotMetres)
+        let cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch)
+        var r = SIMD3(cy * q.x + sy * q.z, q.y, -sy * q.x + cy * q.z)
+        r = SIMD3(r.x, cp * r.y - sp * r.z, sp * r.y + cp * r.z)
+        r.z += Self.pivotMetres
+        guard r.z > 0.08 else { return nil }
+        let nx = r.x * focal / aspect / r.z
+        let ny = -r.y * focal / r.z
+        return CGPoint(x: CGFloat((nx + 1) / 2), y: CGFloat((1 - ny) / 2))
+    }
+}

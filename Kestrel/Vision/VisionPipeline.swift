@@ -39,6 +39,7 @@ final class VisionPipeline {
     private var choice: DetectorChoice
     private var requested: DetectorChoice
     private var fovDegrees: Double = 0
+    private var frontCamera = false
     private var thermal = ProcessInfo.processInfo.thermalState
     private var thermalSince = CACurrentMediaTime()
 
@@ -120,6 +121,18 @@ final class VisionPipeline {
         lock.lock()
         defer { lock.unlock() }
         return choice
+    }
+
+    func setFrontCamera(_ value: Bool) {
+        lock.lock()
+        frontCamera = value
+        lock.unlock()
+    }
+
+    private var skipsVehicleJobs: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return frontCamera
     }
 
     func setFieldOfView(_ degrees: Double) {
@@ -396,7 +409,7 @@ final class VisionPipeline {
         let widthPx = rect.width * frameSize.width
 
         switch s.track.category {
-        case .veh:
+        case .veh where !skipsVehicleJobs:
             if (s.ticks - 1) % profile.colourEvery == 0 {
                 if heightPx >= 24, let colour = PixelAnalysis.vehicleColour(view, rect: rect),
                    let idx = VehicleColour.allCases.firstIndex(of: colour) {
@@ -513,7 +526,7 @@ final class VisionPipeline {
 
     private func schedulePlates(_ buffer: CVPixelBuffer, time: Double, frameSize: CGSize,
                                 thermal: ProcessInfo.ThermalState, profile: PerfProfile) {
-        guard let plan = profile.platePlan(thermal: thermal), detTick % plan.every == 0, plateFinder.isAvailable else { return }
+        guard !skipsVehicleJobs, let plan = profile.platePlan(thermal: thermal), detTick % plan.every == 0, plateFinder.isAvailable else { return }
 
         let candidates = tracker.states
             .filter { $0.confirmed && $0.track.category == .veh && $0.track.misses == 0

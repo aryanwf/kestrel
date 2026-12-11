@@ -30,11 +30,13 @@ struct HUDRootView: View {
             Color.black.ignoresSafeArea()
             CameraPreview(camera: model.camera, follow: follow)
                 .ignoresSafeArea()
-            OverlayLayer(tracks: model.tracks, frameSize: model.frameSize,
-                         intel: intel.vehicles, callouts: intel.callouts,
-                         lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() },
-                         follow: follow)
-                .ignoresSafeArea()
+            if !model.cameraSource.nightVision {
+                OverlayLayer(tracks: model.tracks, frameSize: model.frameSize,
+                             intel: intel.vehicles, callouts: intel.callouts,
+                             lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() },
+                             follow: follow)
+                    .ignoresSafeArea()
+            }
             if trackerDebug {
                 TrackerDebugLayer(tracks: model.tracks, debugTracks: model.debugTracks, frameSize: model.frameSize)
                     .ignoresSafeArea()
@@ -68,6 +70,12 @@ struct HUDRootView: View {
                 }
             }
             .ignoresSafeArea()
+
+            if model.cameraSource.nightVision {
+                NightVisionView(model: model.nightVision)
+                    .ignoresSafeArea()
+            }
+            NightVisionOverlay(night: model.nightVision, tracks: model.tracks, frameSize: model.frameSize)
 
             VStack(spacing: 0) {
                 TopBar(onSettings: { showSettings = true })

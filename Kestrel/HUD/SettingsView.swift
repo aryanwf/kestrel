@@ -56,6 +56,7 @@ struct SettingsView: View {
             Form {
                 detectionSection
                 displaySection
+                if NightVisionSupport.isAvailable { NightVisionSettingsSection() }
                 carIDSection
                 openRouterSection
                 if apiTier == APITier.free.rawValue, usesGemini { limitsSection }

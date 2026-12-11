@@ -8,6 +8,8 @@ struct TopBar: View {
     @EnvironmentObject var recorder: ScreenRecorder
     @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
     @AppStorage(SettingsKey.units) private var units = "metric"
+    @AppStorage(NightVisionKey.cameraPosition) private var cameraPosition = CameraPosition.back.rawValue
+    @AppStorage(NightVisionKey.nightVision) private var nightVision = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -74,6 +76,28 @@ struct TopBar: View {
                     recordingTimer(since: start)
                 }
 
+                if NightVisionSupport.isAvailable, cameraPosition == CameraPosition.front.rawValue {
+                    Button(action: { nightVision.toggle() }) {
+                        Image(systemName: nightVision ? "moon.stars.fill" : "moon.stars")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(nightVision ? NightVisionStyle.tint : HUDStyle.fg)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(.ultraThinMaterial))
+                    }
+                    .accessibilityLabel(nightVision ? "Turn off night vision" : "Turn on night vision")
+                    .opacity(hidden ? 0 : 1)
+                    .allowsHitTesting(!hidden)
+                }
+                Button(action: flipCamera) {
+                    Image(systemName: "camera.rotate.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(HUDStyle.fg)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(.ultraThinMaterial))
+                }
+                .accessibilityLabel("Switch camera")
+                .opacity(hidden ? 0 : 1)
+                .allowsHitTesting(!hidden)
                 Button(action: { recorder.toggle() }) {
                     Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
                         .font(.system(size: 15, weight: .semibold))
@@ -105,6 +129,10 @@ struct TopBar: View {
             }
         }
         .environment(\.colorScheme, .dark)
+    }
+
+    private func flipCamera() {
+        cameraPosition = cameraPosition == CameraPosition.front.rawValue ? CameraPosition.back.rawValue : CameraPosition.front.rawValue
     }
 
     private func recordingTimer(since start: Date) -> some View {
