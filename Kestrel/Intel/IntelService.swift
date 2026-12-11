@@ -149,7 +149,7 @@ final class IntelService: ObservableObject {
     @Published var vehicles: [String: VehicleIntel] = [:]
     @Published private(set) var target: IntelTarget?
     @Published private(set) var callouts: [SceneCallout] = []
-    /// Plain-words problem with the Gemini connection (`No Gemini API key`, `Gemini limit reached`); nil when all is well.
+    /// Plain-words problem with the cloud connection (`No Gemini API key`, `OpenRouter limit reached`); nil when all is well.
     @Published private(set) var intelIssue: String? = "No Gemini API key"
     /// `FREE 212/500` on the free tier, empty on the paid tier.
     @Published private(set) var quotaBadge = ""
@@ -163,32 +163,28 @@ final class IntelService: ObservableObject {
     @Published private(set) var host = HostVehicleState()
 
     static let calloutLifetime: CFTimeInterval = 5
-    private static var sceneInterval: CFTimeInterval { Settings.apiTier == .free ? 18 : 5 }
+    private static var sceneInterval: CFTimeInterval { QuotaManager.shared.isFree ? 18 : 5 }
     private static let minRequestGap: CFTimeInterval = 0.34
     private static let maxInFlight = 2
     private static let maxAttempts = 3
 
-    let client = GeminiClient(timeout: 8)
-    /// Multi-image and thinking requests need longer.
-    let strongClient = GeminiClient(timeout: 16)
-
-    /// One Gemini request waiting for its turn. The queue is ordered by `kind`; stale jobs are dropped unsent.
+    /// One cloud request waiting for its turn. The queue is ordered by `kind`; stale jobs are dropped unsent.
     struct Job {
         let kind: IntelKind
-        let model: String
+        let routes: [VisionRoute]
         var attempts = 0
         let expires: CFTimeInterval
         let isStale: () -> Bool
         /// Called instead of sending when the job is dropped unsent (stale, expired, quota used up).
         let onStale: () -> Void
-        let work: () async throws -> Void
+        let work: (VisionRoute) async throws -> Void
         /// Called when the job failed for good.
         let onFail: () -> Void
 
-        init(kind: IntelKind, model: String, ttl: CFTimeInterval = 25, isStale: @escaping () -> Bool = { false },
-             onStale: @escaping () -> Void = {}, work: @escaping () async throws -> Void, onFail: @escaping () -> Void) {
+        init(kind: IntelKind, routes: [VisionRoute], ttl: CFTimeInterval = 25, isStale: @escaping () -> Bool = { false },
+             onStale: @escaping () -> Void = {}, work: @escaping (VisionRoute) async throws -> Void, onFail: @escaping () -> Void) {
             self.kind = kind
-            self.model = model
+            self.routes = routes
             self.expires = CACurrentMediaTime() + ttl
             self.isStale = isStale
             self.onStale = onStale
@@ -204,7 +200,7 @@ final class IntelService: ObservableObject {
     /// No request before this time (connection lost).
     var netBlockedUntil: CFTimeInterval = 0
     private var pumpScheduled = false
-    private var lastError: String?
+    private var lastErrors: [VisionProviderID: String] = [:]
     var online = true
 
     /// Per-vehicle evidence, queries and fusion state (see `IntelService+Vehicles.swift`). Main thread only.
@@ -225,8 +221,8 @@ final class IntelService: ObservableObject {
     private var hostGrabID = 0
     private var lastHostAt: CFTimeInterval = 0
     private var hostStart: CFTimeInterval = 0
-    private static var hostInterval: CFTimeInterval { Settings.apiTier == .free ? 12 : 4 }
-    private static var hostConfirmedInterval: CFTimeInterval { Settings.apiTier == .free ? 60 : 20 }
+    private static var hostInterval: CFTimeInterval { QuotaManager.shared.isFree ? 12 : 4 }
+    private static var hostConfirmedInterval: CFTimeInterval { QuotaManager.shared.isFree ? 60 : 20 }
 
     private let monitor = NWPathMonitor()
     private var timer: Timer?
@@ -273,15 +269,13 @@ final class IntelService: ObservableObject {
     @discardableResult
     func identifyTarget(lockID: Int, crop: CGImage) -> Bool {
         guard Settings.intelEnabled, online, !identifiedLocks.contains(lockID) else { return false }
-        let key = Settings.geminiApiKey
-        let model = Settings.geminiModel
-        guard !key.isEmpty, quota.policyAllows(.locked, model: model) else { return false }
+        let routes = usableRoutes(kind: .locked)
+        guard !routes.isEmpty else { return false }
         identifiedLocks.insert(lockID)
 
-        let client = self.client
         let media = Self.res(GeminiClient.mediumRes)
-        enqueue(Job(kind: .locked, model: model, ttl: 40, work: { [weak self] in
-            let guess = try await IntelService.queryTarget(client: client, key: key, model: model, crop: crop, media: media)
+        enqueue(Job(kind: .locked, routes: routes, ttl: 40, work: { [weak self] route in
+            let guess = try await IntelService.queryTarget(route: route, crop: crop, media: media)
             await MainActor.run { self?.applyTargetGuess(lockID: lockID, guess: guess) }
         }, onFail: { [weak self] in
             self?.identifiedLocks.remove(lockID)
@@ -317,20 +311,17 @@ final class IntelService: ObservableObject {
     /// The requester must call `deliver` (from any thread) with a camera image (at most 768 px), or with nil to skip this attempt; it must not keep the camera
     /// buffer. Skipped attempts are retried after about 0.5 s.
     func sceneTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
-        guard Settings.intelEnabled, Settings.sceneCalloutsEnabled, !sceneBusy else { return }
-        let key = Settings.geminiApiKey
-        guard !key.isEmpty, online else { return }
+        guard Settings.intelEnabled, Settings.sceneCalloutsEnabled, !sceneBusy, online else { return }
         let now = CACurrentMediaTime()
-        let model = Settings.geminiModel
-        guard now - lastSceneAt >= Self.sceneInterval, !quota.isBlocked(model, now: now),
-              quota.policyAllows(.scene, model: model), now >= netBlockedUntil else { return }
+        guard now - lastSceneAt >= Self.sceneInterval, !usableRoutes(kind: .scene, now: now).isEmpty,
+              now >= netBlockedUntil else { return }
 
         lastSceneAt = now
         sceneBusy = true
         sceneGrabID += 1
         let grabID = sceneGrabID
         requestFrame { [weak self] image in
-            DispatchQueue.main.async { self?.sceneFrameArrived(image, grabID: grabID, key: key) }
+            DispatchQueue.main.async { self?.sceneFrameArrived(image, grabID: grabID) }
         }
     }
 
@@ -344,12 +335,9 @@ final class IntelService: ObservableObject {
         }
         hostActive = true
         guard Settings.intelEnabled, !hostBusy else { return }
-        let key = Settings.geminiApiKey
         // The on-device model is used when the cloud is not an option or is running low.
-        let model = Settings.geminiModel
         let now = CACurrentMediaTime()
-        let cloudOK = !key.isEmpty && online && quota.policyAllows(.host, model: model) && !quota.isBlocked(model, now: now)
-            && now >= netBlockedUntil
+        let cloudOK = online && !usableRoutes(kind: .host, now: now).isEmpty && now >= netBlockedUntil
         let local = !cloudOK && OnDeviceVehicleID.isAvailable
         guard local || cloudOK else { return }
         let interval = host.confirmed ? Self.hostConfirmedInterval : Self.hostInterval
@@ -361,7 +349,7 @@ final class IntelService: ObservableObject {
         hostGrabID += 1
         let grabID = hostGrabID
         requestFrame { [weak self] image in
-            DispatchQueue.main.async { self?.hostFrameArrived(image, grabID: grabID, key: key, local: local) }
+            DispatchQueue.main.async { self?.hostFrameArrived(image, grabID: grabID, local: local) }
         }
     }
 
@@ -375,7 +363,7 @@ final class IntelService: ObservableObject {
         host = HostVehicleState()
     }
 
-    private func hostFrameArrived(_ image: CGImage?, grabID: Int, key: String, local: Bool) {
+    private func hostFrameArrived(_ image: CGImage?, grabID: Int, local: Bool) {
         guard grabID == hostGrabID, hostBusy, !hostQueued else { return }
         guard let image else {
             hostBusy = false
@@ -397,15 +385,18 @@ final class IntelService: ObservableObject {
             }
             return
         }
-        let model = Settings.geminiModel
-        let client = self.client
+        let routes = usableRoutes(kind: .host)
         let media = Self.res(GeminiClient.mediumRes)
         let reset: () -> Void = { [weak self] in
             self?.hostBusy = false
             self?.hostQueued = false
         }
-        enqueue(Job(kind: .host, model: model, ttl: 12, isStale: { !Settings.hostVehicleMode || !Settings.intelEnabled }, onStale: reset, work: { [weak self] in
-            let guess = try await IntelService.queryHost(client: client, key: key, model: model, frame: image, media: media)
+        guard !routes.isEmpty else {
+            reset()
+            return
+        }
+        enqueue(Job(kind: .host, routes: routes, ttl: 12, isStale: { !Settings.hostVehicleMode || !Settings.intelEnabled }, onStale: reset, work: { [weak self] route in
+            let guess = try await IntelService.queryHost(route: route, frame: image, media: media)
             await MainActor.run { self?.applyHost(guess) }
         }, onFail: reset))
     }
@@ -419,7 +410,7 @@ final class IntelService: ObservableObject {
         host = next
     }
 
-    private func sceneFrameArrived(_ image: CGImage?, grabID: Int, key: String) {
+    private func sceneFrameArrived(_ image: CGImage?, grabID: Int) {
         guard grabID == sceneGrabID, sceneBusy, !sceneQueued else { return }
         guard let image else {
             sceneBusy = false
@@ -427,15 +418,18 @@ final class IntelService: ObservableObject {
             return
         }
         sceneQueued = true
-        let model = Settings.geminiModel
-        let client = self.client
+        let routes = usableRoutes(kind: .scene)
         let media = Self.res(GeminiClient.lowRes)
         let reset: () -> Void = { [weak self] in
             self?.sceneBusy = false
             self?.sceneQueued = false
         }
-        enqueue(Job(kind: .scene, model: model, ttl: 10, isStale: { !Settings.sceneCalloutsEnabled || !Settings.intelEnabled }, onStale: reset, work: { [weak self] in
-            let items = try await IntelService.queryScene(client: client, key: key, model: model, frame: image, media: media)
+        guard !routes.isEmpty else {
+            reset()
+            return
+        }
+        enqueue(Job(kind: .scene, routes: routes, ttl: 10, isStale: { !Settings.sceneCalloutsEnabled || !Settings.intelEnabled }, onStale: reset, work: { [weak self] route in
+            let items = try await IntelService.queryScene(route: route, frame: image, media: media)
             await MainActor.run { self?.applyScene(items) }
         }, onFail: reset))
     }
@@ -488,8 +482,8 @@ final class IntelService: ObservableObject {
 
     // MARK: Requests (off main)
 
-    private static func queryTarget(client: GeminiClient, key: String, model: String, crop: CGImage, media: String?) async throws -> TargetGuess {
-        guard let jpeg = GeminiClient.jpeg(from: crop, maxDimension: 384, quality: 0.7) else { throw GeminiError.decoding }
+    private static func queryTarget(route: VisionRoute, crop: CGImage, media: String?) async throws -> TargetGuess {
+        guard let jpeg = GeminiClient.jpeg(from: crop, maxDimension: 384, quality: 0.7) else { throw VisionError.decoding }
 
         let prompt = """
         Identify the single main object in this image, which a camera app has locked onto. It may be street furniture, a sign, a pole, a building part, a tree, a vehicle, an animal or anything else.
@@ -502,15 +496,12 @@ final class IntelService: ObservableObject {
             ("detail", Schema.string()),
             ("confidence", Schema.number("0 to 1")),
         ])
-        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 200, mediaResolution: media)
-        guard let data = text.data(using: .utf8), let guess = try? JSONDecoder().decode(TargetGuess.self, from: data) else {
-            throw GeminiError.decoding
-        }
-        return guess
+        let request = VisionRequest(prompt: prompt, jpegs: [jpeg], schema: schema, maxOutputTokens: 200, mediaResolution: media)
+        return try await route.send(request).decode(TargetGuess.self)
     }
 
-    private static func queryHost(client: GeminiClient, key: String, model: String, frame: CGImage, media: String?) async throws -> HostGuess {
-        guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw GeminiError.decoding }
+    private static func queryHost(route: VisionRoute, frame: CGImage, media: String?) async throws -> HostGuess {
+        guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw VisionError.decoding }
 
         let prompt = """
         This frame comes from a phone mounted INSIDE a car, looking forward through the windshield. Identify the car the phone is sitting in, using only interior and cabin clues: dashboard shape, steering wheel and its logo, gauge cluster, infotainment screen, air vents, gear shifter, door panel, seats, and any part of the hood or A-pillars you can see.
@@ -525,15 +516,12 @@ final class IntelService: ObservableObject {
             ("clues", Schema.array(of: Schema.string())),
             ("confidence", Schema.number("0 to 1")),
         ])
-        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: schema, maxOutputTokens: 400, mediaResolution: media)
-        guard let data = text.data(using: .utf8), let guess = try? JSONDecoder().decode(HostGuess.self, from: data) else {
-            throw GeminiError.decoding
-        }
-        return guess
+        let request = VisionRequest(prompt: prompt, jpegs: [jpeg], schema: schema, maxOutputTokens: 400, mediaResolution: media)
+        return try await route.send(request).decode(HostGuess.self)
     }
 
-    private static func queryScene(client: GeminiClient, key: String, model: String, frame: CGImage, media: String?) async throws -> [SceneItem] {
-        guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw GeminiError.decoding }
+    private static func queryScene(route: VisionRoute, frame: CGImage, media: String?) async throws -> [SceneItem] {
+        guard let jpeg = GeminiClient.jpeg(from: frame, maxDimension: 768, quality: 0.7) else { throw VisionError.decoding }
 
         let prompt = """
         You are the scene analysis module of a camera app. Pick up to 4 distinct, interesting things in this image that are NOT vehicles and NOT people: trees, sky or sun, buildings, signs, street furniture, animals.
@@ -546,11 +534,8 @@ final class IntelService: ObservableObject {
             ("box_2d", Schema.array(of: Schema.integer())),
             ("confidence", Schema.number("0 to 1")),
         ])
-        let text = try await client.generate(apiKey: key, model: model, prompt: prompt, jpeg: jpeg, schema: Schema.array(of: item), maxOutputTokens: 700, mediaResolution: media)
-        guard let data = text.data(using: .utf8), let items = try? JSONDecoder().decode([SceneItem].self, from: data) else {
-            throw GeminiError.decoding
-        }
-        return items
+        let request = VisionRequest(prompt: prompt, jpegs: [jpeg], schema: Schema.array(of: item), maxOutputTokens: 700, mediaResolution: media)
+        return try await route.send(request).decode([SceneItem].self)
     }
 
     // MARK: Rate limiting and queue
@@ -569,6 +554,28 @@ final class IntelService: ObservableObject {
     private func insert(_ job: Job, front: Bool) {
         let index = queue.firstIndex(where: { front ? $0.kind >= job.kind : $0.kind > job.kind }) ?? queue.count
         queue.insert(job, at: index)
+    }
+
+    func usableRoutes(kind: IntelKind, strong: Bool = false, now: CFTimeInterval = CACurrentMediaTime()) -> [VisionRoute] {
+        VisionRouting.routes(strong: strong).filter {
+            !$0.key.isEmpty && !quota.isBlocked($0.quotaKey, now: now) && quota.policyAllows(kind, model: $0.quotaKey)
+        }
+    }
+
+    private func choose(for job: Job, now: CFTimeInterval) -> (route: VisionRoute?, wait: TimeInterval?) {
+        var wait: TimeInterval?
+        for route in job.routes {
+            switch quota.admit(model: route.quotaKey, kind: job.kind, now: now) {
+            case .go:
+                return (route, nil)
+            case .deny:
+                continue
+            case .wait(let seconds):
+                wait = min(wait ?? seconds, seconds)
+                if !quota.isBlocked(route.quotaKey, now: now) { return (nil, wait) }
+            }
+        }
+        return (nil, wait)
     }
 
     /// Starts the most important job the quota manager lets through. Called on every enqueue, completion and tick.
@@ -595,18 +602,18 @@ final class IntelService: ObservableObject {
             var index = 0
             while index < queue.count {
                 let job = queue[index]
-                switch quota.admit(model: job.model, kind: job.kind, now: now) {
-                case .deny:
+                let choice = choose(for: job, now: now)
+                if let route = choice.route {
                     queue.remove(at: index)
-                    job.onStale()
-                case .wait(let seconds):
-                    wait = min(wait ?? seconds, seconds)
-                    index += 1
-                case .go:
-                    queue.remove(at: index)
-                    start(job, now: now)
+                    start(job, route: route, now: now)
                     pump()
                     return
+                } else if let seconds = choice.wait {
+                    wait = min(wait ?? seconds, seconds)
+                    index += 1
+                } else {
+                    queue.remove(at: index)
+                    job.onStale()
                 }
             }
         }
@@ -620,67 +627,82 @@ final class IntelService: ObservableObject {
         }
     }
 
-    private func start(_ job: Job, now: CFTimeInterval) {
+    private func start(_ job: Job, route: VisionRoute, now: CFTimeInterval) {
         inFlight += 1
         lastStart = now
-        quota.started(model: job.model)
+        quota.started(model: route.quotaKey)
         Task { [weak self] in
             do {
-                try await job.work()
-                await MainActor.run { self?.jobSucceeded(job) }
+                try await job.work(route)
+                await MainActor.run { self?.jobSucceeded(job, route: route) }
             } catch {
-                await MainActor.run { self?.jobFailed(job, error: error) }
+                await MainActor.run { self?.jobFailed(job, route: route, error: error) }
             }
         }
     }
 
-    private func jobSucceeded(_ job: Job) {
+    private func jobSucceeded(_ job: Job, route: VisionRoute) {
         inFlight -= 1
-        quota.finished(model: job.model)
-        quota.succeeded(model: job.model)
-        lastError = nil
+        quota.finished(model: route.quotaKey)
+        quota.succeeded(model: route.quotaKey)
+        lastErrors[route.provider] = nil
         refreshStatus()
         pump()
     }
 
-    private func jobFailed(_ job: Job, error: Error) {
+    private func jobFailed(_ job: Job, route: VisionRoute, error: Error) {
         inFlight -= 1
-        quota.finished(model: job.model)
+        quota.finished(model: route.quotaKey)
         let now = CACurrentMediaTime()
+        let name = route.provider.displayName
+        let hasBackup = job.routes.contains { $0.quotaKey != route.quotaKey }
         var retry = false
 
-        if let gemini = error as? GeminiError {
-            switch gemini {
-            case .rateLimited(let retryAfter, let daily):
-                quota.rateLimited(model: job.model, retryDelay: retryAfter, daily: daily, now: now)
-                lastError = daily ? nil : "Gemini rate limited"
-                retry = !daily
+        if let failure = error as? VisionError {
+            switch failure {
+            case .rateLimited(let retryAfter):
+                quota.rateLimited(model: route.quotaKey, retryDelay: retryAfter, daily: false, now: now)
+                lastErrors[route.provider] = "\(name) rate limited"
+                retry = true
+            case .dailyQuota:
+                quota.rateLimited(model: route.quotaKey, retryDelay: nil, daily: true, now: now)
+                lastErrors[route.provider] = nil
+                retry = hasBackup
             case .verifyRequired:
                 quota.needsVerification(now: now)
-                lastError = nil
+                lastErrors[route.provider] = nil
                 retry = true
             case .server:
-                quota.backOff(model: job.model, now: now)
-                lastError = "Gemini unavailable"
+                quota.backOff(model: route.quotaKey, now: now)
+                lastErrors[route.provider] = "\(name) unavailable"
                 retry = true
             case .offline:
                 netBlockedUntil = now + 3
-                lastError = "Offline"
+                lastErrors[route.provider] = "Offline"
                 retry = true
             case .timeout:
-                lastError = "Gemini unavailable"
+                lastErrors[route.provider] = "\(name) unavailable"
                 retry = true
             case .noKey:
-                lastError = "No Gemini API key"
+                lastErrors[route.provider] = route.provider.missingKeyText
+                retry = hasBackup
+            case .badKey:
+                lastErrors[route.provider] = "\(name) key rejected"
+                if hasBackup { quota.block(model: route.quotaKey, for: 60, now: now) }
+                retry = hasBackup
+            case .noCredits:
+                lastErrors[route.provider] = "\(name) needs credits"
+                if hasBackup { quota.block(model: route.quotaKey, for: 300, now: now) }
+                retry = hasBackup
             case .formatError:
-                lastError = "Gemini request format error"
-            case .http where gemini.isBadKey:
-                lastError = "Gemini key rejected"
+                lastErrors[route.provider] = "\(name) request format error"
+                if hasBackup { quota.block(model: route.quotaKey, for: 60, now: now) }
+                retry = hasBackup
             default:
-                lastError = "Gemini error"
+                lastErrors[route.provider] = "\(name) error"
             }
         } else {
-            lastError = "Gemini error"
+            lastErrors[route.provider] = "\(name) error"
         }
 
         if retry, job.attempts + 1 < Self.maxAttempts {
@@ -703,35 +725,50 @@ final class IntelService: ObservableObject {
             callouts = callouts.filter { $0.expires > now }
         }
         reconsiderVehicles()
-        if lastError != nil, !quota.isBlocked(Settings.geminiModel, now: now), inFlight == 0, queue.isEmpty, now - lastStart > 10 {
-            lastError = nil
+        if !lastErrors.isEmpty, inFlight == 0, queue.isEmpty, now - lastStart > 10 {
+            for (provider, _) in lastErrors {
+                let route = provider == .gemini ? VisionRouting.gemini() : VisionRouting.openRouter()
+                if !quota.isBlocked(route.quotaKey, now: now) { lastErrors[provider] = nil }
+            }
         }
         pump()
         refreshStatus()
     }
 
+
+    private func issue(for route: VisionRoute, now: CFTimeInterval) -> String? {
+        let name = route.provider.displayName
+        if route.key.isEmpty { return route.provider.missingKeyText }
+        if !online { return "Offline" }
+        if route.provider == .gemini, quota.verifyRequired { return "Verify your account in AI Studio" }
+        if quota.isExhausted(route.quotaKey) { return "\(name) limit reached, resets at \(quota.resetTime(for: route.quotaKey))" }
+        if quota.blockedUntil(route.quotaKey) > now, lastErrors[route.provider] == "\(name) rate limited" { return "\(name) rate limited" }
+        return lastErrors[route.provider]
+    }
+
     private func refreshStatus() {
-        let primary = Settings.geminiModel
+        let now = CACurrentMediaTime()
+        let routes = VisionRouting.routes()
         let issue: String?
         if !Settings.intelEnabled {
             issue = nil
-        } else if Settings.geminiApiKey.isEmpty {
-            issue = "No Gemini API key"
-        } else if !online {
-            issue = "Offline"
-        } else if quota.verifyRequired {
-            issue = "Verify your account in AI Studio"
-        } else if quota.isExhausted(primary) {
-            issue = "Gemini limit reached, resets at \(quota.resetText)"
-        } else if quota.blockedUntil(primary) > CACurrentMediaTime(), lastError == "Gemini rate limited" {
-            issue = "Gemini rate limited"
+        } else if let primary = routes.first, let problem = self.issue(for: primary, now: now) {
+            if problem == "Offline" {
+                issue = problem
+            } else if routes.count > 1, let backup = self.issue(for: routes[1], now: now) {
+                issue = "\(problem); \(backup)"
+            } else if routes.count > 1 {
+                issue = "\(problem), using \(routes[1].provider.displayName)"
+            } else {
+                issue = problem
+            }
         } else {
-            issue = lastError
+            issue = nil
         }
         if issue != intelIssue { intelIssue = issue }
 
-        var models = [primary]
-        if Settings.escalationEnabled { models.append(Settings.effectiveEscalationModel) }
+        var models = [routes[0].quotaKey]
+        if Settings.aiProvider == .gemini, Settings.escalationEnabled { models.append(Settings.effectiveEscalationModel) }
         let badge = quota.badge(models: models)
         let text = badge?.text ?? ""
         let fraction = badge?.fraction ?? 1
