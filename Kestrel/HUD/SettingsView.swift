@@ -45,6 +45,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.autoUpdateCheck) private var autoUpdateCheck = true
     @AppStorage(SettingsKey.showUpdateBanner) private var showUpdateBanner = true
     @EnvironmentObject private var updater: UpdateChecker
+    @State private var showInstallSheet = false
 
     @State private var watchlist: [WatchItem] = []
     @State private var testResult: String?
@@ -323,7 +324,7 @@ struct SettingsView: View {
             }
             .disabled(updater.checking)
             if let update = updater.updateAvailable {
-                Button("Update to \(update.version ?? "build \(update.build)")") { updater.install() }
+                Button("Update to \(update.version ?? "build \(update.build)")") { updater.install { showInstallSheet = true } }
                 if let notes = update.notes, !notes.isEmpty {
                     Text(notes).font(.footnote).foregroundColor(.secondary)
                 }
@@ -331,6 +332,7 @@ struct SettingsView: View {
                 Text("You are up to date.").font(.footnote).foregroundColor(.secondary)
             }
         }
+        .updateInstallSheet(isPresented: $showInstallSheet)
     }
 
     private var advancedSection: some View {
