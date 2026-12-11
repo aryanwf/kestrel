@@ -117,7 +117,7 @@ struct SettingsView: View {
         } header: {
             Text("Detection")
         } footer: {
-            Text("Fast: 1080p60 camera, YOLO26n. Coolest and lowest latency. Balanced (default): 1080p45, YOLO26m. Max: 1080p30, YOLO26m on every frame, the most car ID crops. Confident-only mode shows a box after 4 confident detections in a row, and a car make and model only above the car ID confidence. Ultra wide fits more in frame but shortens detection range.")
+            Text("Fast: 1080p60 camera, YOLO26n. Coolest and lowest latency. Balanced (default): 1080p45, YOLO26l. Max: 1080p30, YOLO26l on every frame, the most car ID crops. Confident-only mode shows a box after 4 confident detections in a row, and a car make and model only above the car ID confidence. Ultra wide fits more in frame but shortens detection range.")
         }
     }
 
@@ -353,7 +353,7 @@ struct SettingsView: View {
         } header: {
             Text("Advanced")
         } footer: {
-            Text("Tracker debug and the performance line add a small text block at the bottom of the screen, and tracker debug draws tentative and lost tracks (dashed). Box latency is how far behind the live camera the boxes are drawn so they line up with the preview: raise it if boxes lead a moving object, lower it if they trail. Motion shutter caps the exposure at 1/250 s in good light above about 18 km/h. Scene callouts and host vehicle mode send camera frames to Gemini every few seconds and are off by default. Mask plates blacks out plates on the screen and in car crops. The session log has per-track summaries only: no plate text, no images. The benchmark times the three detectors on live frames for about 3 s each; hold the phone still.")
+            Text("Tracker debug and the performance line add a small text block at the bottom of the screen, and tracker debug draws tentative and lost tracks (dashed). Box latency is how far behind the live camera the boxes are drawn so they line up with the preview: raise it if boxes lead a moving object, lower it if they trail. Motion shutter caps the exposure at 1/250 s in good light above about 18 km/h. Scene callouts and host vehicle mode send camera frames to Gemini every few seconds and are off by default. Mask plates blacks out plates on the screen and in car crops. The session log has per-track summaries only: no plate text, no images. The benchmark times the four detectors on live frames for about 3 s each; hold the phone still.")
         }
     }
 

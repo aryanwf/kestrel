@@ -146,7 +146,7 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Kestrel.app Payload/
           ls Payload/Kestrel.app/Models
-          for m in ObjectDetector ObjectDetectorS ObjectDetectorM PlateDetector; do
+          for m in ObjectDetector ObjectDetectorS ObjectDetectorM ObjectDetectorL PlateDetector; do
             test -d "Payload/Kestrel.app/Models/$m.mlmodelc" || { echo "missing $m.mlmodelc"; exit 1; }
           done
           zip -qry Kestrel.ipa Payload
