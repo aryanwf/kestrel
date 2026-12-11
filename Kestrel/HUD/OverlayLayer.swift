@@ -12,6 +12,9 @@ final class OverlayCache {
         var key = ""
 
         var second: String?
+
+        var chip = ""
+        var distance: String?
     }
 
     struct SizeKey: Hashable {
@@ -32,6 +35,8 @@ final class OverlayCache {
         var dot: Color?
         var opacity: Double
         var size: CGSize
+        var futuristic = false
+        var tint = Color.white
     }
 
     struct LabelSlot {
@@ -49,6 +54,12 @@ final class OverlayCache {
     var slots: [Int: LabelSlot] = [:]
     var lastPlace = 0.0
     var insets = UIEdgeInsets.zero
+
+    var origin = CGPoint.zero
+    var shown = CGSize.zero
+    var silhouettePath = Path()
+    var silhouetteTime = 0.0
+    var silhouetteLock = -1
 }
 
 struct OverlayLayer: View {
@@ -63,9 +74,10 @@ struct OverlayLayer: View {
     var showPlates = Settings.showPlates
     var maskPlates = Settings.maskPlates
     var policy = DisplayPolicy.current
+    var follow: FollowCamera?
 
-    @State private var cache = OverlayCache()
-    @State private var animator = HUDAnimator()
+    @State var cache = OverlayCache()
+    @State var animator = HUDAnimator()
     @StateObject private var clock = HUDClock()
 
     var body: some View {
@@ -89,16 +101,21 @@ struct OverlayLayer: View {
         let origin = CGPoint(x: (size.width - shown.width) / 2, y: (size.height - shown.height) / 2)
 
         func toView(_ r: CGRect) -> CGRect {
-            CGRect(
+            let rect = CGRect(
                 x: origin.x + r.minX * shown.width,
                 y: origin.y + r.minY * shown.height,
                 width: r.width * shown.width,
                 height: r.height * shown.height
             )
+            return follow?.apply(rect) ?? rect
         }
 
+        cache.origin = origin
+        cache.shown = shown
         pruneCache(now: now)
         animator.isVisible = { $0.isVisible(at: now) }
+        let displayTracks = animator.update(tracks: tracks, now: now)
+        let futuristic = options.style == .futuristic
         let px = 1 / max(1, context.environment.displayScale)
         func snap(_ v: CGFloat) -> CGFloat { (v / px).rounded() * px }
 
@@ -112,7 +129,12 @@ struct OverlayLayer: View {
 
         let lockedID = lock?.phase == .locked ? lock?.linkedTrackID : nil
 
-        for d in animator.update(tracks: tracks, now: now) {
+        var lockView: CGRect?
+        if let lock, lock.phase != .lost {
+            lockView = snapped(toView(animator.smoothedLockRect(lock, now: now)))
+        }
+
+        for d in displayTracks {
             let track = d.track
             let base = snapped(toView(d.rect))
             guard base.intersects(visible) else { continue }
@@ -128,7 +150,7 @@ struct OverlayLayer: View {
 
             switch track.category {
             case .veh:
-                drawBox(&tc, rect: rect, colour: HUDStyle.boxVehicle, flash: d.flash, hidden: hidden)
+                drawBox(&tc, d, rect: rect, colour: HUDStyle.boxVehicle, hidden: hidden, now: now)
                 if !hidden {
 
                     queueLabel(&tc, d, base: base, wide: rect.width >= 70, dot: nil, emphasis: 1, bounds: size, now: now)
@@ -141,18 +163,23 @@ struct OverlayLayer: View {
                 drawPlates(&tc, track: track, plates: plates)
             case .sig:
                 let colour = HUDStyle.signalColour(track.signal)
-                drawBox(&tc, rect: rect, colour: colour, flash: d.flash)
+                drawBox(&tc, d, rect: rect, colour: colour, now: now)
                 queueLabel(&tc, d, base: base, wide: false, dot: track.signal == .unknown ? nil : colour, emphasis: 1, bounds: size, now: now)
             case .ped, .cyc:
-                drawBox(&tc, rect: rect, colour: HUDStyle.boxPerson, flash: d.flash)
+                drawBox(&tc, d, rect: rect, colour: HUDStyle.boxPerson, now: now)
                 queueLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 1, bounds: size, now: now)
             case .sgn:
-                drawBox(&tc, rect: rect, colour: HUDStyle.boxSign, flash: d.flash)
+                drawBox(&tc, d, rect: rect, colour: HUDStyle.boxSign, now: now)
                 queueLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 0.9, bounds: size, now: now)
             case .anm, .obj:
-                drawBox(&tc, rect: rect, colour: HUDStyle.boxObject, flash: d.flash)
+                drawBox(&tc, d, rect: rect, colour: HUDStyle.boxObject, now: now)
                 queueLabel(&tc, d, base: base, wide: false, dot: nil, emphasis: 0.7, bounds: size, now: now)
             }
+        }
+
+        if futuristic, let lock, lock.phase == .locked, let rect = lockView,
+           CGRect(origin: .zero, size: size).contains(CGPoint(x: rect.midX, y: rect.midY)) {
+            queueLockLabel(&context, lock: lock, base: rect, bounds: size, now: now)
         }
 
         placeLabels(&context, size: size, now: now)
@@ -161,30 +188,38 @@ struct OverlayLayer: View {
             drawCallout(&context, callout: callout, rect: toView(callout.rect), size: size, now: now)
         }
 
-        if let lock {
-            drawLock(&context, lock: lock, size: size, now: now, toView: { snapped(toView($0)) })
+        if let lock, let lockView {
+            drawLock(&context, lock: lock, rect: lockView, size: size, now: now)
         }
     }
+
+    var options: HUDOptions { animator.options }
 
     private static func scaled(_ r: CGRect, _ k: CGFloat) -> CGRect {
         guard abs(k - 1) > 0.001 else { return r }
         return CGRect(x: r.midX - r.width * k / 2, y: r.midY - r.height * k / 2, width: r.width * k, height: r.height * k)
     }
 
-    private static func radius(_ rect: CGRect, _ base: CGFloat = HUDStyle.boxRadius) -> CGFloat {
+    static func radius(_ rect: CGRect, _ base: CGFloat = HUDStyle.boxRadius) -> CGFloat {
         max(1, min(base, min(rect.width, rect.height) / 3))
     }
 
-    private static func path(_ rect: CGRect, radius: CGFloat? = nil) -> Path {
+    static func path(_ rect: CGRect, radius: CGFloat? = nil) -> Path {
         Path(roundedRect: rect, cornerRadius: radius ?? Self.radius(rect), style: .continuous)
     }
 
-    private func drawBox(_ context: inout GraphicsContext, rect: CGRect, colour: Color, flash: Double, hidden: Bool = false) {
+    private func drawBox(_ context: inout GraphicsContext, _ d: DisplayTrack, rect: CGRect, colour: Color,
+                         hidden: Bool = false, now: Double) {
         guard !hidden else { return }
+        if options.style == .futuristic {
+            let tint = d.track.category == .sig ? colour : HUDFamily(d.track).colour
+            drawFuturisticTrack(&context, d, rect: rect, colour: tint, now: now)
+            return
+        }
         context.stroke(Self.path(rect), with: .color(colour), lineWidth: HUDStyle.boxLine)
-        if flash > 0.01 {
+        if d.flash > 0.01 {
             var ctx = context
-            ctx.opacity = context.opacity * flash * 0.35
+            ctx.opacity = context.opacity * d.flash * 0.35
             ctx.stroke(Self.path(rect.insetBy(dx: -2, dy: -2), radius: Self.radius(rect) + 2), with: .color(.white), lineWidth: 1)
         }
     }
@@ -205,6 +240,10 @@ struct OverlayLayer: View {
         guard !texts.title.isEmpty else { return }
         let opacity = context.opacity * d.tabAlpha * emphasis
         guard opacity > 0.01 else { return }
+        if options.style == .futuristic {
+            queueChip(&context, d, texts: texts, base: base, opacity: opacity, dot: dot, bounds: bounds, now: now)
+            return
+        }
         let label = d.state.label(key: texts.key, text: texts.title, now: now)
         let second = wide ? d.state.throttled(1, texts.second, now: now) : nil
 
@@ -251,12 +290,13 @@ struct OverlayLayer: View {
 
         for r in cache.requests {
             let w = r.size.width, h = r.size.height
+            let gap: CGFloat = r.futuristic ? 13 : 2
             func candidate(_ k: Int) -> CGRect {
-                var x = r.base.minX
+                var x = r.base.minX + (r.futuristic ? 4 : 0)
                 var y: CGFloat
                 switch k {
-                case 0: y = r.base.minY - 2 - h
-                case 1: y = r.base.maxY + 2
+                case 0: y = r.base.minY - gap - h
+                case 1: y = r.base.maxY + gap
                 case 2: x += 3; y = r.base.minY + 3
                 default: x += 3; y = r.base.maxY - 3 - h
                 }
@@ -287,26 +327,31 @@ struct OverlayLayer: View {
                 cache.placed.append(chosen.rect.insetBy(dx: -2, dy: -1))
                 let alpha = old.map { $0.alpha + (1 - $0.alpha) * blend } ?? 1
                 cache.slots[r.id] = OverlayCache.LabelSlot(index: chosen.index, alpha: alpha, rect: chosen.rect)
-                drawQueued(&context, r, tab: chosen.rect, alpha: alpha)
+                drawQueued(&context, r, tab: chosen.rect, index: chosen.index, alpha: alpha)
             } else if let old {
 
                 let alpha = old.alpha * (1 - blend)
                 cache.slots[r.id] = OverlayCache.LabelSlot(index: old.index, alpha: alpha, rect: old.rect)
-                if alpha > 0.02 { drawQueued(&context, r, tab: old.rect, alpha: alpha) }
+                if alpha > 0.02 { drawQueued(&context, r, tab: old.rect, index: old.index, alpha: alpha) }
             } else {
                 cache.slots[r.id] = OverlayCache.LabelSlot(index: 0, alpha: 0, rect: .zero)
             }
         }
     }
 
-    private func drawQueued(_ context: inout GraphicsContext, _ r: OverlayCache.LabelRequest, tab: CGRect, alpha: Double) {
+    private func drawQueued(_ context: inout GraphicsContext, _ r: OverlayCache.LabelRequest, tab: CGRect, index: Int, alpha: Double) {
         guard alpha > 0.02 else { return }
         var ctx = context
         ctx.opacity = r.opacity * alpha
+        if r.futuristic {
+            drawLeader(&ctx, tab: tab, box: r.base, index: index, tint: r.tint)
+            renderChip(&ctx, tab: tab, request: r)
+            return
+        }
         renderPill(&ctx, tab: tab, title: r.title, previous: r.previous, mix: r.mix, second: r.second, dot: r.dot)
     }
 
-    private func texts(for t: Track, now: Double) -> OverlayCache.Texts {
+    func texts(for t: Track, now: Double) -> OverlayCache.Texts {
         let info = intel[t.displayID]
         if let c = cache.texts[t.id], c.rectTime == t.rectTime, c.intel == info, c.policy == policy { return c }
 
@@ -327,6 +372,11 @@ struct OverlayLayer: View {
         }
         if t.category == .veh, let info { out.second = info.carTitle(policy) }
 
+        out.chip = out.second.flatMap { $0.isEmpty ? nil : $0 } ?? out.key
+        if let range = t.rangeM, t.rangeStable {
+            out.distance = Format.distance(range, metric: Settings.isMetric)
+        }
+
         cache.texts[t.id] = out
         return out
     }
@@ -337,12 +387,12 @@ struct OverlayLayer: View {
         cache.lastPrune = now
         let live = Set(tracks.map { $0.id })
         cache.texts = cache.texts.filter { live.contains($0.key) }
-        cache.slots = cache.slots.filter { live.contains($0.key) }
+        cache.slots = cache.slots.filter { $0.key < 0 || live.contains($0.key) }
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         cache.insets = scene?.keyWindow?.safeAreaInsets ?? .zero
     }
 
-    private func prepare(_ context: inout GraphicsContext, _ string: String, size: CGFloat, weight: Font.Weight, colour: Color)
+    func prepare(_ context: inout GraphicsContext, _ string: String, size: CGFloat, weight: Font.Weight, colour: Color)
         -> (text: GraphicsContext.ResolvedText, size: CGSize) {
         let resolved = context.resolve(Text(string).font(HUDStyle.font(size, weight)).foregroundColor(colour))
         let key = OverlayCache.SizeKey(text: string, size: size, weight: weight == .semibold ? 1 : (weight == .bold ? 2 : 0))
@@ -365,7 +415,7 @@ struct OverlayLayer: View {
         return tab
     }
 
-    private func measure(_ context: inout GraphicsContext, _ string: String, size: CGFloat, weight: Font.Weight) -> CGSize {
+    func measure(_ context: inout GraphicsContext, _ string: String, size: CGFloat, weight: Font.Weight) -> CGSize {
         let key = OverlayCache.SizeKey(text: string, size: size, weight: weight == .semibold ? 1 : (weight == .bold ? 2 : 0))
         if let cached = cache.sizes[key] { return cached }
         let resolved = context.resolve(Text(string).font(HUDStyle.font(size, weight)).foregroundColor(.white))
@@ -433,14 +483,17 @@ struct OverlayLayer: View {
 
 extension OverlayLayer {
 
-    func drawLock(_ context: inout GraphicsContext, lock: TargetLockState, size: CGSize, now: Double,
-                  toView: (CGRect) -> CGRect) {
+    func drawLock(_ context: inout GraphicsContext, lock: TargetLockState, rect: CGRect, size: CGSize, now: Double) {
         guard lock.phase != .lost else { return }
-        let rect = toView(animator.smoothedLockRect(lock, now: now))
         let centre = CGPoint(x: rect.midX, y: rect.midY)
 
         guard CGRect(origin: .zero, size: size).insetBy(dx: -2, dy: -2).contains(centre) else {
             drawEdgeArrow(&context, centre: centre, size: size)
+            return
+        }
+
+        if options.style == .futuristic {
+            drawFuturisticLock(&context, lock: lock, rect: rect, now: now)
             return
         }
 

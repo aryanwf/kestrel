@@ -51,6 +51,8 @@ struct LockCard: View {
 
     var lock: TargetLockState?
 
+    @AppStorage(SettingsKey.followLock) private var followLock = false
+
     var body: some View {
         if lock != nil {
             TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { _ in
@@ -83,6 +85,15 @@ struct LockCard: View {
                     }
                 }
                 Spacer(minLength: 4)
+                Button(action: { followLock.toggle() }) {
+                    Image(systemName: followLock ? "viewfinder.circle.fill" : "viewfinder.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(followLock ? .black : .white)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(followLock ? HUDStyle.lock : Color.white.opacity(0.16)))
+                }
+                .accessibilityLabel("Follow target")
+                .accessibilityValue(followLock ? "On" : "Off")
                 Button(action: { model.unlock() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .bold))
@@ -95,7 +106,7 @@ struct LockCard: View {
             .padding(10)
             .frame(maxWidth: 340)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(HUDStyle.accent.opacity(0.55), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(HUDStyle.lock.opacity(0.45), lineWidth: 0.75))
             .environment(\.colorScheme, .dark)
         }
     }

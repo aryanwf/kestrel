@@ -9,6 +9,7 @@ struct HUDRootView: View {
     @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
     @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
 
+    @State private var follow = FollowCamera()
     @State private var touchStart: CGPoint?
     @State private var touchNow: CGPoint?
     @State private var touchBegan = 0.0
@@ -27,11 +28,12 @@ struct HUDRootView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            CameraPreview(camera: model.camera)
+            CameraPreview(camera: model.camera, follow: follow)
                 .ignoresSafeArea()
             OverlayLayer(tracks: model.tracks, frameSize: model.frameSize,
                          intel: intel.vehicles, callouts: intel.callouts,
-                         lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() })
+                         lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() },
+                         follow: follow)
                 .ignoresSafeArea()
             if trackerDebug {
                 TrackerDebugLayer(tracks: model.tracks, debugTracks: model.debugTracks, frameSize: model.frameSize)
@@ -87,6 +89,10 @@ struct HUDRootView: View {
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(intel).environmentObject(updater) }
+        .onAppear {
+            follow.lockSource = { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() }
+            follow.frameSize = { [model] in model.frameSize }
+        }
     }
 
     private var drawnRect: CGRect? {
@@ -94,12 +100,14 @@ struct HUDRootView: View {
         return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
-    private func touchEnded(_ end: CGPoint, size: CGSize) {
-        guard let start = touchStart else { return }
+    private func touchEnded(_ screenEnd: CGPoint, size: CGSize) {
+        guard let screenStart = touchStart else { return }
         let held = CACurrentMediaTime() - touchBegan
         touchStart = nil
         touchNow = nil
-        let moved = hypot(end.x - start.x, end.y - start.y)
+        let moved = hypot(screenEnd.x - screenStart.x, screenEnd.y - screenStart.y)
+        let start = follow.original(screenStart)
+        let end = follow.original(screenEnd)
         let frameSize = model.frameSize
 
         if moved > Self.dragThreshold {

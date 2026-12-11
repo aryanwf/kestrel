@@ -21,6 +21,10 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.sceneCalloutsEnabled) private var sceneCallouts = false
     @AppStorage(SettingsKey.showPlates) private var showPlates = true
     @AppStorage(SettingsKey.maskPlates) private var maskPlates = false
+    @AppStorage(SettingsKey.visualStyle) private var visualStyle = VisualStyle.futuristic.rawValue
+    @AppStorage(SettingsKey.showTrails) private var showTrails = true
+    @AppStorage(SettingsKey.showSilhouette) private var showSilhouette = true
+    @AppStorage(SettingsKey.followLock) private var followLock = false
     @AppStorage(SettingsKey.perfProfile) private var perfProfile = PerfProfile.balanced.rawValue
     @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
     @ObservedObject private var bench = DetectorBenchmark.shared
@@ -122,13 +126,26 @@ struct SettingsView: View {
     }
 
     private var displaySection: some View {
-        Section("Display") {
+        Section {
+            Picker("Visual style", selection: $visualStyle) {
+                ForEach(VisualStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            Toggle("Motion trails", isOn: $showTrails)
+                .disabled(visualStyle == VisualStyle.minimal.rawValue)
+            Toggle("Target silhouette", isOn: $showSilhouette)
+                .disabled(visualStyle == VisualStyle.minimal.rawValue)
+            Toggle("Follow locked target", isOn: $followLock)
             Picker("Units", selection: $units) {
                 Text("Metric").tag("metric")
                 Text("Imperial").tag("imperial")
             }
             .pickerStyle(.segmented)
             Toggle("Outline licence plates", isOn: $showPlates)
+        } header: {
+            Text("Display")
+        } footer: {
+            Text("Trails and the silhouette are part of the Futuristic style. Follow zooms and pans the preview to keep a locked target in frame.")
         }
     }
 
