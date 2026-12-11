@@ -44,6 +44,11 @@ final class VisionPipeline {
     private var thermalSince = CACurrentMediaTime()
 
     private static let seriousGrace = 15.0
+    private static let nightHz = 10
+    private static let nightLitThreshold: Float = 0.12
+    private static let nightDarkThreshold: Float = 0.08
+    private var nightActive = false
+    private var nightLit = true
     private var pending = 0
     private var profile = Settings.perfProfile
     private var adaptive = AdaptiveRate(fps: Settings.perfProfile.cameraFPS)
@@ -129,6 +134,30 @@ final class VisionPipeline {
         lock.unlock()
     }
 
+    func setNightVision(_ active: Bool) {
+        lock.lock()
+        nightActive = active
+        lock.unlock()
+        refreshConfig()
+    }
+
+    func setSceneLight(_ value: Float) {
+        lock.lock()
+        if value > Self.nightLitThreshold {
+            nightLit = true
+        } else if value < Self.nightDarkThreshold {
+            nightLit = false
+        }
+        lock.unlock()
+    }
+
+    var nightStatus: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard nightActive else { return nil }
+        return nightLit ? "DET \(choice.letter) NIGHT \(Self.nightHz)HZ" : "DET PAUSED DARK"
+    }
+
     private var skipsVehicleJobs: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -155,13 +184,15 @@ final class VisionPipeline {
         }
         lastFrameTime = now
 
-        let hz = current.detectHz(thermal: state, adaptiveHalved: halved)
+        let night = nightActive
+        let nightPaused = night && !nightLit
+        let hz = night ? Self.nightHz : current.detectHz(thermal: state, adaptiveHalved: halved)
         let cameraHz = inputInterval > 0 ? min(Double(current.cameraFPS), 1 / inputInterval) : Double(current.cameraFPS)
         detCredit = min(detCredit + Double(hz) / max(cameraHz, 1), 2)
         var runDetector = false
         if detCredit >= 1 {
             detCredit -= 1
-            runDetector = true
+            runDetector = !nightPaused
         }
         lock.unlock()
 
@@ -235,7 +266,7 @@ final class VisionPipeline {
 
     private func reloadModelIfNeeded() {
         lock.lock()
-        let wanted = profile.detector(thermal: thermal)
+        let wanted = nightActive ? DetectorChoice.s : profile.detector(thermal: thermal)
         if wanted == choice || wanted == requested || wanted == failedChoice {
             lock.unlock()
             return
@@ -368,7 +399,9 @@ final class VisionPipeline {
 
         let hz = profile.detectHz(thermal: thermal, adaptiveHalved: reduced)
         var mode = "DET \(model.letter) \(hz)HZ"
-        if profile.isHot(thermal) {
+        if let night = nightStatus {
+            mode = night
+        } else if profile.isHot(thermal) {
             mode += " THERMAL"
         } else if reduced {
             mode += " ADAPTIVE"

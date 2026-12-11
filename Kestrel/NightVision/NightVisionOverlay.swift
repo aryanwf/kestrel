@@ -9,20 +9,27 @@ struct NightVisionOverlay: View {
     let tracks: [Track]
     let frameSize: CGSize
 
-    private static let labelLight: Float = 0.12
+    private static let labelLight: Float = 0.15
+    private static let labelConfidence: Float = 0.6
+    private static let labelOverlap: CGFloat = 0.4
+    private static let maximumChips = 3
+    private static let chipHeight: CGFloat = 24
+    private static let topBarClearance: CGFloat = 125
+    private static let statusClearance: CGFloat = 110
 
     var body: some View {
         ZStack {
             GeometryReader { geo in
                 ZStack {
                     if night.isActive {
-                        ForEach(night.clusters) { cluster in
-                            chip(for: cluster, in: geo.size)
+                        ForEach(chips(in: geo.size, insets: geo.safeAreaInsets)) { chip in
+                            chipView(chip)
                         }
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
+            .ignoresSafeArea()
             .allowsHitTesting(false)
 
             VStack(spacing: 8) {
@@ -96,38 +103,65 @@ struct NightVisionOverlay: View {
     private func hintText(lost: Bool) -> String? {
         let sensor = night.source.sensor
         if lost { return sensor.coveredHint }
-        guard night.nearest == nil || night.validFraction < 0.02 else { return nil }
+        guard night.validFraction < 0.02 else { return nil }
         let metres = Double(sensor.usefulRangeMetres)
         let range = Settings.isMetric ? "\(Int(metres.rounded())) m" : "\(Int((metres * 3.28084).rounded())) ft"
         return "Move closer: depth works up to about \(range)"
     }
 
-    private func chip(for cluster: ProjectedCluster, in size: CGSize) -> some View {
-        let rect = CGRect(x: cluster.rect.minX * size.width, y: cluster.rect.minY * size.height,
-                          width: cluster.rect.width * size.width, height: cluster.rect.height * size.height)
-        var text = Format.distance(Double(cluster.depth), metric: Settings.isMetric)
-        if let name = label(for: rect, in: size) { text = name + " · " + text }
-        let x = min(max(rect.midX, 56), size.width - 56)
-        let y = min(max(rect.minY - 16, 70), size.height - 70)
-        return Text(text)
+    private struct Chip: Identifiable {
+        let id: Int
+        let text: String
+        let frame: CGRect
+    }
+
+    private func chips(in size: CGSize, insets: EdgeInsets) -> [Chip] {
+        let topLimit = max(insets.top + 72, Self.topBarClearance)
+        let bottomLimit = size.height - insets.bottom - Self.statusClearance
+        var placed: [CGRect] = []
+        var result: [Chip] = []
+        for cluster in night.clusters.sorted(by: { $0.depth < $1.depth }) {
+            guard result.count < Self.maximumChips else { break }
+            let rect = CGRect(x: cluster.rect.minX * size.width, y: cluster.rect.minY * size.height,
+                              width: cluster.rect.width * size.width, height: cluster.rect.height * size.height)
+            guard rect.width >= 24, rect.height >= 24, rect.midX > 16, rect.midX < size.width - 16 else { continue }
+            var text = Format.distance(Double(cluster.depth), metric: Settings.isMetric)
+            if let name = label(for: rect, in: size) { text = name + " · " + text }
+            let width = CGFloat(text.count) * 7.4 + 22
+            var y = rect.minY - 18
+            if y - Self.chipHeight / 2 < topLimit { y = rect.minY + 18 }
+            if y - Self.chipHeight / 2 < topLimit { y = topLimit + Self.chipHeight / 2 }
+            guard y <= rect.maxY - 8, y + Self.chipHeight / 2 <= bottomLimit else { continue }
+            let x = min(max(rect.midX, width / 2 + 8), size.width - width / 2 - 8)
+            let frame = CGRect(x: x - width / 2, y: y - Self.chipHeight / 2, width: width, height: Self.chipHeight)
+            guard !placed.contains(where: { $0.insetBy(dx: -6, dy: -6).intersects(frame) }) else { continue }
+            placed.append(frame)
+            result.append(Chip(id: cluster.id, text: text, frame: frame))
+        }
+        return result
+    }
+
+    private func chipView(_ chip: Chip) -> some View {
+        Text(chip.text)
             .font(HUDStyle.font(12, .medium))
             .foregroundColor(.white)
-            .padding(.horizontal, 9)
-            .frame(height: 24)
+            .lineLimit(1)
+            .frame(width: chip.frame.width, height: chip.frame.height)
             .background(Capsule().fill(.ultraThinMaterial))
-            .position(x: x, y: y)
+            .position(x: chip.frame.midX, y: chip.frame.midY)
     }
 
     private func label(for rect: CGRect, in size: CGSize) -> String? {
-        guard night.ambientLight > Self.labelLight, rect.width > 0, rect.height > 0 else { return nil }
-        var best: (track: Track, ratio: CGFloat)?
-        for track in tracks {
+        guard night.ambientLight > Self.labelLight else { return nil }
+        var best: (track: Track, overlap: CGFloat)?
+        for track in tracks where track.misses == 0 && track.confidence >= Self.labelConfidence {
             let trackRect = HUDGeometry.viewRect(track.rect, viewSize: size, frameSize: frameSize)
-            let overlap = rect.intersection(trackRect)
-            guard !overlap.isNull, overlap.width > 0, overlap.height > 0 else { continue }
-            let smaller = min(rect.width * rect.height, trackRect.width * trackRect.height)
-            let ratio = overlap.width * overlap.height / max(smaller, 1)
-            if ratio > 0.4, ratio > (best?.ratio ?? 0) { best = (track, ratio) }
+            let intersection = rect.intersection(trackRect)
+            guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { continue }
+            let shared = intersection.width * intersection.height
+            let union = rect.width * rect.height + trackRect.width * trackRect.height - shared
+            let overlap = shared / max(union, 1)
+            if overlap >= Self.labelOverlap, overlap > (best?.overlap ?? 0) { best = (track, overlap) }
         }
         guard let track = best?.track else { return nil }
         return DisplayText.className(track.label, track.category)
@@ -135,13 +169,18 @@ struct NightVisionOverlay: View {
 }
 
 struct NightVisionSettingsSection: View {
+    @AppStorage(NightVisionKey.nightStyle) private var style = NightStyle.clean.rawValue
     @AppStorage(NightVisionKey.nightDensity) private var density = NightDensity.medium.rawValue
     @AppStorage(NightVisionKey.nightPalette) private var palette = NightPalette.aurora.rawValue
     @AppStorage(NightVisionKey.nightAutoSuggest) private var autoSuggest = true
 
     var body: some View {
         Section {
-            Picker("Particle density", selection: $density) {
+            Picker("Style", selection: $style) {
+                ForEach(NightStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            Picker("Density", selection: $density) {
                 ForEach(NightDensity.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
             }
             .pickerStyle(.segmented)
@@ -153,7 +192,7 @@ struct NightVisionSettingsSection: View {
         } header: {
             Text("Night vision")
         } footer: {
-            Text("Tap the moon to start. It appears on the front camera, and on the rear camera of phones with a LiDAR scanner. Night vision draws the depth from the TrueDepth or LiDAR sensor, which sees with infrared and works in total darkness. TrueDepth reaches about 3 m and LiDAR about 5 m. Lower density runs cooler and is used automatically when the phone heats up.")
+            Text("Tap the moon to start. It appears on the front camera, and on the rear camera of phones with a LiDAR scanner. Night vision draws the depth from the TrueDepth or LiDAR sensor, which sees with infrared and works in total darkness. Clean dots shows one crisp dot per depth sample. Magic dust is the glowing particle look. TrueDepth reaches about 3 m and LiDAR about 5 m. Lower density runs cooler and is used automatically when the phone heats up. Detection pauses in the dark and runs slowly when there is light.")
         }
     }
 }

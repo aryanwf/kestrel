@@ -10,6 +10,21 @@ struct SimUniforms {
     var depthSize: SIMD4<UInt32>
 }
 
+struct DotUniforms {
+    var grid: SIMD4<UInt32>
+    var depthSize: SIMD4<Float>
+    var intrinsics: SIMD4<Float>
+    var basis: SIMD4<Float>
+    var range: SIMD4<Float>
+    var view: SIMD4<Float>
+    var trig: SIMD4<Float>
+    var pivot: SIMD4<Float>
+    var palette0: SIMD4<Float>
+    var palette1: SIMD4<Float>
+    var palette2: SIMD4<Float>
+    var palette3: SIMD4<Float>
+}
+
 struct RenderUniforms {
     var view: SIMD4<Float>
     var scene: SIMD4<Float>
@@ -41,19 +56,20 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
     private let queue: MTLCommandQueue
     private let simulation: MTLComputePipelineState
     private let spritePipeline: MTLRenderPipelineState
-    private let outlinePipeline: MTLRenderPipelineState
+    private let dotPipeline: MTLRenderPipelineState
+    private let dustDepthState: MTLDepthStencilState
+    private let dotDepthState: MTLDepthStencilState
     private let particleBuffer: MTLBuffer
-    private let outlineBuffers: [MTLBuffer]
-    private let placeholderDepth: MTLTexture
+    private let placeholderBuffer: MTLBuffer
     private let inflight = DispatchSemaphore(value: 3)
     private let motion = CMMotionManager()
 
-    private var frameNumber = 0
     private var lastTime = CACurrentMediaTime()
     private var clock: Float = 0
     private var lastProjection = 0.0
 
     private var density = NightVisionSettings.density
+    private var style = NightVisionSettings.style
     private var palette = NightVisionSettings.palette
     private var thermal = ProcessInfo.processInfo.thermalState
 
@@ -77,36 +93,41 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
               let simFunction = library.makeFunction(name: "updateParticles"),
               let simulation = try? engine.device.makeComputePipelineState(function: simFunction),
               let spriteVertex = library.makeFunction(name: "particleVertex"),
-              let outlineVertex = library.makeFunction(name: "outlineVertex"),
-              let fragment = library.makeFunction(name: "spriteFragment"),
-              let particleBuffer = engine.device.makeBuffer(length: Self.maxParticles * Self.particleStride, options: .storageModeShared)
+              let spriteFragment = library.makeFunction(name: "spriteFragment"),
+              let dotVertex = library.makeFunction(name: "dotVertex"),
+              let dotFragment = library.makeFunction(name: "dotFragment"),
+              let particleBuffer = engine.device.makeBuffer(length: Self.maxParticles * Self.particleStride, options: .storageModeShared),
+              let placeholder = engine.device.makeBuffer(length: 64, options: .storageModeShared)
         else { return nil }
 
-        func pipeline(_ vertex: MTLFunction) -> MTLRenderPipelineState? {
+        func pipeline(_ vertex: MTLFunction, _ fragment: MTLFunction, premultiplied: Bool) -> MTLRenderPipelineState? {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = vertex
             descriptor.fragmentFunction = fragment
+            descriptor.depthAttachmentPixelFormat = .depth32Float
             let attachment = descriptor.colorAttachments[0]!
             attachment.pixelFormat = view.colorPixelFormat
             attachment.isBlendingEnabled = true
             attachment.rgbBlendOperation = .add
             attachment.alphaBlendOperation = .add
-            attachment.sourceRGBBlendFactor = .one
-            attachment.destinationRGBBlendFactor = .one
+            attachment.sourceRGBBlendFactor = premultiplied ? .one : .sourceAlpha
+            attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
             attachment.sourceAlphaBlendFactor = .one
-            attachment.destinationAlphaBlendFactor = .one
+            attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             return try? engine.device.makeRenderPipelineState(descriptor: descriptor)
         }
-        guard let spritePipeline = pipeline(spriteVertex), let outlinePipeline = pipeline(outlineVertex) else { return nil }
 
-        let outlineLength = NightVisionEngine.outlineCapacity * MemoryLayout<SIMD4<Float>>.stride
-        var outlines: [MTLBuffer] = []
-        for _ in 0..<3 {
-            guard let buffer = engine.device.makeBuffer(length: outlineLength, options: .storageModeShared) else { return nil }
-            outlines.append(buffer)
+        func depthState(_ compare: MTLCompareFunction, write: Bool) -> MTLDepthStencilState? {
+            let descriptor = MTLDepthStencilDescriptor()
+            descriptor.depthCompareFunction = compare
+            descriptor.isDepthWriteEnabled = write
+            return engine.device.makeDepthStencilState(descriptor: descriptor)
         }
-        let placeholderDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: 1, height: 1, mipmapped: false)
-        guard let placeholder = engine.device.makeTexture(descriptor: placeholderDescriptor) else { return nil }
+
+        guard let spritePipeline = pipeline(spriteVertex, spriteFragment, premultiplied: true),
+              let dotPipeline = pipeline(dotVertex, dotFragment, premultiplied: false),
+              let dustDepthState = depthState(.always, write: false),
+              let dotDepthState = depthState(.less, write: true) else { return nil }
 
         memset(particleBuffer.contents(), 0, particleBuffer.length)
         self.engine = engine
@@ -114,14 +135,17 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
         self.queue = queue
         self.simulation = simulation
         self.spritePipeline = spritePipeline
-        self.outlinePipeline = outlinePipeline
+        self.dotPipeline = dotPipeline
+        self.dustDepthState = dustDepthState
+        self.dotDepthState = dotDepthState
         self.particleBuffer = particleBuffer
-        self.outlineBuffers = outlines
-        self.placeholderDepth = placeholder
+        self.placeholderBuffer = placeholder
         super.init()
 
         view.device = engine.device
         view.colorPixelFormat = .bgra8Unorm
+        view.depthStencilPixelFormat = .depth32Float
+        view.clearDepth = 1
         view.framebufferOnly = true
         view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         view.isOpaque = true
@@ -138,6 +162,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.density = NightVisionSettings.density
+            self?.style = NightVisionSettings.style
             self?.palette = NightVisionSettings.palette
         })
         startMotion()
@@ -237,51 +262,28 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
         aspect = size.height > 0 ? Float(size.width / size.height) : 0.5
 
         let sensor = snapshot?.sensor ?? .trueDepth
-        let grid = effectiveDensity.grid
-        let count = min(grid.width * grid.height, Self.maxParticles)
-        if let compute = commands.makeComputeCommandEncoder() {
-            var sim = SimUniforms(
-                grid: SIMD4(UInt32(grid.width), UInt32(grid.height), UInt32(count), snapshot == nil ? 0 : 1),
-                timing: SIMD4(dt, clock, sensor.minRangeMetres, sensor.maxRangeMetres),
-                intrinsics: snapshot?.intrinsics ?? .zero,
-                basis: snapshot?.basis ?? SIMD4(1, 0, 0, 1),
-                depthSize: SIMD4(UInt32(snapshot?.width ?? 1), UInt32(snapshot?.height ?? 1), 0, 0))
-            compute.setComputePipelineState(simulation)
-            compute.setBuffer(particleBuffer, offset: 0, index: 0)
-            compute.setBytes(&sim, length: MemoryLayout<SimUniforms>.stride, index: 1)
-            compute.setTexture(snapshot?.texture ?? placeholderDepth, index: 0)
-            let width = min(256, simulation.maxTotalThreadsPerThreadgroup)
-            compute.dispatchThreads(MTLSize(width: count, height: 1, depth: 1),
-                                    threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
-            compute.endEncoding()
-        }
-
-        let outlineBuffer = outlineBuffers[frameNumber % outlineBuffers.count]
-        let outlineCount = engine.copyOutline(
-            into: outlineBuffer.contents().assumingMemoryBound(to: SIMD4<Float>.self),
-            capacity: NightVisionEngine.outlineCapacity)
-        frameNumber += 1
-
+        let live = snapshot.map { now - $0.arrival < 1.0 } ?? false
+        let usable = live ? snapshot : nil
         let focal = zoom / tan(Self.fieldOfView / 2)
         let stops = palette.stops
-        let sizePoints = 2.4 * pow(280 / Float(grid.width), 0.8)
-        var uniforms = RenderUniforms(
-            view: SIMD4(Float(size.width), Float(size.height), focal, Float(view.contentScaleFactor)),
-            scene: SIMD4(Self.pivotMetres, clock, 1, sizePoints),
-            trig: SIMD4(cos(yaw), sin(yaw), cos(pitch), sin(pitch)),
-            counts: SIMD4(UInt32(count), UInt32(outlineCount), 0, 0),
-            params: SIMD4(sensor.colourRangeMetres.x, sensor.colourRangeMetres.y, 0, 0),
-            palette0: stops[0], palette1: stops[1], palette2: stops[2], palette3: stops[3])
+        let scale = Float(view.contentScaleFactor)
+        let activeStyle = style
+        let grid = effectiveDensity.grid
+        let particleCount = min(grid.width * grid.height, Self.maxParticles)
+
+        if activeStyle == .dust {
+            simulate(commands, snapshot: usable, sensor: sensor, grid: grid, count: particleCount, dt: dt)
+        }
 
         if let encoder = commands.makeRenderCommandEncoder(descriptor: pass) {
-            encoder.setRenderPipelineState(spritePipeline)
-            encoder.setVertexBuffer(particleBuffer, offset: 0, index: 0)
-            encoder.setVertexBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 1)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count * 2)
-            if outlineCount > 0 {
-                encoder.setRenderPipelineState(outlinePipeline)
-                encoder.setVertexBuffer(outlineBuffer, offset: 0, index: 0)
-                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: outlineCount)
+            switch activeStyle {
+            case .clean:
+                if let usable {
+                    drawDots(encoder, snapshot: usable, size: size, focal: focal, stops: stops, scale: scale, now: now)
+                }
+            case .dust:
+                drawDust(encoder, sensor: sensor, grid: grid, count: particleCount, size: size, focal: focal,
+                         stops: stops, scale: scale)
             }
             encoder.endEncoding()
         }
@@ -292,6 +294,70 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             lastProjection = now
             publishProjection(focal: focal)
         }
+    }
+
+    private func simulate(_ commands: MTLCommandBuffer, snapshot: DepthSnapshot?, sensor: DepthSensor,
+                          grid: (width: Int, height: Int), count: Int, dt: Float) {
+        guard let compute = commands.makeComputeCommandEncoder() else { return }
+        var sim = SimUniforms(
+            grid: SIMD4(UInt32(grid.width), UInt32(grid.height), UInt32(count), snapshot == nil ? 0 : 1),
+            timing: SIMD4(dt, clock, sensor.minRangeMetres, sensor.maxRangeMetres),
+            intrinsics: snapshot?.intrinsics ?? .zero,
+            basis: snapshot?.basis ?? SIMD4(1, 0, 0, 1),
+            depthSize: SIMD4(UInt32(snapshot?.width ?? 1), UInt32(snapshot?.height ?? 1),
+                             UInt32(DepthFilter.width), UInt32(DepthFilter.height)))
+        compute.setComputePipelineState(simulation)
+        compute.setBuffer(particleBuffer, offset: 0, index: 0)
+        compute.setBytes(&sim, length: MemoryLayout<SimUniforms>.stride, index: 1)
+        compute.setBuffer(snapshot?.current ?? placeholderBuffer, offset: 0, index: 2)
+        let width = min(256, simulation.maxTotalThreadsPerThreadgroup)
+        compute.dispatchThreads(MTLSize(width: count, height: 1, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
+        compute.endEncoding()
+    }
+
+    private func drawDust(_ encoder: MTLRenderCommandEncoder, sensor: DepthSensor, grid: (width: Int, height: Int),
+                          count: Int, size: CGSize, focal: Float, stops: [SIMD4<Float>], scale: Float) {
+        let sizePoints = 1.3 * pow(280 / Float(grid.width), 0.6)
+        var uniforms = RenderUniforms(
+            view: SIMD4(Float(size.width), Float(size.height), focal, scale),
+            scene: SIMD4(Self.pivotMetres, clock, 0.6, sizePoints),
+            trig: SIMD4(cos(yaw), sin(yaw), cos(pitch), sin(pitch)),
+            counts: SIMD4(UInt32(count), 0, 0, 0),
+            params: SIMD4(sensor.colourRangeMetres.x, sensor.colourRangeMetres.y, 0, 0),
+            palette0: stops[0], palette1: stops[1], palette2: stops[2], palette3: stops[3])
+        encoder.setRenderPipelineState(spritePipeline)
+        encoder.setDepthStencilState(dustDepthState)
+        encoder.setVertexBuffer(particleBuffer, offset: 0, index: 0)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 1)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count * 2)
+    }
+
+    private func drawDots(_ encoder: MTLRenderCommandEncoder, snapshot: DepthSnapshot, size: CGSize, focal: Float,
+                          stops: [SIMD4<Float>], scale: Float, now: Double) {
+        let stride = effectiveDensity.dotStride
+        let columns = (DepthFilter.width + stride - 1) / stride
+        let rows = (DepthFilter.height + stride - 1) / stride
+        let blend = Float(min(1, max(0, (now - snapshot.arrival) / max(snapshot.interval, 0.001))))
+        let spacingPixels = Float(stride) * Float(snapshot.width) / Float(DepthFilter.width) / max(snapshot.intrinsics.x, 1)
+            * focal * Float(size.height) / 2
+        var uniforms = DotUniforms(
+            grid: SIMD4(UInt32(DepthFilter.width), UInt32(DepthFilter.height), UInt32(stride), UInt32(columns)),
+            depthSize: SIMD4(Float(snapshot.width), Float(snapshot.height), blend, spacingPixels / max(scale, 1)),
+            intrinsics: snapshot.intrinsics,
+            basis: snapshot.basis,
+            range: SIMD4(snapshot.sensor.colourRangeMetres.x, snapshot.sensor.colourRangeMetres.y,
+                         snapshot.sensor.minRangeMetres, snapshot.sensor.maxRangeMetres),
+            view: SIMD4(Float(size.width), Float(size.height), focal, scale),
+            trig: SIMD4(cos(yaw), sin(yaw), cos(pitch), sin(pitch)),
+            pivot: SIMD4(Self.pivotMetres, 0, 0, 0),
+            palette0: stops[0], palette1: stops[1], palette2: stops[2], palette3: stops[3])
+        encoder.setRenderPipelineState(dotPipeline)
+        encoder.setDepthStencilState(dotDepthState)
+        encoder.setVertexBuffer(snapshot.current, offset: 0, index: 0)
+        encoder.setVertexBuffer(snapshot.previous ?? snapshot.current, offset: 0, index: 1)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<DotUniforms>.stride, index: 2)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: columns * rows)
     }
 
     private func publishProjection(focal: Float) {
