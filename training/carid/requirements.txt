@@ -1,0 +1,15 @@
+# Eval / training (Windows, CUDA): torch==2.11 cu128 works; export needs torch 2.7 + coremltools on Linux/macOS
+torch>=2.7
+torchvision
+open_clip_torch
+timm
+ultralytics
+ai-edge-litert
+coremltools>=9
+transformers
+sentencepiece
+protobuf
+pandas
+pillow
+requests
+huggingface_hub
