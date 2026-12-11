@@ -149,7 +149,6 @@ final class IntelService: ObservableObject {
     @Published var vehicles: [String: VehicleIntel] = [:]
     @Published private(set) var target: IntelTarget?
     @Published private(set) var callouts: [SceneCallout] = []
-    @Published private(set) var intelStatus = "INTEL // NO KEY"
     /// Plain-words problem with the Gemini connection (`No Gemini API key`, `Gemini limit reached`); nil when all is well.
     @Published private(set) var intelIssue: String? = "No Gemini API key"
     /// `FREE 212/500` on the free tier, empty on the paid tier.
@@ -654,7 +653,7 @@ final class IntelService: ObservableObject {
             switch gemini {
             case .rateLimited(let retryAfter, let daily):
                 quota.rateLimited(model: job.model, retryDelay: retryAfter, daily: daily, now: now)
-                lastError = daily ? nil : "INTEL // RATE LIMITED"
+                lastError = daily ? nil : "Gemini rate limited"
                 retry = !daily
             case .verifyRequired:
                 quota.needsVerification(now: now)
@@ -662,26 +661,26 @@ final class IntelService: ObservableObject {
                 retry = true
             case .server:
                 quota.backOff(model: job.model, now: now)
-                lastError = "INTEL // SERVER ERROR"
+                lastError = "Gemini unavailable"
                 retry = true
             case .offline:
                 netBlockedUntil = now + 3
-                lastError = "INTEL // OFFLINE"
+                lastError = "Offline"
                 retry = true
             case .timeout:
-                lastError = "INTEL // TIMEOUT"
+                lastError = "Gemini unavailable"
                 retry = true
             case .noKey:
-                lastError = "INTEL // NO KEY"
+                lastError = "No Gemini API key"
             case .formatError:
-                lastError = "INTEL // API FORMAT ERROR"
+                lastError = "Gemini request format error"
             case .http where gemini.isBadKey:
-                lastError = "INTEL // BAD KEY"
+                lastError = "Gemini key rejected"
             default:
-                lastError = "INTEL // ERROR"
+                lastError = "Gemini error"
             }
         } else {
-            lastError = "INTEL // ERROR"
+            lastError = "Gemini error"
         }
 
         if retry, job.attempts + 1 < Self.maxAttempts {
@@ -711,42 +710,24 @@ final class IntelService: ObservableObject {
         refreshStatus()
     }
 
-    /// Plain words for a status line that means something is wrong; nil when it does not.
-    static func issue(for status: String) -> String? {
-        switch status {
-        case "INTEL // ONLINE", "INTEL // OFF": return nil
-        case "INTEL // NO KEY": return "No Gemini API key"
-        case "INTEL // OFFLINE": return "Offline"
-        case "INTEL // RATE LIMITED": return "Gemini rate limited"
-        case "INTEL // VERIFY ACCOUNT IN AI STUDIO": return "Verify your account in AI Studio"
-        case "INTEL // BAD KEY": return "Gemini key rejected"
-        case "INTEL // SERVER ERROR", "INTEL // TIMEOUT": return "Gemini unavailable"
-        default: return status.hasPrefix("INTEL // DAILY QUOTA") ? "Gemini limit reached" : "Gemini error"
-        }
-    }
-
     private func refreshStatus() {
         let primary = Settings.geminiModel
-        let status: String
+        let issue: String?
         if !Settings.intelEnabled {
-            status = "INTEL // OFF"
+            issue = nil
         } else if Settings.geminiApiKey.isEmpty {
-            status = "INTEL // NO KEY"
+            issue = "No Gemini API key"
         } else if !online {
-            status = "INTEL // OFFLINE"
+            issue = "Offline"
         } else if quota.verifyRequired {
-            status = "INTEL // VERIFY ACCOUNT IN AI STUDIO"
+            issue = "Verify your account in AI Studio"
         } else if quota.isExhausted(primary) {
-            status = "INTEL // DAILY QUOTA USED \u{2014} RESETS \(quota.resetText)"
-        } else if quota.blockedUntil(primary) > CACurrentMediaTime(), lastError == "INTEL // RATE LIMITED" {
-            status = "INTEL // RATE LIMITED"
-        } else if let lastError {
-            status = lastError
+            issue = "Gemini limit reached, resets at \(quota.resetText)"
+        } else if quota.blockedUntil(primary) > CACurrentMediaTime(), lastError == "Gemini rate limited" {
+            issue = "Gemini rate limited"
         } else {
-            status = "INTEL // ONLINE"
+            issue = lastError
         }
-        if status != intelStatus { intelStatus = status }
-        let issue = Self.issue(for: status)
         if issue != intelIssue { intelIssue = issue }
 
         var models = [primary]

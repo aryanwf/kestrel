@@ -24,7 +24,7 @@ final class Detector {
 
     init(modelName: String = "ObjectDetector") {
         guard let url = Bundle.main.url(forResource: modelName, withExtension: "mlmodelc", subdirectory: "Models") else {
-            loadError = "MODEL MISSING: \(modelName).mlmodelc"
+            loadError = "Detection model missing (\(modelName).mlmodelc)"
             return
         }
         do {
@@ -43,7 +43,7 @@ final class Detector {
             request.imageCropAndScaleOption = .scaleFill
             self.request = request
         } catch {
-            loadError = "MODEL LOAD FAILED: \(error.localizedDescription)"
+            loadError = "Detection model failed to load: \(error.localizedDescription)"
         }
     }
 

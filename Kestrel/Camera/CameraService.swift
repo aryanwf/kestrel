@@ -77,7 +77,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             let raw = note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int
             // Going to the background is handled by stop().
             if raw == AVCaptureSession.InterruptionReason.videoDeviceNotAvailableInBackground.rawValue { return }
-            self?.onError?("CAMERA INTERRUPTED")
+            self?.onError?("Camera interrupted")
         }
         center.addObserver(forName: .AVCaptureSessionInterruptionEnded, object: session, queue: nil) { [weak self] _ in
             self?.sessionQueue.async {
@@ -105,11 +105,11 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 if granted {
                     self?.run()
                 } else {
-                    self?.onError?("CAMERA ACCESS DENIED")
+                    self?.onError?("Camera access denied")
                 }
             }
         default:
-            onError?("CAMERA ACCESS DENIED. ENABLE IT IN SETTINGS.")
+            onError?("Camera access denied. Enable it in Settings.")
         }
     }
 
@@ -151,7 +151,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
         guard let device = AVCaptureDevice.default(lens.deviceType, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device) else {
-            onError?("NO BACK CAMERA AVAILABLE")
+            onError?("No back camera available")
             return false
         }
         currentLens = lens
@@ -161,7 +161,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         session.sessionPreset = .hd1920x1080
         guard session.canAddInput(input) else {
             session.commitConfiguration()
-            onError?("CANNOT ADD CAMERA INPUT")
+            onError?("Cannot add camera input")
             return false
         }
         session.addInput(input)
@@ -171,7 +171,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         output.setSampleBufferDelegate(self, queue: frameQueue)
         guard session.canAddOutput(output) else {
             session.commitConfiguration()
-            onError?("CANNOT ADD VIDEO OUTPUT")
+            onError?("Cannot add video output")
             return false
         }
         session.addOutput(output)
@@ -214,7 +214,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
               let input = try? AVCaptureDeviceInput(device: device) else {
             // Remember the failure so we do not retry on every defaults change.
             currentLens = lens
-            onError?(lens == .ultraWide ? "ULTRA-WIDE CAMERA NOT AVAILABLE" : "WIDE CAMERA NOT AVAILABLE")
+            onError?(lens == .ultraWide ? "Ultra-wide camera not available" : "Wide camera not available")
             return
         }
 
@@ -229,7 +229,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             if let old, session.canAddInput(old) { session.addInput(old) }
             currentLens = lens
             session.commitConfiguration()
-            onError?("CANNOT SWITCH CAMERA LENS")
+            onError?("Cannot switch camera lens")
             return
         }
         session.sessionPreset = .hd1920x1080
@@ -257,7 +257,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     /// Session queue. Reports the format in use, and says so on the HUD when the camera cannot reach the profile's rate.
     private func announceFormat(_ fps: Int) {
         onInfo?("1080P\(fps)")
-        if fps < requestedFPS { onError?("CAMERA: \(requestedFPS) FPS NOT AVAILABLE, USING \(fps)") }
+        if fps < requestedFPS { onError?("\(requestedFPS) fps not available, using \(fps)") }
     }
 
     /// Session queue. The profile changed: move the camera to its frame rate (same lens, usually a new format).
