@@ -37,6 +37,8 @@ enum SettingsKey {
     static let openRouterFallback = "openRouterFallback"
     static let autoUpdateCheck = "autoUpdateCheck"
     static let showUpdateBanner = "showUpdateBanner"
+    static let autoDownloadUpdates = "autoDownloadUpdates"
+    static let updatesWifiOnly = "updatesWifiOnly"
     static let dismissedUpdateBuild = "dismissedUpdateBuild"
 }
 
@@ -160,6 +162,16 @@ enum Settings {
     static var autoUpdateCheck: Bool {
         get { bool(SettingsKey.autoUpdateCheck, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.autoUpdateCheck) }
+    }
+
+    static var autoDownloadUpdates: Bool {
+        get { bool(SettingsKey.autoDownloadUpdates, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.autoDownloadUpdates) }
+    }
+
+    static var updatesWifiOnly: Bool {
+        get { bool(SettingsKey.updatesWifiOnly, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.updatesWifiOnly) }
     }
 
     static var escalationEnabled: Bool {

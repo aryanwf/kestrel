@@ -20,6 +20,8 @@ struct UpdateInfo: Decodable, Equatable {
     let build: Int
     let commit: String
     let notes: String?
+    let sha256: String?
+    let size: Int64?
 }
 
 @MainActor
@@ -33,6 +35,8 @@ final class UpdateChecker: ObservableObject {
     @Published private(set) var updateAvailable: UpdateInfo?
     @Published private(set) var checking = false
     @Published private(set) var checkedOnce = false
+
+    let installer = UpdateInstaller()
 
     private var lastCheck: Date?
 
@@ -58,9 +62,10 @@ final class UpdateChecker: ObservableObject {
               let info = try? JSONDecoder().decode(UpdateInfo.self, from: data) else { return }
         let newer = info.build > BuildInfo.build
         updateAvailable = newer ? info : nil
+        if newer { installer.offer(info) }
     }
 
-    static var runsInsideLiveContainer: Bool { getenv("LC_HOME_PATH") != nil }
+    static var runsInsideLiveContainer: Bool { LiveContainerHost.isGuest }
 
     func install(showSheet: () -> Void) {
         if Self.runsInsideLiveContainer {
@@ -108,52 +113,5 @@ struct UpdateBanner: View {
             .transition(.opacity.combined(with: .move(edge: .top)))
             .updateInstallSheet(isPresented: $showInstallSheet)
         }
-    }
-}
-
-struct UpdateInstallSheet: View {
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Update Kestrel")
-                .font(.title3.weight(.semibold))
-            Text("Close LiveContainer from the app switcher, then open the install link in Safari.")
-                .foregroundColor(.secondary)
-            Button {
-                UIPasteboard.general.string = UpdateChecker.installURL.absoluteString
-                copied = true
-            } label: {
-                Label(copied ? "Copied" : "Copy install link", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            Button {
-                UIApplication.shared.open(UpdateChecker.ipaURL)
-            } label: {
-                Label("Open in Safari", systemImage: "safari")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            Button {
-                UIPasteboard.general.string = UpdateChecker.ipaURL.absoluteString
-                UIApplication.shared.open(UpdateChecker.launcherURL)
-            } label: {
-                Text("Switch to LiveContainer instead")
-                    .frame(maxWidth: .infinity)
-            }
-            Text("There, tap + and paste the copied link.")
-                .font(.footnote)
-                .foregroundColor(.secondary)
-        }
-        .padding(24)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .presentationDetents([.medium])
-    }
-}
-
-extension View {
-    func updateInstallSheet(isPresented: Binding<Bool>) -> some View {
-        sheet(isPresented: isPresented) { UpdateInstallSheet() }
     }
 }
