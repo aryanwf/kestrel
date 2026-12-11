@@ -18,6 +18,7 @@ JOBS = [
     ("yolo26n.pt", "ObjectDetector.mlpackage", 640),
     ("yolo26s.pt", "ObjectDetectorS.mlpackage", 640),
     ("yolo26m.pt", "ObjectDetectorM.mlpackage", 640),
+    ("yolo26l.pt", "ObjectDetectorL.mlpackage", 640),
     (PLATE_URL, "PlateDetector.mlpackage", 416),
 ]
 

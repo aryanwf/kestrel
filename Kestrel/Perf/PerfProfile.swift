@@ -18,8 +18,8 @@ enum PerfProfile: String, CaseIterable {
     var summary: String {
         switch self {
         case .fast: return "1080p60, YOLO26n. Lowest latency and heat; plates every 2nd detection on 3 vehicles."
-        case .balanced: return "1080p45, YOLO26m. Plates on 5 vehicles every detection, always-accurate lock, more ID crops."
-        case .maximum: return "1080p30, YOLO26m on every frame, plates every frame, the most ID crops. Hottest."
+        case .balanced: return "1080p45, YOLO26l. Plates on 5 vehicles every detection, always-accurate lock, more ID crops."
+        case .maximum: return "1080p30, YOLO26l on every frame, plates every frame, the most ID crops. Hottest."
         }
     }
 
@@ -73,7 +73,9 @@ enum PerfProfile: String, CaseIterable {
     func detector(thermal: ProcessInfo.ThermalState) -> DetectorChoice {
         switch self {
         case .fast: return .n
-        case .balanced, .maximum: return thermal.rawValue >= ProcessInfo.ThermalState.critical.rawValue ? .s : .m
+        case .balanced, .maximum:
+            if thermal.rawValue >= ProcessInfo.ThermalState.critical.rawValue { return .s }
+            return thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? .m : .l
         }
     }
 

@@ -233,12 +233,14 @@ enum DetectorChoice: String, CaseIterable {
     case n
     case s
     case m
+    case l
 
     var modelName: String {
         switch self {
         case .n: return "ObjectDetector"
         case .s: return "ObjectDetectorS"
         case .m: return "ObjectDetectorM"
+        case .l: return "ObjectDetectorL"
         }
     }
 

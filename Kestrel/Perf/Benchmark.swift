@@ -177,14 +177,14 @@ final class DetectorBenchmark: ObservableObject {
     }
 
     static func recommend(_ entries: [BenchEntry]) -> (profile: PerfProfile, note: String) {
-        let m = entries.first { $0.model == DetectorChoice.m.rawValue }?.meanMs
-        guard let m else { return (.balanced, "YOLO26M DID NOT RUN") }
+        let m = entries.first { $0.model == DetectorChoice.l.rawValue }?.meanMs
+        guard let m else { return (.balanced, "YOLO26L DID NOT RUN") }
         var notes: [String] = []
         if m > 20 {
-            notes.append(String(format: "YOLO26m %.1f ms is over 20 ms: Balanced would drop to 30 Hz.", m))
+            notes.append(String(format: "YOLO26l %.1f ms is over 20 ms: Balanced would drop to 30 Hz.", m))
             return (.fast, notes.joined(separator: " "))
         }
-        notes.append(String(format: "YOLO26m %.1f ms fits Balanced (limit 20 ms).", m))
+        notes.append(String(format: "YOLO26l %.1f ms fits Balanced (limit 20 ms).", m))
         if m <= 16 { notes.append("Max fits too. Expect heat.") }
         return (.balanced, notes.joined(separator: " "))
     }
