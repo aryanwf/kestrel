@@ -35,6 +35,9 @@ enum SettingsKey {
     static let openRouterApiKey = "openRouterApiKey"
     static let openRouterModel = "openRouterModel"
     static let openRouterFallback = "openRouterFallback"
+    static let autoUpdateCheck = "autoUpdateCheck"
+    static let showUpdateBanner = "showUpdateBanner"
+    static let dismissedUpdateBuild = "dismissedUpdateBuild"
 }
 
 enum APITier: String, CaseIterable {
@@ -152,6 +155,11 @@ enum Settings {
     static var openRouterFallback: Bool {
         get { bool(SettingsKey.openRouterFallback, default: !openRouterApiKey.isEmpty) }
         set { defaults.set(newValue, forKey: SettingsKey.openRouterFallback) }
+    }
+
+    static var autoUpdateCheck: Bool {
+        get { bool(SettingsKey.autoUpdateCheck, default: true) }
+        set { defaults.set(newValue, forKey: SettingsKey.autoUpdateCheck) }
     }
 
     static var escalationEnabled: Bool {
