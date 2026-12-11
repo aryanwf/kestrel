@@ -7,8 +7,16 @@ enum NightVisionKey {
     static let nightVision = "nightVision"
     static let nightDensity = "nightDensity"
     static let nightPalette = "nightPalette"
+    static let nightStyle = "nightStyle"
     static let nightAutoSuggest = "nightAutoSuggest"
     static let failedSensors = "nightVisionFailedSensors"
+}
+
+enum NightStyle: String, CaseIterable {
+    case clean
+    case dust
+
+    var title: String { self == .clean ? "Clean dots" : "Magic dust" }
 }
 
 enum NightDensity: String, CaseIterable {
@@ -23,6 +31,14 @@ enum NightDensity: String, CaseIterable {
         case .low: return (160, 120)
         case .medium: return (230, 172)
         case .high: return (280, 210)
+        }
+    }
+
+    var dotStride: Int {
+        switch self {
+        case .low: return 3
+        case .medium: return 2
+        case .high: return 1
         }
     }
 
@@ -66,6 +82,10 @@ enum NightVisionSettings {
 
     static var density: NightDensity {
         NightDensity(rawValue: defaults.string(forKey: NightVisionKey.nightDensity) ?? "") ?? .medium
+    }
+
+    static var style: NightStyle {
+        NightStyle(rawValue: defaults.string(forKey: NightVisionKey.nightStyle) ?? "") ?? .clean
     }
 
     static var palette: NightPalette {

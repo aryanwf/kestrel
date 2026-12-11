@@ -80,8 +80,12 @@ final class AppModel: ObservableObject {
         camera.onDepth = { [nightVision] frame in
             nightVision.engine?.ingest(frame)
         }
-        camera.onAmbientLight = { [nightVision] value in
-            DispatchQueue.main.async { nightVision.receiveAmbient(value) }
+        camera.onAmbientLight = { [nightVision, pipeline, weak self] value in
+            pipeline.setSceneLight(value)
+            DispatchQueue.main.async {
+                nightVision.receiveAmbient(value)
+                if let status = pipeline.nightStatus { self?.pipelineMode = status }
+            }
         }
         camera.onSource = { [weak self] source in
             DispatchQueue.main.async { self?.applySource(source) }
@@ -115,6 +119,8 @@ final class AppModel: ObservableObject {
         cameraSource = source
         nightVision.apply(source)
         pipeline.setSkipsVehicleJobs(source.position == .front || source.nightVision)
+        pipeline.setNightVision(source.nightVision)
+        if let status = pipeline.nightStatus { pipelineMode = status }
         if positionChanged || rearNightChanged { unlock() }
     }
 

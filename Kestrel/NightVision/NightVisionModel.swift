@@ -78,6 +78,8 @@ final class NightVisionModel: ObservableObject {
     func setProjected(_ projected: [ProjectedCluster]) {
         guard source.nightVision, projected != clusters else { return }
         clusters = projected
+        let closest = projected.map { $0.depth }.min()
+        if nearest != closest { nearest = closest }
     }
 
     func markRendererFailed() {
@@ -93,6 +95,5 @@ final class NightVisionModel: ObservableObject {
     private func receive(_ summary: DepthSummary) {
         guard source.nightVision else { return }
         if validFraction != summary.validFraction { validFraction = summary.validFraction }
-        if nearest != summary.nearest { nearest = summary.nearest }
     }
 }

@@ -31,6 +31,7 @@ struct SpriteOut {
     float4 position [[position]];
     float2 corner;
     float3 colour;
+    float alpha;
 };
 
 float hash11(float n) {
@@ -41,9 +42,13 @@ float3 hash31(float n) {
     return float3(hash11(n), hash11(n + 17.13), hash11(n + 39.77));
 }
 
+float neighbourGap(float other, float sampled) {
+    return other > 0.0 ? other - sampled : 0.0;
+}
+
 kernel void updateParticles(device Particle *particles [[buffer(0)]],
                             constant SimUniforms &u [[buffer(1)]],
-                            texture2d<float, access::read> depthTexture [[texture(0)]],
+                            const device float *filtered [[buffer(2)]],
                             uint id [[thread_position_in_grid]]) {
     if (id >= u.grid.z) return;
     Particle p = particles[id];
@@ -72,25 +77,22 @@ kernel void updateParticles(device Particle *particles [[buffer(0)]],
     float newEdge = 0.0;
     float sampled = 0.0;
     if (u.grid.w != 0) {
-        uint2 size = u.depthSize.xy;
-        uint2 texel = uint2((float(gx) + 0.5) / float(gw) * float(size.x), (float(gy) + 0.5) / float(gh) * float(size.y));
-        texel = min(texel, size - uint2(1));
-        sampled = depthTexture.read(texel).r;
-        valid = isfinite(sampled) && sampled > minRange && sampled < maxRange;
+        uint fw = u.depthSize.z;
+        uint fh = u.depthSize.w;
+        uint fx = min(fw - 1, uint((float(gx) + 0.5) / float(gw) * float(fw)));
+        uint fy = min(fh - 1, uint((float(gy) + 0.5) / float(gh) * float(fh)));
+        sampled = filtered[fy * fw + fx];
+        valid = sampled > minRange && sampled < maxRange;
         if (valid) {
-            int spacing = max(1, int(float(size.x) / float(gw) + 0.5));
-            int2 offsets[4] = { int2(spacing, 0), int2(-spacing, 0), int2(0, spacing), int2(0, -spacing) };
             float gap = 0.0;
-            for (int k = 0; k < 4; k++) {
-                int2 n = int2(texel) + offsets[k];
-                if (n.x < 0 || n.y < 0 || n.x >= int(size.x) || n.y >= int(size.y)) continue;
-                float nd = depthTexture.read(uint2(n)).r;
-                if (isfinite(nd) && nd > minRange && nd < maxRange) gap = max(gap, nd - sampled);
-            }
-            float limit = 0.04 + 0.05 * sampled;
+            if (fx + 1 < fw) gap = max(gap, neighbourGap(filtered[fy * fw + fx + 1], sampled));
+            if (fx > 0) gap = max(gap, neighbourGap(filtered[fy * fw + fx - 1], sampled));
+            if (fy + 1 < fh) gap = max(gap, neighbourGap(filtered[(fy + 1) * fw + fx], sampled));
+            if (fy > 0) gap = max(gap, neighbourGap(filtered[(fy - 1) * fw + fx], sampled));
+            float limit = 0.1 + 0.08 * sampled;
             newEdge = saturate((gap - limit) / limit);
-            float px = float(texel.x) + 0.5;
-            float py = float(texel.y) + 0.5;
+            float px = (float(fx) + 0.5) / float(fw) * float(u.depthSize.x);
+            float py = (float(fy) + 0.5) / float(fh) * float(u.depthSize.y);
             float x = (px - u.intrinsics.z) / u.intrinsics.x * sampled;
             float y = (py - u.intrinsics.w) / u.intrinsics.y * sampled;
             target = float3(u.basis.x * x + u.basis.y * y, u.basis.z * x + u.basis.w * y, sampled);
@@ -158,24 +160,27 @@ kernel void updateParticles(device Particle *particles [[buffer(0)]],
     particles[id].state = float4(missing, edge, depthValue, settle);
 }
 
-float3 orbitPoint(float3 p, constant RenderUniforms &u) {
-    float pivot = u.scene.x;
+float3 orbitPoint(float3 p, float pivot, float4 trig) {
     float3 q = p - float3(0.0, 0.0, pivot);
-    float cy = u.trig.x;
-    float sy = u.trig.y;
-    float cp = u.trig.z;
-    float sp = u.trig.w;
+    float cy = trig.x;
+    float sy = trig.y;
+    float cp = trig.z;
+    float sp = trig.w;
     float3 r = float3(cy * q.x + sy * q.z, q.y, -sy * q.x + cy * q.z);
     r = float3(r.x, cp * r.y - sp * r.z, sp * r.y + cp * r.z);
     return r + float3(0.0, 0.0, pivot);
 }
 
+float3 gradient(float t, float3 a, float3 b, float3 c, float3 d) {
+    float s = saturate(t) * 3.0;
+    if (s < 1.0) return mix(a, b, s);
+    if (s < 2.0) return mix(b, c, s - 1.0);
+    return mix(c, d, s - 2.0);
+}
+
 float3 depthColour(float sampled, constant RenderUniforms &u) {
     float t = saturate((sampled - u.params.x) / (u.params.y - u.params.x));
-    float s = t * 3.0;
-    if (s < 1.0) return mix(u.palette0.xyz, u.palette1.xyz, s);
-    if (s < 2.0) return mix(u.palette1.xyz, u.palette2.xyz, s - 1.0);
-    return mix(u.palette2.xyz, u.palette3.xyz, s - 2.0);
+    return gradient(t, u.palette0.xyz, u.palette1.xyz, u.palette2.xyz, u.palette3.xyz);
 }
 
 SpriteOut hiddenSprite() {
@@ -183,19 +188,21 @@ SpriteOut hiddenSprite() {
     out.position = float4(2.0, 2.0, 2.0, 1.0);
     out.corner = float2(2.0);
     out.colour = float3(0.0);
+    out.alpha = 0.0;
     return out;
 }
 
-SpriteOut makeSprite(float3 world, float2 corner, float sizePoints, float3 colour, constant RenderUniforms &u) {
-    float3 q = orbitPoint(world, u);
+SpriteOut makeSprite(float3 world, float2 corner, float sizePoints, float3 colour, float alpha, constant RenderUniforms &u) {
+    float3 q = orbitPoint(world, u.scene.x, u.trig);
     if (q.z < 0.08) return hiddenSprite();
     float aspect = u.view.x / u.view.y;
-    float sizePixels = clamp(sizePoints * u.view.w * pow(1.5 / q.z, 0.6), 1.2 * u.view.w, 14.0 * u.view.w);
+    float sizePixels = clamp(sizePoints * u.view.w * pow(1.5 / q.z, 0.5), 1.0 * u.view.w, 5.0 * u.view.w);
     SpriteOut out;
     out.position = float4(q.x * u.view.z / aspect, -q.y * u.view.z, 0.5 * q.z, q.z);
     out.position.xy += corner * sizePixels * 2.0 / u.view.xy * q.z;
     out.corner = corner;
     out.colour = colour;
+    out.alpha = alpha;
     return out;
 }
 
@@ -215,35 +222,111 @@ vertex SpriteOut particleVertex(uint vertexID [[vertex_id]],
     float time = u.scene.y;
     if (trail) {
         position -= velocity * 0.06;
-        alpha *= saturate((length(velocity) - 0.12) * 2.5) * 0.55;
+        alpha *= saturate((length(velocity) - 0.12) * 2.5) * 0.4;
     }
     if (alpha < 0.01) return hiddenSprite();
 
     position += 0.0012 * float3(sin(time * 1.7 + seed * 40.0), cos(time * 1.3 + seed * 23.0), sin(time * 2.1 + seed * 11.0));
-    float twinkle = 0.78 + 0.22 * sin(time * (2.0 + seed * 3.0) + seed * 50.0);
+    float twinkle = 0.85 + 0.15 * sin(time * (2.0 + seed * 3.0) + seed * 50.0);
     float spark = pow(max(0.0, sin(time * (0.7 + seed * 1.3) + seed * 91.0)), 40.0) * u.scene.z;
     float3 base = depthColour(p.state.z, u);
-    float intensity = alpha * twinkle * (0.5 + 0.9 * edge);
-    float3 colour = base * intensity + float3(1.0) * spark * alpha * 0.9;
-    float size = u.scene.w * (1.0 + 0.7 * edge + 0.9 * spark);
-    return makeSprite(position, corner, size, colour, u);
-}
-
-vertex SpriteOut outlineVertex(uint vertexID [[vertex_id]],
-                               uint instanceID [[instance_id]],
-                               const device float4 *points [[buffer(0)]],
-                               constant RenderUniforms &u [[buffer(1)]]) {
-    float4 point = points[instanceID];
-    float2 corner = float2((vertexID & 1) != 0 ? 1.0 : -1.0, (vertexID & 2) != 0 ? 1.0 : -1.0);
-    float pulse = 0.75 + 0.25 * sin(u.scene.y * 2.4 + point.w * 25.0);
-    float3 colour = mix(depthColour(point.z, u), float3(1.0), 0.55) * pulse * 1.15;
-    return makeSprite(point.xyz, corner, u.scene.w * 1.9, colour, u);
+    float3 colour = min(mix(base, float3(1.0), saturate(spark * 0.35 + edge * 0.15)) * twinkle, float3(0.9));
+    float size = u.scene.w * (1.0 + 0.3 * edge + 0.3 * spark);
+    return makeSprite(position, corner, size, colour, alpha * (0.55 + 0.3 * edge), u);
 }
 
 fragment float4 spriteFragment(SpriteOut in [[stage_in]]) {
     float r2 = dot(in.corner, in.corner);
     if (r2 > 1.0) discard_fragment();
-    float glow = exp(-r2 * 3.5);
-    float core = exp(-r2 * 14.0);
-    return float4(in.colour * (glow * 0.7 + core * 0.6), 1.0);
+    float coverage = (exp(-r2 * 3.5) * 0.45 + exp(-r2 * 14.0) * 0.45) * in.alpha;
+    return float4(in.colour * coverage, coverage);
+}
+
+struct DotUniforms {
+    uint4 grid;
+    float4 depthSize;
+    float4 intrinsics;
+    float4 basis;
+    float4 range;
+    float4 view;
+    float4 trig;
+    float4 pivot;
+    float4 palette0;
+    float4 palette1;
+    float4 palette2;
+    float4 palette3;
+};
+
+struct DotOut {
+    float4 position [[position]];
+    float2 corner;
+    float3 colour;
+    float alpha;
+};
+
+DotOut hiddenDot() {
+    DotOut out;
+    out.position = float4(2.0, 2.0, 2.0, 1.0);
+    out.corner = float2(2.0);
+    out.colour = float3(0.0);
+    out.alpha = 0.0;
+    return out;
+}
+
+vertex DotOut dotVertex(uint vertexID [[vertex_id]],
+                        uint instanceID [[instance_id]],
+                        const device float *current [[buffer(0)]],
+                        const device float *previous [[buffer(1)]],
+                        constant DotUniforms &u [[buffer(2)]]) {
+    uint stride = u.grid.z;
+    uint columns = u.grid.w;
+    uint gx = min((instanceID % columns) * stride + stride / 2, u.grid.x - 1);
+    uint gy = min((instanceID / columns) * stride + stride / 2, u.grid.y - 1);
+    uint index = gy * u.grid.x + gx;
+    float depth = current[index];
+    if (depth <= 0.0) return hiddenDot();
+    float before = previous[index];
+    if (before > 0.0 && abs(before - depth) < 0.04 + 0.05 * depth) depth = mix(before, depth, u.depthSize.z);
+
+    float gap = 0.0;
+    if (gx + stride < u.grid.x) gap = max(gap, neighbourGap(current[index + stride], depth));
+    if (gx >= stride) gap = max(gap, neighbourGap(current[index - stride], depth));
+    if (gy + stride < u.grid.y) gap = max(gap, neighbourGap(current[index + stride * u.grid.x], depth));
+    if (gy >= stride) gap = max(gap, neighbourGap(current[index - stride * u.grid.x], depth));
+    float limit = 0.12 + 0.08 * depth;
+    float edge = saturate((gap - limit) / limit);
+
+    float px = (float(gx) + 0.5) / float(u.grid.x) * u.depthSize.x;
+    float py = (float(gy) + 0.5) / float(u.grid.y) * u.depthSize.y;
+    float x = (px - u.intrinsics.z) / u.intrinsics.x * depth;
+    float y = (py - u.intrinsics.w) / u.intrinsics.y * depth;
+    float3 world = float3(u.basis.x * x + u.basis.y * y, u.basis.z * x + u.basis.w * y, depth);
+    float3 q = orbitPoint(world, u.pivot.x, u.trig);
+    if (q.z < 0.08) return hiddenDot();
+
+    float t = saturate((depth - u.range.x) / (u.range.y - u.range.x));
+    float eased = t * t * (3.0 - 2.0 * t);
+    float3 colour = gradient(eased, u.palette0.xyz, u.palette1.xyz, u.palette2.xyz, u.palette3.xyz) * 0.92;
+    colour = mix(colour, float3(1.0), 0.22 * edge);
+    float alpha = mix(1.0, 0.3, smoothstep(0.35, 1.0, t));
+
+    float points = max(1.5, min(mix(3.6, 1.6, eased), u.depthSize.w * 1.3)) * (1.0 + 0.15 * edge);
+    float radius = points * u.view.w * 0.5;
+    float aspect = u.view.x / u.view.y;
+    float2 corner = float2((vertexID & 1) != 0 ? 1.0 : -1.0, (vertexID & 2) != 0 ? 1.0 : -1.0);
+    DotOut out;
+    out.position = float4(q.x * u.view.z / aspect, -q.y * u.view.z, q.z * q.z * 0.1, q.z);
+    out.position.xy += corner * radius * 2.0 / u.view.xy * q.z;
+    out.corner = corner;
+    out.colour = colour;
+    out.alpha = alpha;
+    return out;
+}
+
+fragment float4 dotFragment(DotOut in [[stage_in]]) {
+    float r = length(in.corner);
+    if (r > 1.0) discard_fragment();
+    float alpha = in.alpha * (1.0 - smoothstep(0.6, 1.0, r));
+    if (alpha < 0.2) discard_fragment();
+    return float4(in.colour, alpha);
 }
