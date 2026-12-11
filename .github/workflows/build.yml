@@ -186,10 +186,12 @@ jobs:
           }
           SUBJECT=$(printf '%s' "$HEAD_MESSAGE" | head -n 1)
           TITLE="Kestrel $VERSION"
+          SHA256=$(sha256sum Kestrel.ipa | cut -d' ' -f1)
+          SIZE=$(stat -c%s Kestrel.ipa)
           jq -n --argjson build "$RUN_NUMBER" --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg ipa "https://github.com/$GITHUB_REPOSITORY/releases/download/latest/Kestrel.ipa" \
-            --arg notes "$SUBJECT" \
-            '{version: $version, build: $build, commit: $commit, date: $date, ipa: $ipa, notes: $notes}' > version.json
+            --arg notes "$SUBJECT" --arg sha256 "$SHA256" --argjson size "$SIZE" \
+            '{version: $version, build: $build, commit: $commit, date: $date, ipa: $ipa, notes: $notes, sha256: $sha256, size: $size}' > version.json
           cat version.json
           tag_version() {
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" \

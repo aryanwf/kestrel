@@ -10,11 +10,17 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
     TARGETED_DEVICE_FAMILY: "1"
+packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    from: 0.9.21
 targets:
   Kestrel:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
+    dependencies:
+      - package: ZIPFoundation
     sources:
       - path: Kestrel
         excludes:

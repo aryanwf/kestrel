@@ -44,6 +44,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.ignoreTiny) private var ignoreTiny = true
     @AppStorage(SettingsKey.autoUpdateCheck) private var autoUpdateCheck = true
     @AppStorage(SettingsKey.showUpdateBanner) private var showUpdateBanner = true
+    @AppStorage(SettingsKey.autoDownloadUpdates) private var autoDownloadUpdates = true
+    @AppStorage(SettingsKey.updatesWifiOnly) private var updatesWifiOnly = true
     @EnvironmentObject private var updater: UpdateChecker
     @State private var showInstallSheet = false
 
@@ -321,6 +323,12 @@ struct SettingsView: View {
             LabeledContent("Depth sensors", value: NightVisionSupport.detectedDescription)
             Toggle("Check for updates automatically", isOn: $autoUpdateCheck)
             Toggle("Show update banner", isOn: $showUpdateBanner)
+            if updater.installer.support.isAvailable {
+                Toggle("Download updates automatically", isOn: $autoDownloadUpdates)
+                if autoDownloadUpdates {
+                    Toggle("Only on Wi-Fi", isOn: $updatesWifiOnly)
+                }
+            }
             Button(updater.checking ? "Checking…" : "Check for updates") {
                 Task { await updater.check() }
             }
