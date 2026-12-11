@@ -609,9 +609,21 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                                           matrix.columns.2.x * scaleX, matrix.columns.2.y * scaleY)
             }
         }
-        let quarterTurns = ((Int((MotionService.shared.captureAngle / 90).rounded()) % 4) + 4) % 4
-        onDepth?(DepthFrame(buffer: map, intrinsics: intrinsics, quarterTurns: quarterTurns,
-                            mirrored: currentPosition == .front, sensor: DepthSensor(position: currentPosition),
-                            time: time))
+        onDepth?(DepthFrame(buffer: map, intrinsics: intrinsics, orientation: depthOrientation(),
+                            sensor: DepthSensor(position: currentPosition), time: time))
+    }
+
+    private func depthOrientation() -> DepthOrientation {
+        let wanted = MotionService.shared.captureAngle
+        var angle = wanted
+        if let connection = output.connection(with: .video) {
+            let target = CGFloat(wanted)
+            if connection.videoRotationAngle != target, connection.isVideoRotationAngleSupported(target) {
+                connection.videoRotationAngle = target
+            }
+            angle = Double(connection.videoRotationAngle)
+        }
+        let mirrored = currentPosition == .front && NightVisionSettings.mirrorFront
+        return DepthOrientation(rotationAngle: angle, mirrored: mirrored)
     }
 }

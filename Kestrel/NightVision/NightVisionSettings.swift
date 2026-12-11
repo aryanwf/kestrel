@@ -8,6 +8,7 @@ enum NightVisionKey {
     static let nightDensity = "nightDensity"
     static let nightPalette = "nightPalette"
     static let nightStyle = "nightStyle"
+    static let nightMirrorFront = "nightMirrorFront"
     static let nightAutoSuggest = "nightAutoSuggest"
     static let failedSensors = "nightVisionFailedSensors"
 }
@@ -82,6 +83,10 @@ enum NightVisionSettings {
 
     static var density: NightDensity {
         NightDensity(rawValue: defaults.string(forKey: NightVisionKey.nightDensity) ?? "") ?? .medium
+    }
+
+    static var mirrorFront: Bool {
+        defaults.object(forKey: NightVisionKey.nightMirrorFront) == nil ? true : defaults.bool(forKey: NightVisionKey.nightMirrorFront)
     }
 
     static var style: NightStyle {
@@ -173,25 +178,11 @@ enum NightVisionSupport {
 struct DepthFrame {
     let buffer: CVPixelBuffer
     let intrinsics: SIMD4<Float>
-    let quarterTurns: Int
-    let mirrored: Bool
+    let orientation: DepthOrientation
     let sensor: DepthSensor
     let time: Double
 
-    var basis: SIMD4<Float> {
-        var m: SIMD4<Float>
-        switch quarterTurns {
-        case 1: m = SIMD4(0, -1, 1, 0)
-        case 2: m = SIMD4(-1, 0, 0, -1)
-        case 3: m = SIMD4(0, 1, -1, 0)
-        default: m = SIMD4(1, 0, 0, 1)
-        }
-        if mirrored {
-            m.x = -m.x
-            m.y = -m.y
-        }
-        return m
-    }
+    var basis: SIMD4<Float> { orientation.basis }
 }
 
 enum AmbientLight {

@@ -41,6 +41,7 @@ struct ProjectedCluster: Equatable, Identifiable {
     var id: Int
     var rect: CGRect
     var depth: Float
+    var imageRect: CGRect
 }
 
 final class NightVisionRenderer: NSObject, MTKViewDelegate {
@@ -220,9 +221,9 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             return
         }
         attitude.multiply(byInverseOf: reference)
-        var horizontal = Float(attitude.roll)
-        var vertical = Float(attitude.pitch)
-        if quarterTurns % 2 == 0 { swap(&horizontal, &vertical) }
+        let tilt = DepthOrientation.tilt(roll: Float(attitude.roll), pitch: Float(attitude.pitch), quarterTurns: quarterTurns)
+        let horizontal = tilt.x
+        let vertical = tilt.y
         if abs(horizontal) > 0.8 || abs(vertical) > 0.8 {
             motionReference = nil
             motionBaseline = .zero
@@ -257,7 +258,12 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
         yaw += (userYaw + parallaxYaw - yaw) * blend
         pitch += (userPitch + parallaxPitch - pitch) * blend
         zoom += (userZoom - zoom) * blend
-        quarterTurns = ((Int((MotionService.shared.captureAngle / 90).rounded()) % 4) + 4) % 4
+        let turns = DepthOrientation(rotationAngle: MotionService.shared.captureAngle, mirrored: false).quarterTurns
+        if turns != quarterTurns {
+            quarterTurns = turns
+            motionReference = nil
+            motionBaseline = .zero
+        }
         let size = view.drawableSize
         aspect = size.height > 0 ? Float(size.width / size.height) : 0.5
 
@@ -369,7 +375,10 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
                   let high = project(SIMD3(cluster.bounds.z, cluster.bounds.w, z), focal: focal) else { continue }
             let rect = CGRect(x: min(low.x, high.x), y: min(low.y, high.y),
                               width: abs(high.x - low.x), height: abs(high.y - low.y))
-            projected.append(ProjectedCluster(id: cluster.id, rect: rect, depth: z))
+            let image = cluster.imageRect
+            projected.append(ProjectedCluster(id: cluster.id, rect: rect, depth: z,
+                                              imageRect: CGRect(x: CGFloat(image.x), y: CGFloat(image.y),
+                                                                width: CGFloat(image.z - image.x), height: CGFloat(image.w - image.y))))
         }
         DispatchQueue.main.async { onProjected(projected) }
     }

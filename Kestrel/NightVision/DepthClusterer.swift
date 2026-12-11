@@ -6,6 +6,7 @@ struct DepthCluster: Equatable {
     var bounds: SIMD4<Float>
     var depth: Float
     var area: Int
+    var imageRect: SIMD4<Float>
 }
 
 struct DepthAnalysis {
@@ -36,11 +37,13 @@ final class DepthClusterer {
         var area: Int
         var depth: Float
         var bounds: SIMD4<Float>
+        var imageRect: SIMD4<Float>
     }
 
     private struct ClusterTrack {
         var id: Int
         var bounds: SIMD4<Float>
+        var imageRect: SIMD4<Float>
         var depth: Float
         var area: Int
         var firstSeen: Double
@@ -115,7 +118,8 @@ final class DepthClusterer {
 
         var reported: [DepthCluster] = []
         for track in tracks where isReported(track, now: now) {
-            reported.append(DepthCluster(id: track.id, bounds: track.bounds, depth: track.depth, area: track.area))
+            reported.append(DepthCluster(id: track.id, bounds: track.bounds, depth: track.depth, area: track.area,
+                                        imageRect: track.imageRect))
         }
         reported.sort { $0.depth < $1.depth }
         if reported.count > Self.maximumReported { reported.removeLast(reported.count - Self.maximumReported) }
@@ -286,7 +290,10 @@ final class DepthClusterer {
             guard candidates.count < Self.maximumCandidates * 3 else { continue }
             let bounds = displayBounds(minX: minX, minY: minY, maxX: maxX, maxY: maxY, depth: nearDepth,
                                        frame: frame, width: width, height: height)
-            candidates.append(Candidate(area: area, depth: nearDepth, bounds: bounds))
+            let sensorRect = SIMD4(Float(minX) / Float(columns), Float(minY) / Float(rows),
+                                   Float(maxX + 1) / Float(columns), Float(maxY + 1) / Float(rows))
+            candidates.append(Candidate(area: area, depth: nearDepth, bounds: bounds,
+                                        imageRect: frame.orientation.mapNormalisedRect(sensorRect)))
         }
         candidates.sort { $0.area > $1.area }
         if candidates.count > Self.maximumCandidates { candidates.removeLast(candidates.count - Self.maximumCandidates) }
@@ -348,14 +355,15 @@ final class DepthClusterer {
             }
             if best >= 0 {
                 tracks[best].bounds += (candidate.bounds - tracks[best].bounds) * 0.4
+                tracks[best].imageRect += (candidate.imageRect - tracks[best].imageRect) * 0.4
                 tracks[best].depth += (candidate.depth - tracks[best].depth) * 0.35
                 tracks[best].area = candidate.area
                 tracks[best].lastSeen = now
                 tracks[best].hits += 1
                 tracks[best].matched = true
             } else if tracks.count < Self.maximumTracks {
-                tracks.append(ClusterTrack(id: nextID, bounds: candidate.bounds, depth: candidate.depth, area: candidate.area,
-                                           firstSeen: now, lastSeen: now, hits: 1, matched: true))
+                tracks.append(ClusterTrack(id: nextID, bounds: candidate.bounds, imageRect: candidate.imageRect,
+                                           depth: candidate.depth, area: candidate.area, firstSeen: now, lastSeen: now, hits: 1, matched: true))
                 nextID += 1
             }
         }
