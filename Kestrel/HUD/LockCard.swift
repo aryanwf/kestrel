@@ -1,12 +1,11 @@
 import SwiftUI
 import QuartzCore
 
-/// What the lock card says about the locked object.
 struct LockSummary {
     var name = "Object"
-    /// `2018–24 · Silver · 12 m · 0:14`
+
     var detail = ""
-    /// `Searching…` or `Lost`; nil while the lock is healthy.
+
     var state: String?
     var crop: CGImage?
 
@@ -46,12 +45,10 @@ struct LockSummary {
     }
 }
 
-/// Small card for the locked object: thumbnail, name, a short detail line and a close button.
-/// Reads `model` without observing it and refreshes at 15 Hz.
 struct LockCard: View {
     let model: AppModel
     @ObservedObject var intel: IntelService
-    /// Only used to show and hide the card; the live values come from `model.pipeline.targetLock`.
+
     var lock: TargetLockState?
 
     var body: some View {

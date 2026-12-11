@@ -7,10 +7,8 @@ import os
 
 let carLog = Logger(subsystem: "app.kestrel", category: "carid")
 
-// MARK: - Core ML helpers
-
 extension MLMultiArray {
-    /// All values as Float, whatever the storage type.
+
     func floatValues() -> [Float] {
         let n = count
         var out = [Float](repeating: 0, count: n)
@@ -38,7 +36,7 @@ extension MLMultiArray {
 }
 
 enum CarMath {
-    /// log_softmax over `x`; the `excluding` index is left out (set to -infinity).
+
     static func logSoftmax(_ x: [Float], excluding: Int? = nil) -> [Float] {
         var peak = -Float.infinity
         for (i, v) in x.enumerated() where i != excluding && v > peak { peak = v }
@@ -56,7 +54,6 @@ enum CarMath {
         return Array(order.prefix(k))
     }
 
-    /// Mean of equally long vectors (vectors of another length are skipped).
     static func mean(_ vectors: [[Float]]) -> [Float]? {
         guard let first = vectors.first else { return nil }
         let same = vectors.filter { $0.count == first.count }
@@ -68,7 +65,6 @@ enum CarMath {
     }
 }
 
-/// Runs one image through a Vision-wrapped Core ML model (`scaleFill`) and returns its multi-array output.
 func runScores(_ model: VNCoreMLModel, outputName: String?, image: CGImage) -> [Float]? {
     let request = VNCoreMLRequest(model: model)
     request.imageCropAndScaleOption = .scaleFill
@@ -79,7 +75,6 @@ func runScores(_ model: VNCoreMLModel, outputName: String?, image: CGImage) -> [
     return match?.featureValue.multiArrayValue?.floatValues()
 }
 
-/// Looks at the compiled model: the first image input and the output to read. Logs anything unexpected.
 func inspect(_ ml: MLModel, name: String, wantedOutput: String) -> (ok: Bool, output: String?) {
     let description = ml.modelDescription
     let inputs = description.inputDescriptionsByName
@@ -101,9 +96,6 @@ func inspect(_ ml: MLModel, name: String, wantedOutput: String) -> (ok: Bool, ou
     return (output != nil, output)
 }
 
-// MARK: - Reranker
-
-/// Parameters of the fusion policy, read from `CarReranker.labels.json`.
 struct CarFusionParams {
     var weight: Float = 0.25
     var topK = 5
@@ -112,9 +104,6 @@ struct CarFusionParams {
     var backgroundIndex = 896
 }
 
-/// Runs `Models/CarReranker.mlmodelc` (MobileCLIP2-S3 image encoder, baked text embeddings and adapter) when it is in
-/// the app bundle; does nothing otherwise. Input `image` 256x256 (scale handled by the model), output `scores`
-/// [1, 1652] (not probabilities).
 final class CarRerankerService {
     static let shared = CarRerankerService()
     static let modelName = "CarReranker"
@@ -159,7 +148,6 @@ final class CarRerankerService {
         if let v = number("background_index") { params.backgroundIndex = Int(v) }
     }
 
-    /// log_softmax of the scores with the background class removed. Nil when the model is not usable.
     func logScores(_ image: CGImage) -> [Float]? {
         guard isAvailable, let model else { return nil }
         let start = CACurrentMediaTime()
@@ -173,12 +161,8 @@ final class CarRerankerService {
     }
 }
 
-// MARK: - Fusion
-
 enum CarFusion {
-    /// `logA`: log_softmax of the classifier logits per crop, `logS`: reranker `logScores` per crop. Either may be empty.
-    /// Candidates are the top-k of each model (background excluded); both present: f = s + weight * a for classifier
-    /// labels, f = s - margin for the extra labels. Probabilities are a softmax over the candidate f values.
+
     static func fuse(logA: [[Float]], logS: [[Float]], labels: [String], params p: CarFusionParams, top n: Int = 8) -> [ClassifierPrediction] {
         let a = logA.isEmpty ? nil : CarMath.mean(logA)
         let s = logS.isEmpty ? nil : CarMath.mean(logS)
@@ -215,9 +199,6 @@ enum CarFusion {
     }
 }
 
-// MARK: - Debug readout
-
-/// Latest on-device result and timings for the tracker debug footer.
 final class CarIDDebug {
     static let shared = CarIDDebug()
     private let lock = NSLock()

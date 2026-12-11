@@ -1,7 +1,3 @@
-"""Merge AutoVision's labels with taxonomy_extra into one list (AutoVision first, same order).
-
-Writes OUT/taxonomy.json: {"labels": [...], "autovision_count": N, "entries": [{make, model, generation, years, aliases, make_aliases}]}
-"""
 import json
 import re
 
@@ -11,17 +7,13 @@ from taxonomy_extra import EXTRA, LATE, MAKE_ALIASES
 norm = lambda s: re.sub(r"[^a-z0-9]", "", str(s).lower())
 slug = common._slug
 
-
 def span(a, b):
     return (a, b)
 
-
 def overlap(a, b):
-    """Intersection over union of two inclusive year ranges."""
     lo, hi = max(a[0], b[0]), min(a[1], b[1]) + 1
     union = max(a[1], b[1]) - min(a[0], b[0]) + 1
     return max(0, hi - lo) / max(1, union)
-
 
 def main():
     av = common.load_av_classes()
@@ -32,7 +24,7 @@ def main():
         entries.append(dict(make=d["make"], model=d["model"], generation=d["generation"], years=d["years"],
                             year_start=c.get("year_start"), year_end=c.get("year_end"), aliases=[], make_aliases=[d["make"]],
                             source="autovision", background=common.is_background(c)))
-    # Alias map for makes already in AutoVision under another spelling
+
     av_make = {}
     for c in av:
         if not common.is_background(c):
@@ -76,9 +68,5 @@ def main():
     for d in dropped:
         print("  dup:", d[0], "~", d[1])
 
-
 if __name__ == "__main__":
     main()
-
-
-

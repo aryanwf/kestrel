@@ -1,8 +1,3 @@
-"""Check the exportable Reranker module (reparameterised, static attention, baked head) against the original open_clip model.
-
-coremltools cannot run predictions on Windows/Linux, so the exported graph is verified through its traced PyTorch twin
-plus an FP16 simulation (the Core ML package computes in FP16).
-"""
 import json
 
 import numpy as np

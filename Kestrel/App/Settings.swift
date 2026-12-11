@@ -1,7 +1,5 @@
 import Foundation
 
-/// UserDefaults keys. Use these with `@AppStorage`, except `geminiApiKey`, which lives in the Keychain
-/// (use `Settings.geminiApiKey`; the name is also the Keychain account).
 enum SettingsKey {
     static let geminiApiKey = "geminiApiKey"
     static let geminiModel = "geminiModel"
@@ -10,7 +8,7 @@ enum SettingsKey {
     static let sceneCalloutsEnabled = "sceneCalloutsEnabled"
     static let showPlates = "showPlates"
     static let maskPlates = "maskPlates"
-    /// Old keys, only removed by `Settings.migrateIfNeeded`.
+
     static let detectorModel = "detectorModel"
     static let balancedUsesM = "balancedUsesM"
     static let perfMigration = "perfMigration"
@@ -44,7 +42,6 @@ enum APITier: String, CaseIterable {
     case paid
 }
 
-/// Requests per minute, requests per day and tokens per minute for one model. 0 means "not entered".
 struct ModelLimits: Codable, Equatable {
     var rpm = 0
     var rpd = 0
@@ -53,9 +50,9 @@ struct ModelLimits: Codable, Equatable {
 
 struct WatchItem: Codable, Identifiable, Equatable {
     var id = UUID()
-    /// Free text, for example "silver C6 Corvette".
+
     var description: String
-    /// Optional short name for the lock card, for example "Probablyroadlegal".
+
     var label: String = ""
 }
 
@@ -65,7 +62,6 @@ enum Settings {
     static let defaultEscalationModel = "gemini-3.8-flash"
     static let escalationModels = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-3.6-flash"]
 
-    /// Models that only work with a paid key.
     static let paidOnlyModels: Set<String> = ["gemini-4-neon"]
 
     static func modelLabel(_ model: String) -> String {
@@ -81,7 +77,6 @@ enum Settings {
     private static let keyLock = NSLock()
     private static var cachedKey: String?
 
-    /// Stored in the Keychain. Any old UserDefaults value is migrated on first read, then deleted.
     static var geminiApiKey: String {
         get {
             keyLock.lock()
@@ -116,7 +111,6 @@ enum Settings {
         }
         set { defaults.set(newValue, forKey: SettingsKey.geminiModel) }
     }
-
 
     static let defaultOpenRouterModel = "nvidia/nemotron-3.5-super-vl:free"
 
@@ -160,7 +154,6 @@ enum Settings {
         set { defaults.set(newValue, forKey: SettingsKey.openRouterFallback) }
     }
 
-    /// Unsure, locked and watchlist vehicles are asked again with this stronger model.
     static var escalationEnabled: Bool {
         get { bool(SettingsKey.escalationEnabled, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.escalationEnabled) }
@@ -189,14 +182,11 @@ enum Settings {
         set { defaults.set(newValue, forKey: SettingsKey.showPlates) }
     }
 
-    /// Black out plates on the HUD plate box and vehicle crops. Off by default.
     static var maskPlates: Bool {
         get { bool(SettingsKey.maskPlates, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.maskPlates) }
     }
 
-    /// FAST, BALANCED (default, YOLO26m) or MAX. The old detector setting (n / s) is ignored: it was mostly the
-    /// untouched default, so everyone starts on BALANCED.
     static var perfProfile: PerfProfile {
         get {
             if let raw = defaults.string(forKey: SettingsKey.perfProfile), let value = PerfProfile(rawValue: raw) { return value }
@@ -205,10 +195,8 @@ enum Settings {
         set { defaults.set(newValue.rawValue, forKey: SettingsKey.perfProfile) }
     }
 
-    /// Runs once at launch. Version 2 (YOLO26m by default) resets a profile that an earlier build derived from the old
-    /// detector setting; picks made after this change are kept.
     static func migrateIfNeeded() {
-        // Version 1 of the plain HUD: metric units and no scene callouts, once. Anything changed later is kept.
+
         if defaults.integer(forKey: SettingsKey.hudMigration) < 1 {
             defaults.set("metric", forKey: SettingsKey.units)
             defaults.set(false, forKey: SettingsKey.sceneCalloutsEnabled)
@@ -222,55 +210,46 @@ enum Settings {
         defaults.set(2, forKey: SettingsKey.perfMigration)
     }
 
-    /// Show the per-stage timing line in the debug text.
     static var perfDebug: Bool {
         get { bool(SettingsKey.perfDebug, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.perfDebug) }
     }
 
-    /// "metric" (default) or "imperial".
     static var units: String {
         get { defaults.string(forKey: SettingsKey.units) ?? "metric" }
         set { defaults.set(newValue, forKey: SettingsKey.units) }
     }
 
-    /// "wide" or "ultraWide".
     static var cameraLens: String {
         get { defaults.string(forKey: SettingsKey.cameraLens) ?? "wide" }
         set { defaults.set(newValue, forKey: SettingsKey.cameraLens) }
     }
 
-    /// Hide the settings and record buttons while recording.
     static var cleanRecording: Bool {
         get { bool(SettingsKey.cleanRecording, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.cleanRecording) }
     }
 
-    /// Record microphone audio with the screen. Off by default.
     static var recordMic: Bool {
         get { bool(SettingsKey.recordMic, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.recordMic) }
     }
 
-    /// Identify the car the phone is sitting in from interior clues (Gemini).
     static var hostVehicleMode: Bool {
         get { bool(SettingsKey.hostVehicleMode, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.hostVehicleMode) }
     }
 
-    /// Show tentative / lost tracks, raw detections and the camera-motion readout.
     static var trackerDebug: Bool {
         get { bool(SettingsKey.trackerDebug, default: false) }
         set { defaults.set(newValue, forKey: SettingsKey.trackerDebug) }
     }
 
-    /// Cap the exposure time while driving in good light, to reduce motion blur.
     static var motionShutter: Bool {
         get { bool(SettingsKey.motionShutter, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.motionShutter) }
     }
 
-    /// Strict display: only show objects and IDs the app is confident about. Off shows everything the tracker keeps.
     static var strictDisplay: Bool {
         get { bool(SettingsKey.strictDisplay, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.strictDisplay) }
@@ -279,7 +258,6 @@ enum Settings {
     static let defaultDisplayThreshold = 0.60
     static let defaultVehicleIDThreshold = 0.75
 
-    /// Smoothed track confidence needed to show a box (0.30...0.90).
     static var displayThreshold: Double {
         get {
             guard defaults.object(forKey: SettingsKey.displayThreshold) != nil else { return defaultDisplayThreshold }
@@ -288,7 +266,6 @@ enum Settings {
         set { defaults.set(newValue, forKey: SettingsKey.displayThreshold) }
     }
 
-    /// Fused vehicle ID confidence needed to show a make and model (0.50...0.95).
     static var vehicleIDThreshold: Double {
         get {
             guard defaults.object(forKey: SettingsKey.vehicleIDThreshold) != nil else { return defaultVehicleIDThreshold }
@@ -297,26 +274,22 @@ enum Settings {
         set { defaults.set(newValue, forKey: SettingsKey.vehicleIDThreshold) }
     }
 
-    /// Strict display hides very small (far away) boxes.
     static var ignoreTiny: Bool {
         get { bool(SettingsKey.ignoreTiny, default: true) }
         set { defaults.set(newValue, forKey: SettingsKey.ignoreTiny) }
     }
 
-    /// FREE (default) or PAID. Decides the rate limiting and which features are throttled.
     static var apiTier: APITier {
         get { APITier(rawValue: defaults.string(forKey: SettingsKey.apiTier) ?? "") ?? .free }
         set { defaults.set(newValue.rawValue, forKey: SettingsKey.apiTier) }
     }
 
-    /// Conservative free-tier numbers used until the real ones are entered from the AI Studio rate-limit page.
     static func defaultLimits(for model: String) -> ModelLimits {
         if QuotaManager.isOpenRouter(model) { return ModelLimits(rpm: 20, rpd: 50, tpm: 0) }
         if GeminiClient.isLite(model) { return ModelLimits(rpm: 10, rpd: 500, tpm: 0) }
         return ModelLimits(rpm: 5, rpd: 100, tpm: 0)
     }
 
-    /// Limits typed in by the user (0 where blank).
     static func enteredLimits(for model: String) -> ModelLimits {
         decodeLimits(defaults.string(forKey: SettingsKey.quotaLimits) ?? "")[model] ?? ModelLimits()
     }
@@ -329,7 +302,6 @@ enum Settings {
         }
     }
 
-    /// Entered limits, with the defaults filling any blank field. TPM stays 0 (not enforced) when blank.
     static func limits(for model: String) -> ModelLimits {
         let entered = enteredLimits(for: model)
         let fallback = defaultLimits(for: model)
@@ -346,7 +318,6 @@ enum Settings {
         return all
     }
 
-    /// The escalation model actually used: paid-only models fall back to the default on the free tier.
     static var effectiveEscalationModel: String {
         let model = escalationModel
         return apiTier == .free && paidOnlyModels.contains(model) ? defaultEscalationModel : model
@@ -359,7 +330,6 @@ enum Settings {
         set { defaults.set(encodeWatchlist(newValue), forKey: SettingsKey.watchlist) }
     }
 
-    /// The watchlist is stored as a JSON string so it works with `@AppStorage`.
     static func decodeWatchlist(_ json: String) -> [WatchItem] {
         guard let data = json.data(using: .utf8), !data.isEmpty,
               let items = try? JSONDecoder().decode([WatchItem].self, from: data) else { return [] }

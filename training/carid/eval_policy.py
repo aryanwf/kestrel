@@ -1,11 +1,3 @@
-"""Tune the AutoVision + CLIP fusion policy on eval2 (extras-heavy) + the 707-photo street set (AutoVision classes).
-
-Policy (what the app implements), per vehicle crop:
-  1. p = softmax(autovision_logits[0:N]); cand = top-k AutoVision labels excluding background.
-  2. pa = p[cand]/sum; pc = softmax(clip_scores[cand]); fused = (1-w)*log(pa) + w*log(pc); a* = argmax over cand.
-  3. c* = argmax of clip_scores over all labels except background. If c* is not in cand, and
-     clip_scores[c*] - clip_scores[a*] >= open_set_min_margin  -> answer c*, else a*.
-"""
 import json
 import sys
 
@@ -19,7 +11,6 @@ from eval_rerank import av_logits, softmax
 tax = EC.tax
 labels, N, BG = EC.labels, EC.NAV, EC.BG
 
-
 def decide(av, sc, w, m, k=5):
     pa_all = softmax(av[:N])
     cand = [j for j in np.argsort(-av[:N]) if j != BG][:k]
@@ -32,7 +23,6 @@ def decide(av, sc, w, m, k=5):
     if c not in cand and sc[c] - sc[a] >= m:
         return c, "clip"
     return a, "av"
-
 
 def run(df, av, sc, w, m):
     ok1 = okg = ng = 0; nclip = 0
@@ -48,7 +38,6 @@ def run(df, av, sc, w, m):
 SUPER = {"ferrari", "lamborghini", "mclaren", "porsche", "aston_martin", "bentley", "rolls-royce", "maserati", "lotus", "bugatti",
          "koenigsegg", "pagani", "audi", "dodge", "ford", "chevrolet"}
 
-
 def group_of(row):
     mk = row.make
     if mk == "bmw":
@@ -59,7 +48,6 @@ def group_of(row):
             mk in SUPER - {"audi", "dodge", "ford", "chevrolet"}:
         return "supercar"
     return "india/other"
-
 
 def by_group(df, av, sc, w, m):
     g = df.apply(group_of, axis=1)
@@ -89,7 +77,7 @@ if __name__ == "__main__":
         f = EC.feats(m_, pre, list(df.path), size, mean, std)
         out[tag] = (f @ W.T).numpy() * ls
     av = {tag: av_logits(list(df.path), False) for tag, df in (("eval2", EC.E2), ("street", EC.ST))}
-    # keep the scores in logit units (logit_scale * cos), exactly what CarReranker outputs
+
     res = []
     for w in (0.0, 0.3, 0.5, 0.7):
         for m in (0, 1, 2, 3, 4, 6, 8, 1e9):
@@ -103,4 +91,3 @@ if __name__ == "__main__":
     np.save(common.WORK / "eval2" / f"clip_{name}_eval2.npy", out["eval2"]); np.save(common.WORK / "eval2" / f"clip_{name}_street.npy", out["street"])
 
     print(json.dumps(by_group(EC.E2, av['eval2'], out['eval2'], 0.5, 4), indent=1))
-

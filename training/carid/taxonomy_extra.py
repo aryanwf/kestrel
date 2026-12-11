@@ -1,11 +1,3 @@
-"""Extra labels on top of AutoVision's 897: India, all BMW / Mercedes, supercars, more older generations.
-
-Entry: (model, generation, year_start, year_end[, [model aliases for prompts]]).
-Generation codes and years come from manufacturer/Wikipedia model histories (spot-checked, not machine-verified);
-year_end 2026 means "still on sale". Overlaps with AutoVision's labels are dropped in build_taxonomy.py.
-"""
-
-# make display name -> aliases used in prompts (first one is the display name)
 MAKE_ALIASES = {
     "Maruti Suzuki": ["Maruti Suzuki", "Maruti"],
     "Mercedes-Benz": ["Mercedes-Benz", "Mercedes"],
@@ -20,7 +12,6 @@ MAKE_ALIASES = {
 
 EXTRA = {}
 
-# ---------------------------------------------------------------- India
 EXTRA["Maruti Suzuki"] = [
     ("800", "", 2000, 2014), ("Omni", "", 2000, 2019), ("Gypsy", "", 2000, 2019), ("Zen", "", 2000, 2006), ("Zen Estilo", "", 2006, 2014),
     ("Esteem", "", 2000, 2008), ("Alto", "1st gen", 2000, 2012), ("Alto 800", "", 2012, 2024), ("Alto K10", "1st gen", 2010, 2019),
@@ -158,7 +149,6 @@ EXTRA["TVS"] = [("King", "", 2010, 2026, ["TVS King auto rickshaw"])]
 EXTRA["Ashok Leyland"] = [("Dost", "", 2011, 2026), ("Bada Dost", "", 2013, 2026)]
 EXTRA["Eicher"] = [("Pro", "", 2015, 2026)]
 
-# ---------------------------------------------------------------- BMW (all lines)
 EXTRA["BMW"] = [
     ("1 Series", "E87", 2004, 2013), ("1 Series Coupe", "E82", 2007, 2013), ("1 Series Convertible", "E88", 2008, 2013), ("1M", "E82", 2011, 2012),
     ("2 Series Convertible", "F23", 2014, 2021), ("2 Series Convertible", "G23", 2021, 2026), ("2 Series Gran Coupe", "F44", 2019, 2026),
@@ -189,7 +179,6 @@ EXTRA["BMW"] = [
     ("Alpina XB7", "G07", 2021, 2026), ("Alpina B5", "G30", 2017, 2023),
 ]
 
-# ---------------------------------------------------------------- Mercedes-Benz (all lines)
 EXTRA["Mercedes-Benz"] = [
     ("A-Class", "W169", 2004, 2012), ("A-Class", "W177 facelift", 2022, 2026), ("A-Class Sedan", "V177", 2018, 2026),
     ("B-Class", "W245", 2005, 2011),
@@ -226,7 +215,6 @@ EXTRA["Mercedes-AMG"] = [
 ]
 EXTRA["Maybach"] = [("57", "", 2002, 2012), ("62", "", 2002, 2012), ("Exelero", "", 2005, 2005)]
 
-# ---------------------------------------------------------------- Supercars / hypercars / luxury
 EXTRA["Ferrari"] = [
     ("360 Modena", "", 2000, 2005), ("F430", "", 2004, 2009), ("430 Scuderia", "", 2007, 2009), ("599 GTB Fiorano", "", 2006, 2012),
     ("612 Scaglietti", "", 2004, 2011), ("575M Maranello", "", 2002, 2006), ("California", "", 2008, 2014), ("458 Italia", "", 2009, 2015),
@@ -318,7 +306,7 @@ EXTRA["Lexus"] = [("LS", "4th gen", 2007, 2017), ("GS F", "", 2016, 2020), ("RX"
 EXTRA["Jaguar"] = [("XJ", "X351", 2010, 2019), ("XK", "X150", 2006, 2014), ("F-Type SVR", "", 2016, 2024), ("XJ220", "", 1992, 1994), ("XFR-S", "", 2013, 2015)]
 EXTRA["Land Rover"] = [("Range Rover", "L322", 2002, 2012), ("Defender", "classic", 2000, 2016), ("Range Rover Sport", "L320", 2005, 2013)]
 EXTRA["Tesla"] = [("Model 3", "Highland", 2023, 2026), ("Model Y", "Juniper", 2025, 2026), ("Roadster", "1st gen", 2008, 2012), ("Model S", "Plaid", 2021, 2025)]
-# Added after the eval/adapter runs (appended last so earlier label indices do not move): gaps found on the reel crops
+
 LATE = {
     "Subaru": [("Forester", "6th gen SL", 2025, 2026), ("Outback", "7th gen", 2025, 2026)],
     "Toyota": [("Camry", "XV80", 2025, 2026), ("RAV4", "XA60", 2026, 2026), ("Land Cruiser", "J250", 2024, 2026), ("Corolla Cross", "2nd gen", 2026, 2026)],

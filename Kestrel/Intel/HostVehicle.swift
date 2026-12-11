@@ -1,9 +1,6 @@
 import SwiftUI
 import Foundation
 
-// MARK: - Model
-
-/// One Gemini answer about the car the phone is sitting in.
 struct HostGuess: Decodable {
     let make: String?
     let model: String?
@@ -14,29 +11,26 @@ struct HostGuess: Decodable {
 
 struct HostClue: Equatable, Identifiable {
     let id = UUID()
-    /// For example `PISTOL-GRIP 8-SPD SHIFTER`.
+
     let text: String
-    /// Seconds since host mode started.
+
     let time: Double
 }
 
-/// What the HUD panel shows.
 struct HostVehicleState: Equatable {
     var clues: [HostClue] = []
-    /// `DODGE CHALLENGER`, empty until something is known.
+
     var name = ""
     var generation = ""
-    /// 0 to 1.
+
     var confidence: Double = 0
     var confirmed = false
-    /// Number of answers received.
+
     var answers = 0
-    /// The latest answer came from the on-device model.
+
     var onDevice = false
 }
 
-/// Accumulates evidence from repeated answers: a confidence-weighted vote over the last `window` answers.
-/// Pure value logic, no UI or network.
 struct HostEvidence {
     private struct Answer {
         let key: String
@@ -57,7 +51,6 @@ struct HostEvidence {
     private var received = 0
     private(set) var confirmed = false
 
-    /// Adds one answer. `elapsed` is the time since host mode started.
     mutating func add(_ guess: HostGuess, elapsed: Double) -> HostVehicleState {
         received += 1
         for raw in guess.clues ?? [] {
@@ -124,9 +117,6 @@ struct HostEvidence {
     }
 }
 
-// MARK: - Card
-
-/// Small card for host vehicle mode (Settings > Advanced, off by default): the car the phone is in, the latest clues.
 struct HostVehicleCard: View {
     @ObservedObject var intel: IntelService
     @AppStorage(SettingsKey.hostVehicleMode) private var enabled = false
@@ -135,13 +125,11 @@ struct HostVehicleCard: View {
         if enabled { content(intel.host) }
     }
 
-    /// Strict mode hides the top match until its confidence passes the vehicle ID threshold.
     private func shownName(_ state: HostVehicleState) -> String {
         let policy = DisplayPolicy.current
         return policy.strict && state.confidence < policy.idThreshold ? "" : CarName.full(state.name)
     }
 
-    /// `STEERING WHEEL // DODGE BADGE` -> `Steering wheel: dodge badge`.
     private func clueText(_ clue: HostClue) -> String {
         let parts = clue.text.components(separatedBy: "//").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard let first = parts.first else { return "" }

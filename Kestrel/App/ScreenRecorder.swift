@@ -1,13 +1,10 @@
 import ReplayKit
 import UIKit
 
-/// In-app screen recording with ReplayKit. Records Kestrel's own screen (camera, HUD and all), needs no
-/// special entitlement. On stop, iOS shows its preview sheet where the clip can be trimmed and saved to Photos.
-/// Call everything on the main thread.
 final class ScreenRecorder: NSObject, ObservableObject, RPPreviewViewControllerDelegate, RPScreenRecorderDelegate {
     @Published private(set) var isRecording = false
     @Published private(set) var startDate: Date?
-    /// Short error text for the HUD; clears itself after a few seconds.
+
     @Published private(set) var message: String?
 
     private var busy = false
@@ -79,15 +76,10 @@ final class ScreenRecorder: NSObject, ObservableObject, RPPreviewViewControllerD
         top?.present(controller, animated: true)
     }
 
-    // MARK: RPPreviewViewControllerDelegate
-
     func previewControllerDidFinish(_ previewController: RPPreviewViewController) {
         previewController.dismiss(animated: true)
     }
 
-    // MARK: RPScreenRecorderDelegate
-
-    /// The system stopped the recording (for example from Control Centre).
     func screenRecorder(_ screenRecorder: RPScreenRecorder, didStopRecordingWith previewViewController: RPPreviewViewController?, error: Error?) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isRecording else { return }

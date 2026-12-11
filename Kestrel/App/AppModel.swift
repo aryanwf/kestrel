@@ -4,41 +4,36 @@ import QuartzCore
 import CoreImage
 import CoreVideo
 
-/// Shared app state. All @Published values are mutated on the main thread only.
-/// Detections flow: CameraService (frame queue) -> Detector (detector queue) -> main thread -> here.
 final class AppModel: ObservableObject {
-    /// Latest detections, normalized rects, top-left origin, relative to the upright camera frame.
+
     @Published var detections: [Detection] = []
-    /// Size in pixels of the (upright) frame the detections refer to. Used for aspect-fill mapping.
+
     @Published var frameSize = CGSize(width: 1080, height: 1920)
-    /// Camera frames per second delivered.
+
     @Published var fps: Double = 0
-    /// Detector results per second.
+
     @Published var detectFPS: Double = 0
-    /// Last inference time in milliseconds.
+
     @Published var inferenceMs: Double = 0
-    /// Camera format summary such as "1080P45".
+
     @Published var cameraInfo: String = ""
-    /// Non-nil when something blocks the pipeline (no model, no camera permission).
+
     @Published var statusMessage: String?
 
-    /// Confirmed tracks from the latest detection pass. Use `Track.predictedRect(at:)` to draw smoothly.
     @Published var tracks: [Track] = []
-    /// Running session totals per category, plus unique plates.
+
     @Published var totals = SessionTotals()
-    /// Camera frame counter at the time of the latest detection.
+
     @Published var frameIndex: Int = 0
-    /// Detection mode, for example "DET 45HZ S" or "DET 30HZ S THERMAL".
+
     @Published var pipelineMode: String = "DET --"
-    /// Non-nil when the plate model is missing or returns an unexpected format.
+
     @Published var plateStatus: String?
-    /// Tracker counts and camera-motion readout (debug footer).
+
     @Published var trackerInfo = TrackerInfo()
-    /// Tentative and lost tracks, only filled while Settings > tracker debug is on.
+
     @Published var debugTracks: [Track] = []
 
-    /// The locked target, if any. Updated on lock changes and about 10 times a second while it moves. The HUD reads the
-    /// live value from `pipeline.targetLock.snapshot()` for smooth drawing.
     @Published var lock: TargetLockState?
 
     let camera = CameraService()
@@ -86,7 +81,7 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async { self?.fps = value }
         }
         camera.onInfo = { [weak self] text in
-            // Frames are flowing, so an earlier camera error (denied, interrupted) no longer applies.
+
             DispatchQueue.main.async {
                 self?.cameraInfo = text
                 self?.statusMessage = self?.modelError
@@ -102,12 +97,10 @@ final class AppModel: ObservableObject {
         camera.start()
     }
 
-    /// App went to the background. iOS does not allow camera use there.
     func pause() {
         camera.stop()
     }
 
-    /// App is active again.
     func resume() {
         guard started else { return }
         camera.resume()
@@ -136,9 +129,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: Target lock
-
-    /// Tap on a tracked box: lock that object.
     func lockTrack(id: Int) {
         guard let t = tracks.first(where: { $0.id == id }) else { return }
         if t.category == .veh {
@@ -149,13 +139,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Tap on empty space (normalized frame point): lock the object under the finger.
     func lockPoint(_ point: CGPoint) {
         if intel.lockedTrackID != nil { intel.unlock() }
         pipeline.targetLock.start(atFramePoint: point)
     }
 
-    /// Drag-to-draw: lock exactly this region (normalized frame rect).
     func lockRect(_ rect: CGRect) {
         if intel.lockedTrackID != nil { intel.unlock() }
         pipeline.targetLock.start(rect: rect, track: nil, origin: .manual)
@@ -173,30 +161,25 @@ final class AppModel: ObservableObject {
         guard let state, state.phase == .locked, let crop = state.referenceCrop,
               !identRequested.contains(state.id), CACurrentMediaTime() - state.startedAt > 0.5,
               max(crop.width, crop.height) >= 48 else { return }
-        // Vehicles are identified from their own best crop; people are never sent.
+
         if let category = state.category, category == .veh || category == .ped || category == .cyc { return }
         if intel.identifyTarget(lockID: state.id, crop: crop) { identRequested.insert(state.id) }
     }
 
-    // MARK: Intel feed
-
     private let sceneLock = NSLock()
     private var sceneContext: CIContext { Imaging.context }
-    /// Waiting for the next camera frame. Guarded by `sceneLock`.
+
     private var sceneGrabs: [(CGImage?) -> Void] = []
-    /// Last gallery version handed to the intel service, by track id.
+
     private var gallerySeen: [Int: Int] = [:]
     private var liveVehicleIDs: [Int: String] = [:]
 
-    /// Main thread. Remembers that the next camera frame should become a scene frame.
     private func requestSceneFrame(_ deliver: @escaping (CGImage?) -> Void) {
         sceneLock.lock()
         sceneGrabs.append(deliver)
         sceneLock.unlock()
     }
 
-    /// Frame queue, every frame. A single lock check unless a scene frame was requested. The pixel buffer
-    /// is used inside this call only.
     private func serviceSceneRequest(_ buffer: CVPixelBuffer) {
         sceneLock.lock()
         let grabs = sceneGrabs
@@ -206,7 +189,6 @@ final class AppModel: ObservableObject {
         grabs.forEach { $0(renderSceneFrame(buffer)) }
     }
 
-    /// Camera frame scaled to at most 768 px on the long side.
     private func renderSceneFrame(_ buffer: CVPixelBuffer) -> CGImage? {
         let w = CGFloat(CVPixelBufferGetWidth(buffer))
         let h = CGFloat(CVPixelBufferGetHeight(buffer))
@@ -216,7 +198,6 @@ final class AppModel: ObservableObject {
         return sceneContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: floor(w * scale), height: floor(h * scale)))
     }
 
-    /// Main thread. Hands vehicle galleries to the intel service and asks for scene callouts.
     private func feedIntel(_ snapshot: PipelineSnapshot) {
         let now = CACurrentMediaTime()
 
@@ -240,8 +221,6 @@ final class AppModel: ObservableObject {
         intel.hostTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
     }
 }
-
-// MARK: - Target lock driver
 
 extension AppModel: TargetLockDriving {
     var hasActiveLock: Bool { pipeline.targetLock.isActive }

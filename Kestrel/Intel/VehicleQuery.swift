@@ -1,9 +1,6 @@
 import Foundation
 import CoreGraphics
 
-// MARK: - Answer
-
-/// A cloud model's answer about one vehicle (Gemini or OpenRouter). Every field is optional and numbers may arrive as text, so decoding never fails on shape.
 struct GeminiVehicleAnswer: Decodable {
     struct Spec: Decodable {
         var engine: String?
@@ -83,7 +80,6 @@ struct GeminiVehicleAnswer: Decodable {
         watchlistReason = c.text(.watchlistReason)
     }
 
-    /// 0...1 (a model that answers on a 0...100 scale is corrected).
     var reportedConfidence: Double {
         var value = confidence ?? 0
         if value > 1, value <= 100 { value /= 100 }
@@ -92,7 +88,7 @@ struct GeminiVehicleAnswer: Decodable {
 }
 
 private extension KeyedDecodingContainer {
-    /// String, or a number written as text. Placeholder words like "unknown" become nil.
+
     func text(_ key: Key) -> String? {
         var value: String?
         if let s = try? decodeIfPresent(String.self, forKey: key) {
@@ -121,8 +117,6 @@ private extension KeyedDecodingContainer {
     }
 }
 
-// MARK: - Request
-
 enum VehicleTier: String {
     case lite
     case strong
@@ -130,7 +124,7 @@ enum VehicleTier: String {
 
 enum VehicleQuery {
     struct Context {
-        /// Raw text lines read by badge OCR.
+
         var ocrLines: [String] = []
         var modelNumbers: [String] = []
         var classifier: [ClassifierPrediction] = []
@@ -219,7 +213,6 @@ enum VehicleQuery {
         ])
     }()
 
-    /// Sends the crops (long side 640 px, JPEG 0.8) in one request.
     static func run(route: VisionRoute, tier: VehicleTier, thinking: String?,
                     images: [CGImage], context: Context, media: String? = nil) async throws -> GeminiVehicleAnswer {
         let jpegs = images.compactMap { GeminiClient.jpeg(from: $0, maxDimension: 640, quality: 0.8) }
@@ -231,14 +224,11 @@ enum VehicleQuery {
         return try await route.send(request, strong: tier == .strong).decode(GeminiVehicleAnswer.self)
     }
 
-    // MARK: Answer -> evidence
-
     static func evidenceSource(tier: VehicleTier, provider: VisionProviderID) -> VehicleEvidence.Source {
         if provider == .openRouter { return .openRouter }
         return tier == .lite ? .geminiLite : .geminiStrong
     }
 
-    /// Primary answer plus runners-up as evidence for the fusion engine.
     static func evidence(from answer: GeminiVehicleAnswer, tier: VehicleTier, provider: VisionProviderID = .gemini,
                          hinted: Bool, answerID: Int) -> [VehicleEvidence] {
         let source = evidenceSource(tier: tier, provider: provider)
@@ -276,7 +266,7 @@ enum VehicleQuery {
             e.secondary = true
             e.hinted = hinted
             e.answer = answerID
-            // The same model as the main answer adds nothing as a runner-up.
+
             if let main = out.first, main.make == e.make, ModelCanon.agree(main.model, e.model) { continue }
             out.append(e)
         }

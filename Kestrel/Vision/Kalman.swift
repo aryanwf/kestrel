@@ -1,7 +1,6 @@
 import Foundation
 import CoreGraphics
 
-/// Constant-velocity Kalman filter for one scalar: state (position, velocity), covariance [ppp ppv; ppv pvv].
 struct KalmanAxis {
     var p = 0.0
     var v = 0.0
@@ -9,7 +8,6 @@ struct KalmanAxis {
     var ppv = 0.0
     var pvv = 0.0
 
-    /// `accel` is the standard deviation of the (white) acceleration, in units per second squared.
     mutating func predict(dt: Double, accel: Double) {
         let dt2 = dt * dt
         let q = accel * accel
@@ -39,16 +37,12 @@ struct KalmanAxis {
     }
 }
 
-/// Box state in normalized frame coordinates: centre (x, y) and size (w, h), each with a velocity.
-/// Noise scales with the box size, so small far-away boxes are as smooth as big close ones.
 struct BoxKalman {
-    /// Measurement noise of the box centre as a fraction of the box size.
+
     static let measurementSigma = 0.05
-    /// Measurement noise of the box width and height. Detector boxes breathe by a few percent from frame to frame
-    /// even on a still object, much more than the centre moves, so size is trusted less than position.
+
     static let sizeMeasurementSigma = 0.10
-    /// Acceleration noise for the centre and for the size, in box sizes per second squared. Sizes change slowly
-    /// (an approaching car grows smoothly), so a low value stops the box from pumping.
+
     static let centreAccel = 8.0
     static let sizeAccel = 0.5
     static let minSize = 0.003
@@ -91,7 +85,6 @@ struct BoxKalman {
         h.p = max(h.p, Self.minSize)
     }
 
-    /// Moves the state to `r` (camera motion compensation) without touching velocities or covariances.
     mutating func move(to r: CGRect) {
         x.p = Double(r.midX)
         y.p = Double(r.midY)
@@ -99,7 +92,6 @@ struct BoxKalman {
         h.p = max(Double(r.height), Self.minSize)
     }
 
-    /// Adds position / size uncertainty (the ego-motion estimate is not perfect).
     mutating func inflate(shift: Double, scale: Double) {
         let sx = max(w.p, Self.minSize)
         let sy = max(h.p, Self.minSize)
@@ -109,7 +101,6 @@ struct BoxKalman {
         h.ppp += pow(scale * sy, 2)
     }
 
-    /// `noise` multiplies the measurement sigma (1 for a confident detection, more for a weak one).
     mutating func update(rect r: CGRect, noise: Double) {
         let sw = max(Double(r.width), Self.minSize)
         let sh = max(Double(r.height), Self.minSize)
@@ -131,10 +122,8 @@ struct BoxKalman {
     }
 }
 
-/// Optimal assignment on a dense cost matrix (Kuhn-Munkres with potentials, O(n^2 m)). Track and detection counts
-/// here are small (tens), so this is a fraction of a millisecond; greedy matching would swap ids in crowds.
 enum Hungarian {
-    /// `cost` is row-major `rows * cols`. Returns the column assigned to each row, or -1.
+
     static func solve(cost: [Double], rows: Int, cols: Int) -> [Int] {
         guard rows > 0, cols > 0 else { return [Int](repeating: -1, count: rows) }
         if rows <= cols {

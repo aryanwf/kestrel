@@ -24,7 +24,7 @@ d = pd.read_csv(r"C:\Users\xd\dev\carid\meta.csv", low_memory=False)
 t = d[(d.used_in_run6 == "test") & (d["filter"] == "ok") & d.make.notna()].copy()
 t["ys"] = t.years.str.extract(r"^(\d{4})")[0].astype(float)
 t = t[t.ys >= 2008]
-# up to 12 per model, so models are spread
+
 t = t.sample(frac=1, random_state=0); t = t[t.groupby(["make","model"]).cumcount() < 3]
 t = t.sample(min(len(t), 1100), random_state=1)
 fs = HfFileSystem()
@@ -47,4 +47,3 @@ for zipname, g in t.groupby("zip"):
     print(zipname, len(rows), flush=True)
 pd.DataFrame(rows).to_csv(OUT / "street.csv", index=False)
 print("street", len(rows))
-

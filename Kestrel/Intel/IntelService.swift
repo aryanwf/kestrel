@@ -4,8 +4,6 @@ import QuartzCore
 import Network
 import Vision
 
-// MARK: - Published value types
-
 struct VehicleIntel: Equatable {
     enum State { case pending, partial, resolved, unresolved }
 
@@ -14,31 +12,30 @@ struct VehicleIntel: Equatable {
     var make = ""
     var model = ""
     var trim = ""
-    /// Generation code such as `XV70`, may be empty.
+
     var generation = ""
-    /// Production years of the generation, for example `2018-24`.
+
     var years = ""
-    /// Confidence in the generation / years alone.
+
     var generationConfidence: Double = 0
     var body = ""
     var color = ""
-    /// Calibrated confidence in make and model.
+
     var confidence: Double = 0
-    /// At least two independent sources agree with confidence 0.85 or more.
+
     var confirmed = false
-    /// Badge word read on the vehicle, if any.
+
     var badge: String?
     var spec: VehicleSpec?
-    /// Runner-up answers with confidences, best first (at most 3).
+
     var alternatives: [VehicleAlternative] = []
-    /// Independent source groups behind the answer.
+
     var agreeing = 0
-    /// Progressive HUD text: `ID PENDING`, `TOYOTA ?`, `TOYOTA CAMRY`, `TOYOTA CAMRY // XV70 // 2018-24`,
-    /// `... // CONFIRMED`, or `UNRESOLVED`.
+
     var display = "ID PENDING"
-    /// One short line for the box label: `TOYOTA CAMRY // 2018-24`.
+
     var boxLine = "ID PENDING"
-    /// Extra lines for the locked target and the panel: `GEN C6 // 2005-13`, `6.2L V8 // 430HP // RWD`, `ALT: HONDA ACCORD 0.34`.
+
     var detailLines: [String] = []
 
     init() {}
@@ -87,7 +84,7 @@ struct VehicleIntel: Equatable {
 
 struct IntelTarget: Equatable {
     let trackID: String
-    /// Watchlist label or `MANUAL LOCK`.
+
     let label: String
     let description: String
     let manual: Bool
@@ -95,33 +92,29 @@ struct IntelTarget: Equatable {
 
 struct SceneCallout: Identifiable, Equatable {
     let id = UUID()
-    /// For example `Deciduous tree`.
+
     let label: String
     let facts: [String]
-    /// Normalized rect, top-left origin, relative to the upright camera frame.
+
     let rect: CGRect
     let created: CFTimeInterval
     let expires: CFTimeInterval
-    /// Gemini's own confidence, 0...1 (0 when it gave none).
+
     var confidence: Double = 0
 }
 
-/// What the target lock reports about a non-vehicle (or unidentified) target, from one Gemini call.
 struct TargetIdent: Equatable {
     var label: String
     var detail: String
     var confidence: Double
 }
 
-/// Implemented by the app model so `IntelService` can create and drop target locks (main thread).
 protocol TargetLockDriving: AnyObject {
     var hasActiveLock: Bool { get }
-    /// Locks the live track with this `Track.displayID`. Returns false if the track is gone.
+
     @discardableResult func lockTrack(displayID: String, watchLabel: String?) -> Bool
     func unlockTarget()
 }
-
-// MARK: - Gemini response shapes
 
 private struct TargetGuess: Decodable {
     let label: String?
@@ -141,25 +134,21 @@ private struct SceneItem: Decodable {
     }
 }
 
-// MARK: - Service
-
-/// Cloud + on-device vehicle intel. Call every method on the main thread; all network and OCR work
-/// runs off the main thread and results are applied back on main.
 final class IntelService: ObservableObject {
     @Published var vehicles: [String: VehicleIntel] = [:]
     @Published private(set) var target: IntelTarget?
     @Published private(set) var callouts: [SceneCallout] = []
-    /// Plain-words problem with the cloud connection (`No Gemini API key`, `OpenRouter limit reached`); nil when all is well.
+
     @Published private(set) var intelIssue: String? = "No Gemini API key"
-    /// `FREE 212/500` on the free tier, empty on the paid tier.
+
     @Published private(set) var quotaBadge = ""
-    /// Share of today's requests left (1 when unknown).
+
     @Published private(set) var quotaFraction = 1.0
     @Published private(set) var lockedTrackID: String?
-    /// Gemini's answer for the locked object, by lock id (`TargetLockState.id`).
+
     @Published private(set) var targetIdents: [Int: TargetIdent] = [:]
     weak var lockDriver: TargetLockDriving?
-    /// Host vehicle mode: evidence about the car the phone is in.
+
     @Published private(set) var host = HostVehicleState()
 
     static let calloutLifetime: CFTimeInterval = 5
@@ -168,17 +157,16 @@ final class IntelService: ObservableObject {
     private static let maxInFlight = 2
     private static let maxAttempts = 3
 
-    /// One cloud request waiting for its turn. The queue is ordered by `kind`; stale jobs are dropped unsent.
     struct Job {
         let kind: IntelKind
         let routes: [VisionRoute]
         var attempts = 0
         let expires: CFTimeInterval
         let isStale: () -> Bool
-        /// Called instead of sending when the job is dropped unsent (stale, expired, quota used up).
+
         let onStale: () -> Void
         let work: (VisionRoute) async throws -> Void
-        /// Called when the job failed for good.
+
         let onFail: () -> Void
 
         init(kind: IntelKind, routes: [VisionRoute], ttl: CFTimeInterval = 25, isStale: @escaping () -> Bool = { false },
@@ -197,13 +185,12 @@ final class IntelService: ObservableObject {
     private var queue: [Job] = []
     private var inFlight = 0
     private var lastStart: CFTimeInterval = 0
-    /// No request before this time (connection lost).
+
     var netBlockedUntil: CFTimeInterval = 0
     private var pumpScheduled = false
     private var lastErrors: [VisionProviderID: String] = [:]
     var online = true
 
-    /// Per-vehicle evidence, queries and fusion state (see `IntelService+Vehicles.swift`). Main thread only.
     var dossiers: [String: VehicleDossier] = [:]
     var watchHits: [String: IntelTarget] = [:]
     var lastWatchHit: String?
@@ -248,9 +235,6 @@ final class IntelService: ObservableObject {
         timer?.invalidate()
     }
 
-    // MARK: Public API
-
-    /// Lock the HUD target to a track (user tapped it).
     func lock(trackID: String) {
         lockedTrackID = trackID
         refreshTarget()
@@ -264,8 +248,6 @@ final class IntelService: ObservableObject {
         if had { lockDriver?.unlockTarget() }
     }
 
-    /// Identify the locked object (street furniture, signs, buildings, anything that is not a known vehicle) with one
-    /// Gemini call per lock. Skipped for people. Returns true when a request was queued.
     @discardableResult
     func identifyTarget(lockID: Int, crop: CGImage) -> Bool {
         guard Settings.intelEnabled, online, !identifiedLocks.contains(lockID) else { return false }
@@ -294,12 +276,10 @@ final class IntelService: ObservableObject {
         if targetIdents.count > 8, let oldest = targetIdents.keys.min() { targetIdents[oldest] = nil }
     }
 
-    /// Tap on a track: locks it, or unlocks if it is already locked.
     func toggleLock(trackID: String) {
         if lockedTrackID == trackID { unlock() } else { lock(trackID: trackID) }
     }
 
-    /// Call when a track is gone for good. Drops its watchlist hit and manual lock.
     func trackEnded(_ trackID: String) {
         finishVehicle(trackID)
         watchHits[trackID] = nil
@@ -307,9 +287,6 @@ final class IntelService: ObservableObject {
         refreshTarget()
     }
 
-    /// Cheap to call every frame. Only when scene callouts are due does it call `requestFrame`, once.
-    /// The requester must call `deliver` (from any thread) with a camera image (at most 768 px), or with nil to skip this attempt; it must not keep the camera
-    /// buffer. Skipped attempts are retried after about 0.5 s.
     func sceneTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
         guard Settings.intelEnabled, Settings.sceneCalloutsEnabled, !sceneBusy, online else { return }
         let now = CACurrentMediaTime()
@@ -325,9 +302,6 @@ final class IntelService: ObservableObject {
         }
     }
 
-    /// Host vehicle mode. Same contract as `sceneTick` (same frame format). Sends a frame about every
-    /// 4 s until the car is confirmed, then every 20 s to keep it confirmed. Shares the request queue and
-    /// back-off with everything else.
     func hostTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
         guard Settings.hostVehicleMode else {
             if hostActive { resetHost() }
@@ -335,7 +309,7 @@ final class IntelService: ObservableObject {
         }
         hostActive = true
         guard Settings.intelEnabled, !hostBusy else { return }
-        // The on-device model is used when the cloud is not an option or is running low.
+
         let now = CACurrentMediaTime()
         let cloudOK = online && !usableRoutes(kind: .host, now: now).isEmpty && now >= netBlockedUntil
         let local = !cloudOK && OnDeviceVehicleID.isAvailable
@@ -434,8 +408,6 @@ final class IntelService: ObservableObject {
         }, onFail: reset))
     }
 
-    // MARK: Applying results (main thread)
-
     private func applyScene(_ items: [SceneItem]) {
         sceneBusy = false
         sceneQueued = false
@@ -479,8 +451,6 @@ final class IntelService: ObservableObject {
         default: return value
         }
     }
-
-    // MARK: Requests (off main)
 
     private static func queryTarget(route: VisionRoute, crop: CGImage, media: String?) async throws -> TargetGuess {
         guard let jpeg = GeminiClient.jpeg(from: crop, maxDimension: 384, quality: 0.7) else { throw VisionError.decoding }
@@ -538,9 +508,6 @@ final class IntelService: ObservableObject {
         return try await route.send(request).decode([SceneItem].self)
     }
 
-    // MARK: Rate limiting and queue
-
-    /// Image token budget on the free tier; the paid tier keeps the model default.
     static func res(_ level: String) -> String? { Settings.apiTier == .free ? level : nil }
 
     func enqueue(_ job: Job) {
@@ -550,7 +517,6 @@ final class IntelService: ObservableObject {
         pump()
     }
 
-    /// Keeps the queue ordered by kind (locked first, host last); first in, first out within a kind.
     private func insert(_ job: Job, front: Bool) {
         let index = queue.firstIndex(where: { front ? $0.kind >= job.kind : $0.kind > job.kind }) ?? queue.count
         queue.insert(job, at: index)
@@ -578,7 +544,6 @@ final class IntelService: ObservableObject {
         return (nil, wait)
     }
 
-    /// Starts the most important job the quota manager lets through. Called on every enqueue, completion and tick.
     private func pump() {
         let now = CACurrentMediaTime()
         var i = 0
@@ -718,7 +683,7 @@ final class IntelService: ObservableObject {
 
     private func tick() {
         let now = CACurrentMediaTime()
-        // The camera never answered the frame request: give up and try again later.
+
         if sceneBusy, !sceneQueued, now - lastSceneAt > 2 { sceneBusy = false }
         if hostBusy, !hostQueued, now - lastHostAt > 2 { hostBusy = false }
         if callouts.contains(where: { $0.expires <= now }) {
@@ -734,7 +699,6 @@ final class IntelService: ObservableObject {
         pump()
         refreshStatus()
     }
-
 
     private func issue(for route: VisionRoute, now: CFTimeInterval) -> String? {
         let name = route.provider.displayName

@@ -2,7 +2,6 @@ import Foundation
 import os
 import QuartzCore
 
-/// Pipeline stages that are timed. `tag` is the footer abbreviation.
 enum PerfStage: Int, CaseIterable {
     case detector, plates, lock, motion, tracker, classifier, reranker, prints, hud
 
@@ -27,8 +26,6 @@ struct PerfToken {
     let state: OSSignpostIntervalState
 }
 
-/// Per-stage timing: an os_signpost interval per call (Instruments > os_signpost, subsystem `com.aryanwf.kestrel`)
-/// plus a rolling average in milliseconds for the footer and the scheduler. Thread-safe.
 final class PerfStats {
     static let shared = PerfStats()
 
@@ -39,7 +36,7 @@ final class PerfStats {
     private var lastSample = [Double](repeating: 0, count: PerfStage.allCases.count)
 
     private static let alpha = 0.12
-    /// A stage that has not run for this long shows `--`.
+
     private static let stale = 4.0
 
     func begin(_ stage: PerfStage) -> PerfToken {
@@ -59,7 +56,6 @@ final class PerfStats {
         return PerfToken(stage: stage, start: CACurrentMediaTime(), state: state)
     }
 
-    /// Ends the interval, records it and returns its length in milliseconds.
     @discardableResult
     func end(_ token: PerfToken) -> Double {
         let ms = (CACurrentMediaTime() - token.start) * 1000
@@ -94,7 +90,6 @@ final class PerfStats {
         lock.unlock()
     }
 
-    /// Rolling average in ms, or nil if the stage has not run recently.
     func recent(_ stage: PerfStage) -> Double? {
         let i = stage.rawValue
         lock.lock()
@@ -103,7 +98,6 @@ final class PerfStats {
         return average[i]
     }
 
-    /// Rolling average in ms even when it is old, or `fallback` if the stage never ran.
     func estimate(_ stage: PerfStage, fallback: Double) -> Double {
         let i = stage.rawValue
         lock.lock()
@@ -111,8 +105,6 @@ final class PerfStats {
         return samples[i] > 0 ? average[i] : fallback
     }
 
-    /// `PRF BALANCED DET S 45HZ CAM 45FPS DET 10.4 PLT 2.1 LCK 1.8 MOT 0.6 TRK 0.3 CLS 9.7 PRT 1.1 HUD 3.2 THERM NOM`. Stages that have not
-    /// run for 4 s (no lock, no classifier model, no reranker yet) are left out.
     func line(profile: String, mode: String, fps: Double, thermal: ProcessInfo.ThermalState) -> String {
         var parts = ["PRF \(profile) \(mode) CAM \(Int(fps.rounded()))FPS"]
         for stage in PerfStage.allCases {

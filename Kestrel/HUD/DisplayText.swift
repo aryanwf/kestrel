@@ -1,21 +1,18 @@
 import Foundation
 
-/// Turns the upper case strings used inside the app into plain text for the screen.
 enum DisplayText {
-    /// `STREET LAMP` -> `Street lamp`. Only the first letter is a capital.
+
     static func sentence(_ text: String) -> String {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let first = value.first else { return "" }
         return first.uppercased() + value.dropFirst()
     }
 
-    /// Keeps `Part: detail` out of the old `PART // DETAIL` form: `NATURE // DECIDUOUS` -> `Deciduous`.
     static func plain(_ text: String) -> String {
         let last = text.components(separatedBy: "//").last ?? text
         return sentence(last)
     }
 
-    /// Name for a tracked class: `CAR` -> `Car`, `SIGNAL` -> `Traffic light`. `label` is nil when the class vote is split.
     static func className(_ label: String?, _ category: TrackCategory) -> String {
         if let label {
             switch label {
@@ -38,7 +35,6 @@ enum DisplayText {
     }
 }
 
-/// Brand and model spelling for the screen. The fusion code keeps everything upper case.
 enum CarName {
     private static let makes: [String: String] = [
         "BMW": "BMW", "GMC": "GMC", "MG": "MG", "AMG": "AMG", "BYD": "BYD", "DS": "DS", "VW": "VW", "SEAT": "SEAT",
@@ -60,14 +56,12 @@ enum CarName {
         "4RUNNER": "4Runner", "MCLAREN": "McLaren", "ECOSPORT": "EcoSport", "ECOBOOST": "EcoBoost",
     ]
 
-    /// `TOYOTA` -> `Toyota`, `BMW` -> `BMW`, `MERCEDES-BENZ` -> `Mercedes-Benz`.
     static func make(_ raw: String) -> String {
         join(raw) { word in
             makes[word] ?? capitalised(word)
         }
     }
 
-    /// `CAMRY` -> `Camry`, `3 SERIES` -> `3 Series`, `RAV4` -> `RAV4`, `GT-R` -> `GT-R`.
     static func model(_ raw: String) -> String {
         join(raw) { part in
             if let word = words[part] { return word }
@@ -78,7 +72,6 @@ enum CarName {
         }
     }
 
-    /// A make and model in one string: `DODGE CHALLENGER` -> `Dodge Challenger`, `BMW 3 SERIES` -> `BMW 3 Series`.
     static func full(_ raw: String) -> String {
         join(raw) { part in model(part) }
     }
@@ -88,7 +81,6 @@ enum CarName {
         return first.uppercased() + word.dropFirst().lowercased()
     }
 
-    /// Applies `transform` to every word, and to every part of a hyphenated word.
     private static func join(_ raw: String, _ transform: (String) -> String) -> String {
         let spaced = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         return spaced.split(separator: " ", omittingEmptySubsequences: true).map { word in

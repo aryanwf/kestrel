@@ -3,11 +3,9 @@ import CoreML
 import Vision
 import CoreVideo
 
-/// Runs the plate detector on a square region around one vehicle. Never reads plate text.
-/// `detect` is not thread-safe: call it from one queue only (the ANE scheduler's). The status properties can be read anywhere.
 final class PlateFinder {
     private(set) var loadError: String?
-    /// Set when the model returns an observation type we do not understand.
+
     var formatProblem: String? {
         problemLock.lock()
         defer { problemLock.unlock() }
@@ -38,19 +36,17 @@ final class PlateFinder {
 
     var isAvailable: Bool { request != nil }
 
-    /// Best plate inside `vehicle` (normalized, top-left origin). Result is in full-frame normalized top-left coordinates.
     func detect(in buffer: CVPixelBuffer, vehicle: CGRect) -> (rect: CGRect, confidence: Float)? {
         guard let request else { return nil }
         let W = CGFloat(CVPixelBufferGetWidth(buffer))
         let H = CGFloat(CVPixelBufferGetHeight(buffer))
 
-        // Square region in pixels around the vehicle, so scaleFill does not distort the image.
         let side = min(max(vehicle.width * W, vehicle.height * H) * 1.1, min(W, H))
         var ox = vehicle.midX * W - side / 2
         var oy = vehicle.midY * H - side / 2
         ox = min(max(0, ox), W - side)
         oy = min(max(0, oy), H - side)
-        // Vision ROI: normalized, bottom-left origin.
+
         let roi = CGRect(x: ox / W, y: 1 - (oy + side) / H, width: side / W, height: side / H)
         request.regionOfInterest = roi
 
@@ -73,10 +69,8 @@ final class PlateFinder {
         for obs in observations {
             let conf = obs.labels.first?.confidence ?? obs.confidence
             guard conf >= 0.3 else { continue }
-            let b = obs.boundingBox  // bottom-left origin
+            let b = obs.boundingBox
 
-            // Boxes are normally relative to the region of interest. Fall back to full-frame
-            // coordinates if that mapping lands outside the vehicle.
             let relative = CGRect(
                 x: roi.minX + b.minX * roi.width,
                 y: 1 - (roi.minY + b.maxY * roi.height),

@@ -1,7 +1,5 @@
 import Foundation
 
-// MARK: - Value types
-
 enum VehicleStage: Int, Equatable {
     case pending = 0
     case unresolved
@@ -18,7 +16,6 @@ struct VehicleSpec: Equatable {
 
     var isEmpty: Bool { engine.isEmpty && hp.isEmpty && drivetrain.isEmpty }
 
-    /// `6.2L V8 // 430HP // RWD`
     var line: String {
         var parts: [String] = []
         if !engine.isEmpty { parts.append(engine.uppercased()) }
@@ -37,30 +34,28 @@ struct VehicleAlternative: Equatable {
     var label: String { "\(make) \(model)".trimmingCharacters(in: .whitespaces) }
 }
 
-/// One piece of evidence about a vehicle from one source.
 struct VehicleEvidence {
     enum Source: String {
         case geminiLite, geminiStrong, openRouter, classifier, badge, modelNumber, onDevice, reid
     }
 
-    /// Sources in the same group are not independent of each other.
     enum Group: String {
         case geminiLite, geminiStrong, openRouter, classifier, text, onDevice, reid
     }
 
     var source: Source
     var make: String
-    /// Empty when the source only knows the make.
+
     var model = ""
     var generation = ""
     var years: ClosedRange<Int>?
-    /// The source's own confidence, 0...1.
+
     var confidence: Double
-    /// An alternative (runner-up) rather than the source's main answer.
+
     var secondary = false
-    /// The source was shown the classifier's answer, so agreement with the classifier is partly an echo.
+
     var hinted = false
-    /// Which answer of its source this came from (Gemini can answer several times).
+
     var answer = 0
     var trim = ""
     var body = ""
@@ -79,7 +74,6 @@ struct VehicleEvidence {
         }
     }
 
-    /// How far a source's own confidence is trusted.
     static func reliability(_ source: Source) -> Double {
         switch source {
         case .geminiLite: return 0.80
@@ -108,15 +102,15 @@ struct FusedVehicleID: Equatable {
     var trim = ""
     var generation = ""
     var years = ""
-    /// Confidence in the generation / years alone (0 when there is none).
+
     var generationConfidence: Double = 0
     var body = ""
     var color = ""
     var spec: VehicleSpec?
-    /// Calibrated confidence in the make+model (or in the make alone for `.makeOnly`).
+
     var confidence: Double = 0
     var alternatives: [VehicleAlternative] = []
-    /// Number of independent source groups that back the winning model.
+
     var agreeing = 0
     var display = "ID PENDING"
     var boxLine = "ID PENDING"
@@ -124,11 +118,8 @@ struct FusedVehicleID: Equatable {
     var confirmed: Bool { stage == .confirmed }
 }
 
-// MARK: - Model name helpers
-
 enum ModelCanon {
-    /// Turns badge-style model codes into the model family: BMW `330i` -> `3 SERIES`, Mercedes `C300` ->
-    /// `C-CLASS`, Lexus `ES350` -> `ES`. The original code is returned as the trim hint.
+
     static func canonical(make: String, model raw: String) -> (model: String, trim: String) {
         var model = raw.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
         while model.contains("  ") { model = model.replacingOccurrences(of: "  ", with: " ") }
@@ -158,7 +149,6 @@ enum ModelCanon {
         return (model, "")
     }
 
-    /// Two model names describe the same model when one is the other plus a suffix (`CAMRY` / `CAMRY HYBRID`).
     static func agree(_ a: String, _ b: String) -> Bool {
         let x = BadgeTable.strip(a)
         let y = BadgeTable.strip(b)
@@ -166,7 +156,7 @@ enum ModelCanon {
         if x == y { return true }
         let (short, long) = x.count <= y.count ? (x, y) : (y, x)
         guard short.count >= 2, long.hasPrefix(short) else { return false }
-        // `A4` is not `A45`, `M3` is not `M340I`.
+
         if let last = short.last, last.isNumber, let next = long.dropFirst(short.count).first, next.isNumber { return false }
         return true
     }
@@ -180,7 +170,6 @@ enum ModelCanon {
     }
 }
 
-/// Model numbers on trunk lids: `330i`, `F-150`, `RAV4`, `C300`, `ES 350`.
 enum ModelNumberParser {
     struct Hit: Equatable {
         let make: String
@@ -268,14 +257,6 @@ enum ModelNumberParser {
     }
 }
 
-// MARK: - Fusion
-
-/// Weighted vote over every source at make, model and generation level.
-///
-/// Each source gives a vote of strength `confidence x reliability`. Within a source group only the strongest vote
-/// counts (plus a small bonus when it repeats itself); groups are then combined like independent witnesses
-/// (`1 - prod(1 - strength)`), and opposing votes from other candidates reduce the result by up to 70%.
-/// Gemini Lite and Gemini strong share most of their blind spots, so the weaker of the two is discounted by 20%.
 enum VehicleIDFusion {
     static let openRouterWeight = 0.75
     static let modelThreshold = 0.5
@@ -335,7 +316,6 @@ enum VehicleIDFusion {
             return out
         }
 
-        // Make level.
         var makes: [String] = []
         for e in evidence where !makes.contains(e.make) { makes.append(e.make) }
         var makeConfidence: [String: Double] = [:]
@@ -346,7 +326,6 @@ enum VehicleIDFusion {
             )
         }
 
-        // Model level.
         var names: [(make: String, model: String)] = []
         for e in evidence where !e.model.isEmpty {
             if !names.contains(where: { $0.make == e.make && ModelCanon.agree($0.model, e.model) }) {
@@ -379,7 +358,7 @@ enum VehicleIDFusion {
                 out.confidence = conf
                 out.display = "\(top) ?"
                 out.boxLine = out.display
-                // The weak model candidates are the alternatives.
+
                 out.alternatives = candidates.prefix(3).filter { $0.confidence >= 0.08 }.map {
                     VehicleAlternative(make: $0.make, model: $0.model, generation: "", confidence: $0.confidence)
                 }
@@ -395,7 +374,6 @@ enum VehicleIDFusion {
         out.model = best.model
         out.confidence = best.confidence
 
-        // Details come from the strongest supporting answers.
         let primaries = best.supports.filter { !$0.secondary }.sorted { $0.weight > $1.weight }
         out.body = primaries.first(where: { !$0.body.isEmpty })?.body ?? ""
         out.color = primaries.first(where: { !$0.color.isEmpty })?.color ?? ""
@@ -404,7 +382,6 @@ enum VehicleIDFusion {
             out.spec = withSpec.spec
         }
 
-        // Generation level.
         var generationText = ""
         if best.confidence >= 0.55 {
             struct Cluster {
@@ -443,7 +420,6 @@ enum VehicleIDFusion {
             }
         }
 
-        // Independent confirmation.
         var groups = Set<VehicleEvidence.Group>()
         for e in primaries where e.group != .reid && e.weight >= 0.35 { groups.insert(e.group) }
         out.agreeing = groups.count
@@ -466,10 +442,8 @@ enum VehicleIDFusion {
     }
 }
 
-// MARK: - Evidence builders
-
 extension VehicleEvidence {
-    /// The classifier's averaged top predictions as evidence: the best model is the answer, the next two are runners-up.
+
     static func fromClassifier(_ predictions: [ClassifierPrediction]) -> [VehicleEvidence] {
         guard !predictions.isEmpty else { return [] }
         struct Bucket {
@@ -497,7 +471,7 @@ extension VehicleEvidence {
             guard b.total >= 0.1 else { continue }
             var e = VehicleEvidence(source: .classifier, make: b.make, model: b.model, confidence: Double(min(b.total, 0.98)))
             e.secondary = i > 0
-            // Only trust the generation when the top label holds most of the model's probability.
+
             if i == 0, b.top.probability / max(b.total, 0.0001) >= 0.5 {
                 e.generation = b.top.label.generation
                 if let start = b.top.label.yearStart {
@@ -509,7 +483,6 @@ extension VehicleEvidence {
         return out
     }
 
-    /// Badge OCR as evidence: a table hit gives make and model, a make word only gives the make.
     static func fromBadge(_ hit: BadgeHit) -> VehicleEvidence {
         let canon = hit.model.map { ModelCanon.canonical(make: hit.make, model: $0).model } ?? ""
         return VehicleEvidence(source: .badge, make: hit.make, model: canon, confidence: hit.model == nil ? 0.6 : 0.85)

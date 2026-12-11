@@ -1,12 +1,3 @@
-"""Final numbers for the chosen policy (candidate-restricted joint fusion) + reel crops with the ship-time head.
-
-Policy (labels.json: rerank_weight=w, rerank_top_k=k, open_set_min_margin=kappa, autovision_count=N):
-  s    = CarReranker scores (logit units, merged label list)           [index aligned with labels]
-  a    = log_softmax(CarClassifier logits)                              [first N labels, background at N-1]
-  cand = top-k AutoVision labels (no background) U top-k labels of s (no background)
-  f_j  = log_softmax(s without background)[j] + w * (a[j] if j < N else -kappa)
-  answer = argmax_{j in cand} f_j
-"""
 import json
 import sys
 
@@ -20,7 +11,6 @@ from tune_joint import lsm, D
 labels, N, BG = EC.labels, EC.NAV, EC.BG
 W_, K_, KAPPA = 0.25, 5, 3.0
 
-
 def decide(av, sc, w=W_, k=K_, kappa=KAPPA):
     s = sc.copy(); s[BG] = -1e9
     c = lsm(s)
@@ -32,7 +22,6 @@ def decide(av, sc, w=W_, k=K_, kappa=KAPPA):
     order = sorted(cand, key=lambda j: -f[j])
     return order
 
-
 def top_models(order, n=5):
     seen = []
     for j in order:
@@ -41,7 +30,6 @@ def top_models(order, n=5):
         if len(seen) >= n:
             break
     return seen
-
 
 def score(df, av, sc, mode):
     m1 = m5 = g1 = ng = 0
@@ -59,7 +47,6 @@ def score(df, av, sc, mode):
             ng += 1; g1 += labels[order[0]] == gl
     n = len(df)
     return dict(model1=round(m1 / n, 3), model5=round(m5 / n, 3), gen1=round(g1 / ng, 3) if ng else None)
-
 
 if __name__ == "__main__":
     av2, avs = np.load(D / "av_eval2.npy"), np.load(D / "av_street.npy")

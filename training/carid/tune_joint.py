@@ -1,8 +1,3 @@
-"""Joint late-fusion policy over the merged label list (uses arrays cached by eval_policy.py).
-
-final_j = log_softmax(clip_scores over non-background)[j] + lam * ( log_softmax(av_logits)[j]  if j < N  else -kappa )
-answer = argmax_j final_j.   lam = AutoVision weight, kappa = penalty for labels AutoVision does not know (extras).
-"""
 import json
 import sys
 
@@ -15,28 +10,24 @@ from eval_policy import group_of
 labels, N, BG = EC.labels, EC.NAV, EC.BG
 D = common.WORK / "eval2"
 
-
 def lsm(x):
     x = x - x.max(-1, keepdims=True)
     return x - np.log(np.exp(x).sum(-1, keepdims=True))
 
-
 def final_scores(av, sc, lam, kappa, temp=1.0):
     s = sc.copy(); s[:, BG] = -1e9
     c = lsm(s)
-    a = lsm(av / temp)                      # [n, N]
+    a = lsm(av / temp)
     a_full = np.concatenate([a, np.full((len(av), sc.shape[1] - N), -kappa)], 1)
     f = c + lam * a_full
     f[:, BG] = -1e9
     return f
-
 
 def metrics(df, f):
     top = f.argmax(1)
     m1 = np.mean([EC.keys[j] == k for j, k in zip(top, df.k)])
     gl = [(labels[j], g) for j, g in zip(top, df.gt_label) if g] if "gt_label" in df else []
     return m1, (np.mean([a == b for a, b in gl]) if gl else float("nan"))
-
 
 if __name__ == "__main__":
     name = sys.argv[1] if len(sys.argv) > 1 else "mobileclip2_s3"
@@ -56,4 +47,3 @@ if __name__ == "__main__":
     df = pd.DataFrame(rows).sort_values("mix", ascending=False)
     print(df.head(15).to_string())
     df.to_csv(D / f"joint_{name}.csv", index=False)
-

@@ -4,18 +4,16 @@ import Vision
 import CoreGraphics
 import QuartzCore
 
-/// One class of the on-device car classifier, parsed from a label such as `toyota|camry|xv70|2018-2024`.
 struct CarLabel: Hashable {
     let raw: String
-    /// Upper case, `BadgeTable` spelling when known.
+
     let make: String
     let model: String
-    /// Generation code such as `XV70`, may be empty.
+
     let generation: String
     let yearStart: Int?
     let yearEnd: Int?
 
-    /// `2018-24`, `2018` or nil.
     var years: String? { CarLabel.formatYears(yearStart, yearEnd) }
     var modelKey: String { make + "|" + model }
 
@@ -26,7 +24,6 @@ struct CarLabel: Hashable {
         return "\(start)-\(tail < 10 ? "0" : "")\(tail)"
     }
 
-    /// Tolerant parser: `|` first, then `/`, `__`, `,`. Returns nil when there is no usable make and model.
     static func parse(_ raw: String) -> CarLabel? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -39,7 +36,7 @@ struct CarLabel: Hashable {
             }
         }
         if parts.isEmpty {
-            // "Toyota Camry": first word is the make.
+
             let words = text.split(separator: " ", maxSplits: 1).map(String.init)
             guard words.count == 2 else { return nil }
             parts = words
@@ -69,7 +66,6 @@ struct CarLabel: Hashable {
                         yearStart: years.0, yearEnd: years.1)
     }
 
-    /// `2018-2024`, `2018-24`, `2018`.
     static func parseYears(_ text: String) -> (Int?, Int?) {
         var runs: [String] = []
         var current = ""
@@ -97,29 +93,19 @@ struct CarLabel: Hashable {
 struct ClassifierPrediction: Equatable {
     let label: CarLabel
     let probability: Float
-    /// Fused log score (debug readout only).
+
     var score: Float = 0
 }
 
-/// Anything that can classify a vehicle crop into `label -> probability`.
 protocol CarClassifying: AnyObject {
     var isAvailable: Bool { get }
     func classify(_ image: CGImage) -> [String: Float]?
 }
 
-/// Runs `Models/CarClassifier.mlmodelc` when it is in the app bundle; does nothing otherwise.
-///
-/// Contract: image input (any size, the app sends a plain resize of the padded vehicle crop), a Core ML
-/// classifier (class labels `make|model|generation|years`, probabilities out) or a plain MLMultiArray of
-/// scores plus `Models/CarClassifier.labels.json`. See `labels.json` format below.
-///
-/// `CarClassifier.labels.json` (optional): either `["toyota|camry|xv70|2018-2024", ...]` (index = output index)
-/// or `{"labels": [...], "preprocess": "stretch" | "fit" | "center"}`.
 final class CarClassifierService: CarClassifying {
     static let shared = CarClassifierService()
     static let modelName = "CarClassifier"
 
-    /// True when the model file is in the bundle (cheap, does not load it).
     static var isInstalled: Bool { modelURL != nil }
 
     private static var modelURL: URL? {
@@ -148,10 +134,8 @@ final class CarClassifierService: CarClassifying {
 
     private var outputName: String?
 
-    /// Labels by output index (from `CarClassifier.labels.json`), empty when the file is missing.
     var classLabels: [String] { indexLabels }
 
-    /// log_softmax of the `logits` output for one crop (input 0-255, normalisation is inside the model).
     func logScores(_ image: CGImage) -> [Float]? {
         guard let model else { return nil }
         let start = CACurrentMediaTime()
@@ -186,7 +170,6 @@ final class CarClassifierService: CarClassifying {
         return value
     }
 
-    /// Probabilities for the 40 most likely classes, keyed by raw label.
     func classify(_ image: CGImage) -> [String: Float]? {
         guard let model else { return nil }
         let request = VNCoreMLRequest(model: model)
@@ -227,7 +210,6 @@ final class CarClassifierService: CarClassifying {
         return nil
     }
 
-    /// Mean probability over several crops (missing classes count as 0), best first.
     func average(_ perShot: [[String: Float]], top k: Int = 8) -> [ClassifierPrediction] {
         guard !perShot.isEmpty else { return [] }
         var sums: [String: Float] = [:]

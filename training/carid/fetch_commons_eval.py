@@ -1,8 +1,3 @@
-"""Download a small labelled eval set (Indian cars, BMW/Mercedes generations, supercars) from Wikimedia Commons categories.
-
-Eval only: images are not redistributed. Each row: category -> (make, model, optional generation label).
-Output: WORK/eval2/<n>.jpg + eval2.csv (path, make, model, gt_label, category)
-"""
 import csv
 import random
 import sys
@@ -13,7 +8,7 @@ import socket
 
 import urllib3.util.connection as _c
 
-_c.allowed_gai_family = lambda: socket.AF_INET  # the IPv6 route to Wikimedia is very slow here
+_c.allowed_gai_family = lambda: socket.AF_INET
 import requests
 from PIL import Image
 from io import BytesIO
@@ -24,7 +19,6 @@ API = "https://commons.wikimedia.org/w/api.php"
 UA = {"User-Agent": "kestrel-carid-eval/1.0 (https://github.com/aryanwf/kestrel; research eval)"}
 OUT = common.WORK / "eval2"
 
-# category, make, model, exact merged label for generation-level GT (or "")
 CASES = [
     ("Tata Nexon", "tata", "nexon", ""), ("Tata Punch", "tata", "punch", ""), ("Tata Harrier", "tata", "harrier", ""),
     ("Tata Safari (2021)", "tata", "safari", ""), ("Tata Tiago", "tata", "tiago", ""), ("Tata Altroz", "tata", "altroz", ""),
@@ -63,7 +57,7 @@ CASES = [
     ("Bajaj RE", "bajaj", "re_auto_rickshaw", "bajaj|re_auto_rickshaw||2005-2026"), ("Piaggio Ape", "piaggio", "ape", "piaggio|ape||2000-2026"),
     ("Jeep Compass", "jeep", "compass", ""), ("Jeep Meridian", "jeep", "meridian", "jeep|meridian||2022-2026"),
     ("Force Gurkha", "force", "gurkha", ""), ("Isuzu D-Max V-Cross", "isuzu", "d-max_v-cross", "isuzu|d-max_v-cross||2016-2026"),
-    # BMW generations
+
     ("BMW F30", "bmw", "3_series", "bmw|3_series|f30|2011-2018"), ("BMW G20", "bmw", "3_series", "bmw|3_series|g20|2018-2025"),
     ("BMW E46", "bmw", "3_series", "bmw|3_series|e46|2000-2006"), ("BMW E90", "bmw", "3_series", "bmw|3_series|e90|2005-2011"),
     ("BMW F10", "bmw", "5_series", "bmw|5_series|f10|2010-2017"), ("BMW G30", "bmw", "5_series", "bmw|5_series|g30|2017-2023"),
@@ -72,7 +66,7 @@ CASES = [
     ("BMW G01", "bmw", "x3", "bmw|x3|g01|2017-2025"), ("BMW F48", "bmw", "x1", "bmw|x1|f48|2015-2022"), ("BMW G29", "bmw", "z4", "bmw|z4|g29|2018-2025"),
     ("BMW G26", "bmw", "4_series_gran_coupe", "bmw|4_series_gran_coupe|g26|2021-2026"), ("BMW G80", "bmw", "m3", "bmw|m3|g80|2021-2025"),
     ("BMW iX", "bmw", "ix", ""), ("BMW i4", "bmw", "i4", ""), ("BMW i7", "bmw", "i7", "bmw|i7|g70|2022-2026"),
-    # Mercedes
+
     ("Mercedes-Benz W205", "mercedes-benz", "c-class", "mercedes-benz|c-class|w205|2014-2021"), ("Mercedes-Benz W206", "mercedes-benz", "c-class", "mercedes-benz|c-class|w206|2021-2025"),
     ("Mercedes-Benz W204", "mercedes-benz", "c-class", "mercedes-benz|c-class|w204|2007-2014"), ("Mercedes-Benz W213", "mercedes-benz", "e-class", "mercedes-benz|e-class|w213|2016-2023"),
     ("Mercedes-Benz W212", "mercedes-benz", "e-class", "mercedes-benz|e-class|w212|2009-2015"), ("Mercedes-Benz W211", "mercedes-benz", "e-class", "mercedes-benz|e-class|w211|2002-2009"),
@@ -80,7 +74,7 @@ CASES = [
     ("Mercedes-Benz W463", "mercedes-benz", "g-class", ""), ("Mercedes-Benz X253", "mercedes-benz", "glc", ""), ("Mercedes-Benz X156", "mercedes-benz", "gla", "mercedes-benz|gla|x156|2013-2019"),
     ("Mercedes-Benz C117", "mercedes-benz", "cla", ""), ("Mercedes-Benz W176", "mercedes-benz", "a_class", ""), ("Mercedes-Benz V167", "mercedes-benz", "gle", ""),
     ("Mercedes-Benz EQS", "mercedes-benz", "eqs", ""), ("Mercedes-Benz W447", "mercedes-benz", "v-class", "mercedes-benz|v-class|w447|2014-2026"),
-    # Supercars / luxury
+
     ("Ferrari 458 Italia", "ferrari", "458_italia", "ferrari|458_italia||2009-2015"), ("Ferrari F430", "ferrari", "f430", "ferrari|f430||2004-2009"),
     ("Ferrari 488 GTB", "ferrari", "488_gtb", ""), ("Ferrari California", "ferrari", "california", "ferrari|california||2008-2014"),
     ("Ferrari 812 Superfast", "ferrari", "812_superfast", ""), ("Ferrari Roma", "ferrari", "roma", ""),
@@ -103,7 +97,6 @@ CASES = [
     ("Dodge Viper", "dodge", "viper", ""), ("Ford GT (2005)", "ford", "gt", "ford|gt|1st_gen|2005-2006"), ("Ford GT (2017)", "ford", "gt", "ford|gt|2nd_gen|2017-2022"),
 ]
 
-
 def api(params):
     for _ in range(4):
         try:
@@ -114,7 +107,6 @@ def api(params):
             pass
         time.sleep(2)
     return {}
-
 
 def files_in(cat, depth=1, limit=60):
     out, subs = [], []
@@ -131,7 +123,6 @@ def files_in(cat, depth=1, limit=60):
         for s in subs[:12]:
             out += files_in(s[len("Category:"):], depth - 1, limit)
     return out
-
 
 def main(per=8):
     OUT.mkdir(parents=True, exist_ok=True)
@@ -170,7 +161,5 @@ def main(per=8):
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
     print("images", len(rows), "missing categories:", missing)
 
-
 if __name__ == "__main__":
     main()
-

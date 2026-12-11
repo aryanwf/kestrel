@@ -1,10 +1,3 @@
-"""Linear-probe adapter on frozen MobileCLIP2-S3 image features.
-
-head = logit_scale * text_embeddings (zero-shot)  +  delta   (delta only for labels of models we have photos for)
-Loss: label-level CE when the category fixes the generation, otherwise "any generation of this model" (log-sum-exp
-over the model's labels). Trained on Commons photos of the eval categories excluding eval photos/photographers.
-Everything stays inside one linear layer, so the CarReranker output contract does not change.
-"""
 import json
 import re
 import sys
@@ -25,7 +18,6 @@ D = common.WORK / "train2"
 CACHE = D / "feats_s3.npz"
 dev = "cuda"
 
-
 def crop_all(df):
     from ultralytics import YOLO
     det = YOLO("yolo26s.pt")
@@ -41,9 +33,7 @@ def crop_all(df):
         outs.append(img)
     return outs
 
-
 def views(img, rng):
-    """5 views: plain, flip, random-crop, dark/blur, jpeg+occlusion."""
     v = [img, img.transpose(Image.FLIP_LEFT_RIGHT)]
     w, h = img.size
     s = rng.uniform(0.7, 1.0); cw, ch = int(w * s), int(h * rng.uniform(0.75, 1.0)); x, y = rng.integers(0, w - cw + 1), rng.integers(0, h - ch + 1)
@@ -57,12 +47,10 @@ def views(img, rng):
     v.append(Image.open(buf).convert("RGB"))
     return v
 
-
 def load_clip():
     import open_clip
     m, _, pre = open_clip.create_model_and_transforms(R.ARCH, pretrained=R.PRETRAINED)
     return m.to(dev).eval(), open_clip.get_tokenizer(R.ARCH)
-
 
 def encode(m, imgs):
     out = []
@@ -73,14 +61,12 @@ def encode(m, imgs):
             out.append(F.normalize(m.encode_image(x).float(), dim=-1).cpu())
     return torch.cat(out)
 
-
 def load_df(final):
     df = pd.read_csv(D / "train2_raw.csv").fillna("")
-    if final:  # ship-time model also learns from the eval photos (no held-out numbers for this one)
+    if final:
         e = pd.read_csv(common.WORK / "eval2" / "eval2.csv").fillna("")[["path", "make", "model", "gt_label", "category"]]
         df = pd.concat([df, e], ignore_index=True)
     return df
-
 
 def build_features(m, df):
     rng = np.random.default_rng(0)
@@ -92,9 +78,7 @@ def build_features(m, df):
         rows += [i] * len(vs)
     return torch.cat(feats).numpy(), np.array(rows), df
 
-
 def targets(df):
-    """For each photo: (exact label index or -1, list of label indices of the model)."""
     lab2i = {l: i for i, l in enumerate(labels)}
     by_model = {}
     for i, l in enumerate(labels):
@@ -107,7 +91,6 @@ def targets(df):
         ex.append(lab2i.get(r.gt_label, -1) if r.gt_label else -1)
         mod.append(by_model.get(k, []))
     return ex, mod
-
 
 def main(reg=1e-3, epochs=60, lr=3e-3, final=0):
     m, tok = load_clip()
@@ -125,7 +108,7 @@ def main(reg=1e-3, epochs=60, lr=3e-3, final=0):
     sel = np.array([j for j, r in enumerate(rows) if r in set(keep)])
     X = torch.from_numpy(X[sel]).to(dev); rr = rows[sel]
     print("train photos", len(keep), "views", len(sel), flush=True)
-    # label masks
+
     M = torch.zeros(len(sel), len(labels), device=dev)
     for n, r in enumerate(rr):
         if ex[r] >= 0:
@@ -133,7 +116,7 @@ def main(reg=1e-3, epochs=60, lr=3e-3, final=0):
         else:
             M[n, mod[r]] = 1
     trained = (M.sum(0) > 0)
-    # rows that may move: every label of a model that has photos
+
     movable = torch.zeros(len(labels), dtype=torch.bool, device=dev)
     for i in range(len(labels)):
         if i != BG and any(EC.keys[i] == EC.keys[j] for j in torch.nonzero(trained).flatten().tolist()):
@@ -165,15 +148,12 @@ def main(reg=1e-3, epochs=60, lr=3e-3, final=0):
             print(ep + 1, round(loss.item(), 3), evaluate(), flush=True)
     d = (delta * movable[:, None]).detach().cpu().numpy()
     np.save(common.OUT / ("probe_delta_s3_final.npy" if final else "probe_delta_s3.npy"), d)
-    for tag in ([] if final else ev):  # scores in logit units, same as the exported head
+    for tag in ([] if final else ev):
         np.save(common.WORK / "eval2" / f"clip_mobileclip2_s3probe_{tag}.npy", (ev[tag] @ (W + delta * movable[:, None]).T).detach().cpu().numpy())
     print("movable labels", int(movable.sum()), "final", evaluate())
-
 
 if __name__ == "__main__":
     kw = {}
     for a in sys.argv[1:]:
         k, v = a.split("="); kw[k] = float(v) if "." in v or "e" in v else int(v)
     main(**kw)
-
-

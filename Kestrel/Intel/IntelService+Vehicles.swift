@@ -3,20 +3,16 @@ import CoreGraphics
 import QuartzCore
 import Vision
 
-// MARK: - Per-vehicle state
-
-/// Everything the intel service knows about one vehicle track. Main thread only.
 final class VehicleDossier {
     var evidence: [VehicleEvidence] = []
     var fused = FusedVehicleID()
     let created = CACurrentMediaTime()
-    /// Set when the track disappeared; the dossier is kept for a while in case the same car comes back.
+
     var endedAt: Double?
     var gallery: GallerySnapshot?
     var colour: String?
     var print: VNFeaturePrintObservation?
 
-    // Cloud model (Gemini or OpenRouter)
     var nextAnswer = 1
     var geminiAnswers = 0
     var calls = 0
@@ -24,12 +20,11 @@ final class VehicleDossier {
     var busy = false
     var lastCallEnd: Double = 0
     var lastTier: VehicleTier = .lite
-    /// Confidence the last Gemini answer reported.
+
     var lastReported: Double = 0
     var sentBestScore: Float = 0
     var watchCandidate = false
 
-    // Badge OCR
     var ocrRuns = 0
     var ocrBusy = false
     var ocrScore: Float = 0
@@ -43,11 +38,10 @@ final class VehicleDossier {
     var storedSignature = ""
 }
 
-/// What badge OCR found on a crop.
 struct BadgeReading {
     var badge: BadgeHit?
     var numbers: [ModelNumberParser.Hit] = []
-    /// Trim and drivetrain words (`SPORT`, `AWD`, `XLE`); never other text, so plates are not passed on.
+
     var words: [String] = []
 }
 
@@ -59,8 +53,6 @@ enum BadgeOCR {
         "OVERLAND", "SLT", "SLE", "LT", "LTZ", "Z71", "STI", "WRX", "NISMO", "PRO", "TREMOR", "RAPTOR", "PLUG-IN",
     ]
 
-    /// On-device text recognition over a vehicle crop. Only badge words, model numbers and trim words are returned;
-    /// all other text (plates included) is discarded. `accurate` is slower and reads small lettering better.
     static func read(_ image: CGImage, accurate: Bool) -> BadgeReading {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = accurate ? .accurate : .fast
@@ -83,14 +75,10 @@ enum BadgeOCR {
     }
 }
 
-// MARK: - Vehicle ID flow (main thread)
-
 extension IntelService {
     static let maxVehicleCalls = 3
     static let maxPriorityVehicleCalls = 4
 
-    /// Feed the latest gallery of a vehicle track. Cheap to call whenever the gallery changed: it updates the classifier
-    /// and re-ID evidence, schedules badge OCR, and starts a Gemini query when the policy allows one.
     func updateVehicle(trackID: String, gallery: GallerySnapshot, colour: String?) {
         guard Settings.intelEnabled, !gallery.shots.isEmpty else { return }
         let d: VehicleDossier
@@ -125,14 +113,12 @@ extension IntelService {
         considerQuery(trackID: trackID, d: d)
     }
 
-    /// The track is gone. Keeps what we learned for a while and remembers the ID for re-identification.
     func finishVehicle(_ trackID: String) {
         guard let d = dossiers[trackID] else { return }
         d.endedAt = CACurrentMediaTime()
         d.gallery = nil
     }
 
-    /// Called twice a second: lets waiting vehicles escalate and drops old dossiers.
     func reconsiderVehicles() {
         guard !dossiers.isEmpty else { return }
         let now = CACurrentMediaTime()
@@ -143,7 +129,7 @@ extension IntelService {
                 continue
             }
             if let gallery = d.gallery { runOnDevice(trackID: id, d: d, gallery: gallery) }
-            // Free tier: new cars wait for their turn and are served best view first.
+
             if quota.isFree, d.calls == 0, !isPriorityVehicle(id, d) {
                 waiting.append((id, d))
             } else {
@@ -154,8 +140,6 @@ extension IntelService {
         for (id, d) in waiting { considerQuery(trackID: id, d: d, ranked: true) }
     }
 
-    // MARK: Badge OCR
-
     private func scheduleOCR(trackID: String, d: VehicleDossier, gallery: GallerySnapshot) {
         guard !d.ocrBusy, let best = gallery.shots.first else { return }
         let accurate: Bool
@@ -165,7 +149,7 @@ extension IntelService {
         case 1:
             accurate = true
         case 2, 3:
-            // Only again when a clearly better crop arrived.
+
             guard best.score >= d.ocrScore * 1.3 else { return }
             accurate = true
         default:
@@ -200,11 +184,9 @@ extension IntelService {
         refuse(trackID)
     }
 
-    // MARK: On-device fallback
-
     private func runOnDevice(trackID: String, d: VehicleDossier, gallery: GallerySnapshot) {
         guard !d.onDeviceTried, OnDeviceVehicleID.isAvailable, let best = gallery.shots.first else { return }
-        // Used when the cloud is not an option, and when the free tier is throttling: the car still gets an ID.
+
         let now = CACurrentMediaTime()
         let cloudOff = !online || VisionRouting.routes().allSatisfy { $0.key.isEmpty || quota.isThrottled($0.quotaKey, now: now) }
         let starved = quota.isFree && d.calls == 0 && now - d.created > 6
@@ -230,13 +212,10 @@ extension IntelService {
         refuse(trackID)
     }
 
-    // MARK: Gemini policy
-
     private func isPriorityVehicle(_ trackID: String, _ d: VehicleDossier) -> Bool {
         lockedTrackID == trackID || watchHits[trackID] != nil || d.watchCandidate
     }
 
-    /// Should an already-answered vehicle be asked again with the stronger model?
     private func wantsEscalation(_ d: VehicleDossier, priority: Bool) -> Bool {
         if priority { return true }
         guard d.geminiAnswers > 0 else { return false }
@@ -250,7 +229,6 @@ extension IntelService {
         return false
     }
 
-    /// Up to `count` crops, best first, preferring different viewpoints.
     private func pickShots(_ shots: [GalleryShot], count: Int) -> [GalleryShot] {
         var pool = shots
         var chosen: [GalleryShot] = []
@@ -265,11 +243,6 @@ extension IntelService {
         return chosen
     }
 
-    /// Starts at most one Gemini request for this vehicle when the policy says so:
-    /// first pass with the fast model, then the strong model when unsure, disagreeing, locked or a watchlist candidate,
-    /// and again when a clearly better view (1.5x the best score sent so far) arrives. At most 3 calls (4 for priority).
-    /// On the free tier a car gets one first pass and one escalation (3 calls when locked or on the watchlist), two crops
-    /// at reduced image resolution, and only while the day's budget allows it.
     func considerQuery(trackID: String, d: VehicleDossier, ranked: Bool = false) {
         guard online, !d.busy, d.endedAt == nil, let gallery = d.gallery, let best = gallery.shots.first else { return }
         let now = CACurrentMediaTime()
@@ -283,12 +256,12 @@ extension IntelService {
 
         var chosen: VehicleTier?
         if d.calls == 0 {
-            // Wait briefly for a decent first view instead of spending a call on a small, blurry crop.
+
             if best.score >= 0.18 || now - d.created > 1.5 { chosen = .lite }
         } else {
             let escalation = Settings.escalationEnabled && Settings.aiProvider == .gemini
             if escalation, d.strongCalls == 0, wantsEscalation(d, priority: priority) {
-                // Wait a moment for a second view unless the vehicle matters.
+
                 if gallery.shots.count >= 2 || priority || now - d.created > 2.5 { chosen = .strong }
             }
             if chosen == nil, !free || priority, best.score >= d.sentBestScore * 1.5, !d.fused.confirmed || priority {
@@ -334,11 +307,11 @@ extension IntelService {
         d.sentBestScore = best.score
 
         enqueue(Job(kind: kind, routes: routes, ttl: free ? 20 : 25, isStale: { [weak self] in
-            // The track is gone, or the car was identified for certain while this waited.
+
             guard let d = self?.dossiers[trackID] else { return true }
             return d.endedAt != nil || (kind == .escalation && !priority && d.fused.confirmed)
         }, onStale: { [weak self] in
-            // Never sent: give the call back.
+
             guard let d = self?.dossiers[trackID] else { return }
             d.busy = false
             d.calls = max(0, d.calls - 1)
@@ -364,7 +337,6 @@ extension IntelService {
         d.geminiAnswers += 1
         d.lastReported = answer.reportedConfidence
 
-        // Keep the last 3 answers per tier.
         let source = VehicleQuery.evidenceSource(tier: tier, provider: provider)
         let ids = Set(d.evidence.filter { $0.source == source }.map { $0.answer })
         if ids.count >= 3, let oldest = ids.min() { d.evidence.removeAll { $0.source == source && $0.answer == oldest } }
@@ -381,7 +353,7 @@ extension IntelService {
                 manual: false
             )
             lastWatchHit = trackID
-            // A match locks on automatically, unless the user already has a target.
+
             if let driver = lockDriver, !driver.hasActiveLock {
                 driver.lockTrack(displayID: trackID, watchLabel: watchHits[trackID]?.label)
             }
@@ -391,9 +363,6 @@ extension IntelService {
         refreshTarget()
     }
 
-    // MARK: Fusion
-
-    /// Re-runs the fusion over all evidence and publishes the result.
     func refuse(_ trackID: String) {
         guard let d = dossiers[trackID] else { return }
         let fused = VehicleIDFusion.fuse(d.evidence, geminiAnswers: d.geminiAnswers)
@@ -401,7 +370,6 @@ extension IntelService {
         let intel = VehicleIntel(fused: fused, badge: d.badge?.text)
         if vehicles[trackID] != intel { vehicles[trackID] = intel }
 
-        // Remember good IDs so the same car seen again inherits them.
         if fused.stage.rawValue >= VehicleStage.model.rawValue, fused.confidence >= 0.7,
            d.evidence.contains(where: { $0.source != .reid }), let print = d.print, d.storedSignature != fused.display {
             d.storedSignature = fused.display

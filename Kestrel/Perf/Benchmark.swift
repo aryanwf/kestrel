@@ -10,8 +10,6 @@ struct BenchStats {
     var samples: Int
 }
 
-/// One detector fed with live camera frames for a few seconds. The normal detector idles meanwhile (the target lock
-/// keeps running). The first results are skipped so the model's first-use setup is not counted.
 final class BenchRun {
     let detector: Detector
     private let seconds: Double
@@ -32,12 +30,10 @@ final class BenchRun {
         detector.onResult = { [weak self] result in self?.receive(result) }
     }
 
-    /// Camera frame queue.
     func feed(_ buffer: CVPixelBuffer, captureTime: Double) {
         detector.process(buffer, time: CACurrentMediaTime(), captureTime: captureTime)
     }
 
-    /// Gives up (no frames arrived).
     func abort() {
         lock.lock()
         if finished {
@@ -94,7 +90,7 @@ struct BenchReport: Codable, Equatable {
     var thermalStart: String
     var thermalEnd: String
     var entries: [BenchEntry]
-    /// "FAST" or "BALANCED" (BALANCED runs YOLO26m).
+
     var recommended: String
     var note: String
 
@@ -109,8 +105,6 @@ struct BenchReport: Codable, Equatable {
     }
 }
 
-/// Settings > BENCHMARK: runs YOLO26n, s and m for about 3 s each on live frames, stores the numbers and
-/// recommends a profile. Needs the camera running.
 final class DetectorBenchmark: ObservableObject {
     static let shared = DetectorBenchmark()
 
@@ -177,15 +171,11 @@ final class DetectorBenchmark: ObservableObject {
         }
     }
 
-    /// Applies the recommendation to the settings.
     func applyRecommendation() {
         guard let report else { return }
         Settings.perfProfile = report.recommended == PerfProfile.fast.title ? .fast : .balanced
     }
 
-    /// BALANCED (YOLO26m at 45 fps) is the default. It is only recommended against when YOLO26m averages over 20 ms,
-    /// where the adaptive governor would drop detection to 30 Hz anyway. MAX is noted when YOLO26m fits in half a
-    /// 30 fps frame.
     static func recommend(_ entries: [BenchEntry]) -> (profile: PerfProfile, note: String) {
         let m = entries.first { $0.model == DetectorChoice.m.rawValue }?.meanMs
         guard let m else { return (.balanced, "YOLO26M DID NOT RUN") }

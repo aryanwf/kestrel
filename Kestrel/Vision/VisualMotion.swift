@@ -1,18 +1,14 @@
 import Foundation
 import CoreGraphics
 
-/// Global image motion between consecutive frames by tracking a sparse grid of patches on a 1/8 scale grey image
-/// (240x135 for 1080p). Block matching around a predicted position (the gyro rotation), sub-pixel refined, then a
-/// robust similarity fit (translation + scale about the centre) of what is left over. Scale captures forward motion
-/// (everything expands from the focus of expansion). About 0.5 ms for a 1080p frame; buffers are reused.
 final class VisualMotion {
     struct Result {
-        /// Residual in normalized frame units (after the predicted motion), and fractional scale.
+
         var tx: Double
         var ty: Double
         var s: Double
         var ok: Bool
-        /// Sums of (gyro-predicted . measured) and (gyro-predicted . gyro-predicted) motion, in grey pixels squared.
+
         var gyroNum: Double
         var gyroDen: Double
     }
@@ -51,9 +47,6 @@ final class VisualMotion {
 
     func reset() { hasPrev = false }
 
-    /// Adds `view` as the newest frame and, if there is an older one, estimates the motion between them.
-    /// `predict` maps a normalized point of the older frame to where it should be in the newer one (the search is
-    /// centred there); `gyroPredict` is the pure gyro map, only used for the gain statistics.
     func process(_ view: PixelView, pts: Double, predict: ((CGPoint) -> CGPoint)?,
                  gyroPredict: ((CGPoint) -> CGPoint)?) -> Result? {
         let w = view.width / Self.step
@@ -75,7 +68,6 @@ final class VisualMotion {
         return estimate(predict: predict, gyroPredict: gyroPredict)
     }
 
-    /// Each grey pixel is the mean of four 2x2 green blocks inside its 8x8 cell.
     private func fillGrey(_ view: PixelView) {
         let w = gw
         let h = gh
@@ -154,7 +146,6 @@ final class VisualMotion {
                         let y0 = cyI - half
                         guard x0 >= 0, y0 >= 0, x0 + P <= W, y0 + P <= H else { continue }
 
-                        // Enough texture to lock onto.
                         var grad = 0
                         for r in 0..<(P - 1) {
                             let base = (y0 + r) * W + x0
@@ -265,8 +256,6 @@ final class VisualMotion {
         return s.isEmpty ? 0 : s[s.count / 2]
     }
 
-    /// r_i = t + s * e_i with Cauchy weights (a few iterations), starting from the median so that outliers (moving
-    /// cars, mismatches) do not drag the estimate.
     private func robustFit() -> Fit {
         let n = rx.count
         var tx = Self.median(rx)
@@ -289,7 +278,7 @@ final class VisualMotion {
                 bs += w * (ex[k] * rx[k] + ey[k] * ry[k])
             }
             guard sw > 1e-9 else { break }
-            // Eliminate t from the normal equations, then solve for the scale.
+
             let denom = swee - (swx * swx + swy * swy) / sw
             if denom > 1e-6 {
                 s = max(-0.2, min(0.2, (bs - (swx * bx + swy * by) / sw) / denom))

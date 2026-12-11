@@ -1,4 +1,3 @@
-# Eval / training (Windows, CUDA): torch==2.11 cu128 works; export needs torch 2.7 + coremltools on Linux/macOS
 torch>=2.7
 torchvision
 open_clip_torch

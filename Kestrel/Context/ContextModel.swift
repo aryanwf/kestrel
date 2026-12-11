@@ -1,8 +1,6 @@
 import Foundation
 import QuartzCore
 
-/// Aggregates location, weather and camera stats for the HUD.
-/// All @Published values are mutated on the main thread only.
 final class ContextModel: ObservableObject {
     @Published var location = LocationSnapshot()
     @Published var weather: WeatherSnapshot?
@@ -11,7 +9,6 @@ final class ContextModel: ObservableObject {
     let locationService = LocationService()
     let weatherService = WeatherService()
 
-    /// Ego speed in m/s from GPS; nil when unknown or stale. Safe to read from any thread.
     var egoSpeedMps: Double? { locationService.egoSpeedMps }
 
     private var started = false
@@ -37,8 +34,6 @@ final class ContextModel: ObservableObject {
         }
     }
 
-    // MARK: Updates
-
     private func handle(_ snapshot: LocationSnapshot) {
         location = snapshot
         if snapshot.fix == .fix {
@@ -52,7 +47,7 @@ final class ContextModel: ObservableObject {
     }
 
     private func tick() {
-        // A fix older than 10 s counts as lost (e.g. tunnel).
+
         if location.fix == .fix, let time = location.timestamp, Date().timeIntervalSince(time) > 10 {
             location.fix = .searching
         }

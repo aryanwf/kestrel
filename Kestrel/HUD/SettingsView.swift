@@ -87,8 +87,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Detection
-
     private var detectionSection: some View {
         Section {
             Picker("Profile", selection: $perfProfile) {
@@ -129,8 +127,6 @@ struct SettingsView: View {
             Toggle("Outline licence plates", isOn: $showPlates)
         }
     }
-
-    // MARK: Car ID
 
     private var carIDSection: some View {
         Section {
@@ -190,7 +186,6 @@ struct SettingsView: View {
                  : "Plate text is never requested. Each car is identified from up to 2 views. OpenRouter has one model here, so there is no second opinion step.")
         }
     }
-
 
     private var openRouterSection: some View {
         Section {
@@ -266,8 +261,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Lock and watchlist
-
     private var watchlistSection: some View {
         Section {
             ForEach($watchlist) { $item in
@@ -286,8 +279,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Recording
-
     private var recordingSection: some View {
         Section {
             Toggle("Hide buttons while recording", isOn: $cleanRecording)
@@ -298,8 +289,6 @@ struct SettingsView: View {
             Text("With the buttons hidden, tap where the record button was to stop. When you stop, iOS lets you save the clip to Photos.")
         }
     }
-
-    // MARK: Advanced
 
     private var advancedSection: some View {
         Section {
@@ -345,7 +334,6 @@ struct SettingsView: View {
 
     private var free: Bool { apiTier == APITier.free.rawValue }
 
-    /// Paid-only models are hidden on the free tier unless one is already selected.
     private func visible(_ models: [String], selected: String) -> [String] {
         let list = free ? models.filter { !Settings.paidOnlyModels.contains($0) || $0 == selected } : models
         return list.contains(selected) ? list : list + [selected]
@@ -411,7 +399,6 @@ struct SettingsView: View {
     }
 }
 
-/// Per-model RPM / RPD / TPM entry. Blank fields fall back to the cautious defaults shown as placeholders.
 private struct LimitRow: View {
     let model: String
     var title: String?
@@ -455,11 +442,10 @@ private struct LimitRow: View {
     }
 }
 
-/// Today's calls and tokens for one model.
 private struct UsageRow: View {
     let model: String
     let free: Bool
-    /// Changes whenever the counters do, so the row redraws.
+
     let revision: Int
 
     var body: some View {

@@ -1,8 +1,3 @@
-"""Turn the AutoVision v5.13.0 Core ML package into Kestrel's CarClassifier.mlpackage (+ labels json).
-
-The network is unchanged (FP16 mlprogram, 384x384 RGB image input with ImageNet scale/bias baked in,
-output `logits` [1,897]). We only rename it, rewrite the metadata and write labels in the Kestrel format.
-"""
 import json
 import shutil
 import zipfile
@@ -18,7 +13,6 @@ PKG = OUT / "CarClassifier.mlpackage"
 
 LICENSE = ("Weights: AutoVision v5.13.0 by bmoldo (github.com/bmoldo/carvision), PolyForm Noncommercial 1.0.0. "
            "Non-commercial use only; commercial use needs a licence from the author.")
-
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
@@ -50,7 +44,6 @@ def main():
     zip_package(PKG)
     print("wrote", PKG, "labels", len(labels))
 
-
 def zip_package(pkg: Path):
     z = pkg.parent / (pkg.name + ".zip")
     if z.exists():
@@ -60,7 +53,6 @@ def zip_package(pkg: Path):
             if p.is_file():
                 zf.write(p, p.relative_to(pkg.parent).as_posix())
     print(z, round(z.stat().st_size / 1e6, 1), "MB")
-
 
 if __name__ == "__main__":
     main()

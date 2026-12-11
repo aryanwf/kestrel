@@ -1,15 +1,14 @@
 import AVFoundation
 
-/// Live exposure / lens readout sampled from the capture device a few times per second.
 struct CameraStats: Equatable {
     var iso: Float = 0
-    /// Seconds.
+
     var exposureSeconds: Double = 0
-    /// Nil when the white balance gains are not valid yet.
+
     var whiteBalanceKelvin: Int?
-    /// 0 (near) ... 1 (far).
+
     var lensPosition: Float = 0
-    /// Horizontal field of view in degrees.
+
     var fieldOfView: Float = 0
     var width: Int = 0
     var height: Int = 0
@@ -29,7 +28,6 @@ struct CameraStats: Equatable {
         let frame = CMTimeGetSeconds(device.activeVideoMinFrameDuration)
         if frame > 0 { stats.fps = Int((1 / frame).rounded()) }
 
-        // temperatureAndTintValues raises an exception if any gain is outside 1...maxWhiteBalanceGain.
         let raw = device.deviceWhiteBalanceGains
         let maxGain = device.maxWhiteBalanceGain
         func clamp(_ v: Float) -> Float { min(max(v, 1), maxGain) }

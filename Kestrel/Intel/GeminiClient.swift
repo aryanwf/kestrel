@@ -1,7 +1,6 @@
 import Foundation
 import UIKit
 
-/// Minimal Codable JSON value, used for the response schema.
 enum JSONValue: Codable, Equatable {
     case string(String)
     case number(Double)
@@ -42,7 +41,6 @@ enum JSONValue: Codable, Equatable {
     }
 }
 
-/// Small builders for Gemini `responseSchema` objects.
 enum Schema {
     static func string(_ description: String? = nil) -> JSONValue {
         var o: [String: JSONValue] = ["type": .string("string")]
@@ -62,7 +60,6 @@ enum Schema {
         return .object(o)
     }
 
-    /// Allows `null` for this field.
     static func nullable(_ value: JSONValue) -> JSONValue {
         guard case .object(var fields) = value else { return value }
         fields["nullable"] = .bool(true)
@@ -89,14 +86,14 @@ enum GeminiError: Error {
     case noKey
     case offline
     case timeout
-    /// `daily` is true when the per-day quota is used up (it resets at midnight Pacific).
+
     case rateLimited(retryAfter: Double?, daily: Bool)
-    /// HTTP 403 FREE_TIER_VERIFICATION_REQUIRED: the account must be verified in AI Studio.
+
     case verifyRequired
     case server(Int)
     case http(Int, String)
     case blocked
-    /// HTTP 400 that rejects the request shape (unknown field or invalid value), not the key.
+
     case formatError(String)
     case emptyResponse
     case decoding
@@ -198,7 +195,6 @@ private struct ErrorEnvelope: Decodable {
     let error: Body?
 }
 
-/// REST client for `models/{model}:generateContent`. Safe to use from any thread.
 struct GeminiClient {
     static let endpoint = "https://generativelanguage.googleapis.com/v1beta/models"
 
@@ -216,9 +212,6 @@ struct GeminiClient {
 
     static func isLite(_ model: String) -> Bool { model.lowercased().contains("lite") }
 
-    /// Thinking effort that the model accepts, as the REST enum name (MINIMAL, LOW, MEDIUM, HIGH). Only Flash-Lite takes "minimal"; 3.8 Flash and the Gemini 4 models
-    /// reject it, so they get "low" at the least. The level is always sent explicitly (Gemini 4 defaults to high,
-    /// which burns output tokens). "xhigh" is never sent.
     static func thinkingLevel(for model: String, requested: String? = nil) -> String {
         let level = (requested ?? (isLite(model) ? "minimal" : "low")).lowercased()
         switch level {
@@ -228,7 +221,6 @@ struct GeminiClient {
         }
     }
 
-    /// Sends one request and returns the model's text (JSON text when a schema is given).
     func generate(
         apiKey: String,
         model: String,
@@ -242,7 +234,6 @@ struct GeminiClient {
                            schema: schema, maxOutputTokens: maxOutputTokens, thinkingLevel: nil, mediaResolution: mediaResolution)
     }
 
-    /// Features a model rejected with HTTP 400 this session; they are not sent to it again.
     private enum Feature: String { case media, thinking }
     private static let disabledLock = NSLock()
     private static var disabled: Set<String> = []
@@ -255,7 +246,6 @@ struct GeminiClient {
         disabled.insert("\(model)|\(feature.rawValue)")
     }
 
-    /// Which optional field a 400 message complains about, if any.
     private static func rejectedFeature(_ error: GeminiError) -> Feature? {
         guard case .http(400, let message) = error else { return nil }
         let m = message.lowercased()
@@ -264,11 +254,9 @@ struct GeminiClient {
         return nil
     }
 
-    /// Image token budget per image (280 / 560 / 1120 on Gemini 3 and 4). nil keeps the model default (high).
     static let lowRes = "MEDIA_RESOLUTION_LOW"
     static let mediumRes = "MEDIA_RESOLUTION_MEDIUM"
 
-    /// Error for a non-200 answer, with the server's `retryDelay` and daily-quota hints parsed out of the body.
     static func classify(code: Int, data: Data, retryAfterHeader: String?) -> GeminiError {
         let body = String(data: data, encoding: .utf8) ?? ""
         let lower = body.lowercased()
@@ -287,7 +275,6 @@ struct GeminiClient {
         return .http(code, String(message.prefix(120)))
     }
 
-    /// Full form: optional system instruction, several images (sent before the prompt) and an explicit thinking level.
     func generate(
         apiKey: String,
         model: String,
@@ -419,7 +406,6 @@ struct GeminiClient {
         return (text, usage)
     }
 
-    /// Tiny text-only request used by the settings screen. Returns "OK" or an error summary.
     func testKey(apiKey: String, model: String) async -> String {
         do {
             _ = try await generate(apiKey: apiKey, model: model, prompt: "Reply with the single word OK.", jpeg: nil, schema: nil, maxOutputTokens: 32)
@@ -431,7 +417,6 @@ struct GeminiClient {
         }
     }
 
-    /// Downscales to `maxDimension`, encodes JPEG.
     static func jpeg(from image: CGImage, maxDimension: CGFloat, quality: CGFloat = 0.7) -> Data? {
         let w = CGFloat(image.width)
         let h = CGFloat(image.height)

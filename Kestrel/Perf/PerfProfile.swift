@@ -1,11 +1,5 @@
 import Foundation
 
-/// How the phone's time and heat are spent. Stored in the `perfProfile` setting (`fast`, `balanced`, `max`).
-///
-/// - FAST: 1080p60 camera, YOLO26n. The old behaviour.
-/// - BALANCED (default): 1080p45, YOLO26m. The extra 5.5 ms per frame goes into
-///   plates on up to 5 vehicles, an always-accurate target lock and more crops for vehicle ID.
-/// - MAX: 1080p30, YOLO26m on every frame, plates on every frame, the most crops for vehicle ID.
 enum PerfProfile: String, CaseIterable {
     case fast
     case balanced
@@ -29,7 +23,6 @@ enum PerfProfile: String, CaseIterable {
         }
     }
 
-    /// Camera frame rate asked for. Falls back to the next lower rate the camera offers.
     var cameraFPS: Int {
         switch self {
         case .fast: return 60
@@ -38,10 +31,8 @@ enum PerfProfile: String, CaseIterable {
         }
     }
 
-    /// Upper limit for the HUD canvas redraw rate (the lock and the boxes only change at the camera rate).
     var hudHz: Double { Double(cameraFPS) }
 
-    /// Vehicle tracks get a colour vote and a gallery look every Nth analysed frame.
     var colourEvery: Int {
         switch self {
         case .fast: return 6
@@ -50,7 +41,6 @@ enum PerfProfile: String, CaseIterable {
         }
     }
 
-    /// Feature print crops requested per detector frame.
     var printsPerFrame: Int {
         switch self {
         case .fast: return 2
@@ -59,7 +49,6 @@ enum PerfProfile: String, CaseIterable {
         }
     }
 
-    /// Car classifier crops that may run in one detector window (the scheduler still checks the time budget).
     var classifierPerWindow: Int {
         switch self {
         case .fast: return 1
@@ -67,7 +56,6 @@ enum PerfProfile: String, CaseIterable {
         }
     }
 
-    /// Shortest time between two saved views of the same vehicle.
     var galleryMinAdd: Double {
         switch self {
         case .fast: return 0.5
@@ -76,14 +64,12 @@ enum PerfProfile: String, CaseIterable {
         }
     }
 
-    /// FAST may let the lock fall back to the cheaper Vision tracker level; the others keep `.accurate`.
     var lockAlwaysAccurate: Bool { self != .fast }
 
     func isHot(_ thermal: ProcessInfo.ThermalState) -> Bool {
         thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue
     }
 
-    /// BALANCED and MAX run YOLO26m. Only a critical thermal state swaps it for YOLO26s.
     func detector(thermal: ProcessInfo.ThermalState) -> DetectorChoice {
         switch self {
         case .fast: return .n
@@ -91,8 +77,6 @@ enum PerfProfile: String, CaseIterable {
         }
     }
 
-    /// Detector passes per second. FAST and BALANCED drop to 30 Hz when hot (serious for a while, or critical) or when
-    /// the inference time is too high; MAX already runs at 30 Hz.
     func detectHz(thermal: ProcessInfo.ThermalState, adaptiveHalved: Bool) -> Int {
         let hot = isHot(thermal)
         switch self {
@@ -102,7 +86,6 @@ enum PerfProfile: String, CaseIterable {
         }
     }
 
-    /// Plate detector plan: run every `every`th detector pass on up to `count` vehicles. Nil when off.
     func platePlan(thermal: ProcessInfo.ThermalState) -> (every: Int, count: Int)? {
         if thermal == .critical { return nil }
         let hot = isHot(thermal)

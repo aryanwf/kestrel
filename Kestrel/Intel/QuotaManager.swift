@@ -1,9 +1,8 @@
 import Foundation
 import QuartzCore
 
-/// What a Gemini request is for. Lower raw value = more important.
 enum IntelKind: Int, Comparable {
-    /// Locked vehicle, or the identification of a locked non-vehicle target.
+
     case locked = 0
     case watch
     case firstPass
@@ -13,18 +12,16 @@ enum IntelKind: Int, Comparable {
 
     static func < (a: IntelKind, b: IntelKind) -> Bool { a.rawValue < b.rawValue }
 
-    /// The two kinds that may use the reserved part of the daily budget.
     var reserved: Bool { rawValue <= IntelKind.watch.rawValue }
 }
 
-/// One model's calls and tokens for one Pacific day.
 struct DayUsage: Codable, Equatable {
     var day = ""
     var calls = 0
     var prompt = 0
     var candidates = 0
     var thoughts = 0
-    /// The server said the daily quota is used up (HTTP 429, per-day quota).
+
     var exhausted = false
 
     var tokens: Int { prompt + candidates + thoughts }
@@ -36,9 +33,6 @@ enum Admission {
     case deny
 }
 
-/// Per-model rate limiting for the cloud vision APIs (Gemini models, and OpenRouter under the keys `or:free` and `or:<model>`): token bucket at 70% of RPM, one request in flight per model on the
-/// free tier, daily counters that reset at midnight Pacific (OpenRouter: midnight UTC), 429 back-off, and the feature policy that turns
-/// features off as the day's budget runs down. Main thread only (`recordUsage` hops to main by itself).
 final class QuotaManager: ObservableObject {
     static let shared = QuotaManager()
     static let pacific = TimeZone(identifier: "America/Los_Angeles") ?? TimeZone(secondsFromGMT: -8 * 3600)!
@@ -52,13 +46,11 @@ final class QuotaManager: ObservableObject {
 
     static func isOpenRouter(_ key: String) -> Bool { key.hasPrefix("or:") }
 
-    /// Share of RPM the app uses.
     static let rpmShare = 0.7
-    /// Share of each day's requests only locked targets and watchlist cars may use.
+
     static let reserve = 0.2
     static let firstPassPerMinute = 8
 
-    /// Bumped on every change, for views that show the counters.
     @Published private(set) var revision = 0
     private(set) var verifyRequired = false
 
@@ -86,21 +78,17 @@ final class QuotaManager: ObservableObject {
         roll()
     }
 
-    // MARK: Time
-
     private static func calendar(utc: Bool) -> Calendar {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = utc ? (TimeZone(secondsFromGMT: 0) ?? pacific) : pacific
         return cal
     }
 
-    /// `2026-12-11` for the Pacific day containing `date` (the UTC day for OpenRouter).
     static func dayKey(_ date: Date = Date(), utc: Bool = false) -> String {
         let c = calendar(utc: utc).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// The next Pacific midnight (daylight saving aware), or the next UTC midnight.
     static func nextReset(after date: Date = Date(), utc: Bool = false) -> Date {
         let cal = calendar(utc: utc)
         let start = cal.startOfDay(for: date)
@@ -139,8 +127,6 @@ final class QuotaManager: ObservableObject {
         revision &+= 1
     }
 
-    // MARK: Reading state
-
     func limited(_ model: String) -> Bool {
         if Self.isOpenRouter(model) { return model == Self.openRouterFreeKey }
         return Settings.apiTier == .free
@@ -161,13 +147,11 @@ final class QuotaManager: ObservableObject {
         save()
     }
 
-    /// Requests left today by the entered limit. nil on the paid tier.
     func remaining(_ model: String) -> Int? {
         guard limited(model) else { return nil }
         return max(0, Settings.limits(for: model).rpd - today(model).calls)
     }
 
-    /// Share of today's requests left (0...1). nil on the paid tier.
     func fraction(_ model: String) -> Double? {
         guard limited(model) else { return nil }
         let rpd = max(1, Settings.limits(for: model).rpd)
@@ -187,14 +171,12 @@ final class QuotaManager: ObservableObject {
         blockedUntil(model) > now || isExhausted(model) || (!Self.isOpenRouter(model) && verifyRequired && verifyUntil > now)
     }
 
-    /// The cloud is slowing down or running out for this model: lean on the on-device sources.
     func isThrottled(_ model: String, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         if isBlocked(model, now: now) { return true }
         guard limited(model) else { return false }
         return (fraction(model) ?? 1) < Self.reserve
     }
 
-    /// Feature policy: a feature stays on only while enough of the day's requests are left.
     func policyAllows(_ kind: IntelKind, model: String) -> Bool {
         if isExhausted(model) { return false }
         guard limited(model), let f = fraction(model) else { return true }
@@ -207,7 +189,6 @@ final class QuotaManager: ObservableObject {
         }
     }
 
-    /// New vehicles are identified at most 8 a minute on the free tier.
     func firstPassAvailable(now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         guard isFree else { return true }
         firstPassTimes.removeAll { now - $0 > 60 }
@@ -218,9 +199,6 @@ final class QuotaManager: ObservableObject {
         if isFree { firstPassTimes.append(now) }
     }
 
-    // MARK: Admission
-
-    /// Whether a request of this kind may start now. Does not change any counter; call `started` when it does.
     func admit(model: String, kind: IntelKind, now: CFTimeInterval = CACurrentMediaTime()) -> Admission {
         if isExhausted(model) { return .deny }
         if !policyAllows(kind, model: model) { return .deny }
@@ -247,8 +225,6 @@ final class QuotaManager: ObservableObject {
         return .go
     }
 
-    // MARK: Events
-
     func started(model: String, now: CFTimeInterval = CACurrentMediaTime()) {
         var r = runtime[model] ?? Runtime()
         r.inFlight += 1
@@ -271,7 +247,6 @@ final class QuotaManager: ObservableObject {
         }
     }
 
-    /// Token counts from a response. Safe from any thread.
     func recordUsage(model: String, usage u: VisionUsage) {
         DispatchQueue.main.async {
             let now = CACurrentMediaTime()
@@ -287,8 +262,6 @@ final class QuotaManager: ObservableObject {
         }
     }
 
-    /// HTTP 429. A daily quota error pauses the model until the next reset; otherwise the model waits for the
-    /// server's `retryDelay`, or 5 s x 2^n (cap 60 s) with jitter. Returns the wait in seconds (0 for a daily quota).
     @discardableResult
     func rateLimited(model: String, retryDelay: Double?, daily: Bool, now: CFTimeInterval = CACurrentMediaTime()) -> TimeInterval {
         if daily {
@@ -310,7 +283,6 @@ final class QuotaManager: ObservableObject {
         return delay
     }
 
-    /// HTTP 5xx or a lost connection: short exponential wait for this model.
     func backOff(model: String, now: CFTimeInterval = CACurrentMediaTime()) {
         var r = runtime[model] ?? Runtime()
         r.step += 1
@@ -318,7 +290,6 @@ final class QuotaManager: ObservableObject {
         runtime[model] = r
     }
 
-    /// HTTP 403 FREE_TIER_VERIFICATION_REQUIRED: the account needs verifying in AI Studio. Retries once a minute.
     func needsVerification(now: CFTimeInterval = CACurrentMediaTime()) {
         verifyRequired = true
         verifyUntil = now + 60
@@ -339,9 +310,6 @@ final class QuotaManager: ObservableObject {
         save()
     }
 
-    // MARK: HUD
-
-    /// `FREE 212/500` for the model with the least left; nil when none of the models is on free-tier limits.
     func badge(models: [String]) -> (text: String, fraction: Double)? {
         var worst: (String, Double)?
         for model in models where limited(model) {

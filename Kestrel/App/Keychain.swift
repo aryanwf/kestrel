@@ -1,7 +1,6 @@
 import Foundation
 import Security
 
-/// Minimal generic-password Keychain wrapper for one string secret.
 enum Keychain {
     static let service = "com.aryanwf.kestrel"
 
