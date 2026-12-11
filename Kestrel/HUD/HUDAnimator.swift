@@ -32,6 +32,9 @@ struct DisplayTrack {
     let tabSlide: CGFloat
 
     let flash: Double
+
+    let drawIn: Double
+    let moving: Double
 }
 
 final class DisplayState {
@@ -46,9 +49,25 @@ final class DisplayState {
 
         var snapError = 1.2
         var snapRate = 40.0
+
+        var parkedSpeed = 0.06
+        var parkedError = 0.04
+        var parkedRate = 2.2
     }
 
+    static let trailCapacity = 16
+    private static let trailInterval = 1.0 / 30
+    private static let movingStart = 0.05
+    private static let movingFull = 0.12
+
     var track: Track?
+    var appearSeconds = 0.2
+    private(set) var movingAmount = 0.0
+    private(set) var trailCount = 0
+    private var trailHead = 0
+    private var trailPoints = [SIMD2<Double>](repeating: .zero, count: DisplayState.trailCapacity)
+    private var trailTimes = [Double](repeating: 0, count: DisplayState.trailCapacity)
+    private var lastTrailSample = 0.0
     private var x = SIMD4<Double>(repeating: 0)
     private var v = SIMD4<Double>(repeating: 0)
     private var prevTarget = SIMD4<Double>(repeating: 0)
@@ -69,7 +88,31 @@ final class DisplayState {
         CGRect(x: x[0] - x[2] / 2, y: x[1] - x[3] / 2, width: x[2], height: x[3])
     }
 
-    func reset() { started = false }
+    func reset() {
+        started = false
+        trailCount = 0
+        movingAmount = 0
+    }
+
+    var velocity: CGVector { CGVector(dx: v[0], dy: v[1]) }
+
+    func updateMotion(now: Double, dt: Double) {
+        let speed = (v[0] * v[0] + v[1] * v[1]).squareRoot()
+        let t = min(max((speed - Self.movingStart) / (Self.movingFull - Self.movingStart), 0), 1)
+        let target = t * t * (3 - 2 * t)
+        movingAmount += (target - movingAmount) * min(1, dt * 6)
+        guard now - lastTrailSample >= Self.trailInterval else { return }
+        lastTrailSample = now
+        trailPoints[trailHead] = SIMD2<Double>(x[0], x[1])
+        trailTimes[trailHead] = now
+        trailHead = (trailHead + 1) % Self.trailCapacity
+        trailCount = min(trailCount + 1, Self.trailCapacity)
+    }
+
+    func trailSample(_ index: Int) -> (point: SIMD2<Double>, time: Double) {
+        let slot = (trailHead - trailCount + index + Self.trailCapacity * 2) % Self.trailCapacity
+        return (trailPoints[slot], trailTimes[slot])
+    }
 
     func step(a: CGRect, b: CGRect, probe: Double, dt: Double, smoothing: Bool, params: Params) {
         let ta = SIMD4<Double>(Double(a.midX), Double(a.midY), Double(a.width), Double(a.height))
@@ -96,6 +139,7 @@ final class DisplayState {
             } else {
                 omega = params.sizeBase + params.sizeSpeed * speed + params.sizeError * error
             }
+            if speed < params.parkedSpeed, error < params.parkedError { omega = min(omega, params.parkedRate) }
             if error > params.snapError { omega = max(omega, params.snapRate) }
             omega = min(omega, 120)
             let decay = exp(-omega * dt)
@@ -110,7 +154,7 @@ final class DisplayState {
 
     func advance(visible: Bool, dt: Double) {
         if visible {
-            appear = min(1, appear + dt / 0.2)
+            appear = min(1, appear + dt / appearSeconds)
             hide = max(0, hide - dt / 0.1)
         } else {
             hide = min(1, hide + dt / 0.15)
@@ -121,11 +165,16 @@ final class DisplayState {
     var alpha: Double { HUDEase.out(min(1, appear * 1.8)) * (1 - hide * hide) }
     var scale: Double { (1.25 - 0.25 * easeIn) * (1 + 0.06 * HUDEase.out(hide)) }
     var arm: Double { 0.35 + 0.65 * easeIn }
+    var drawIn: Double {
+        let k = min(max(appear, 0), 1) - 1
+        let overshoot = 1.4
+        return (1 + (overshoot + 1) * k * k * k + overshoot * k * k) * (1 - HUDEase.out(hide))
+    }
     var tabAlpha: Double {
 
-        HUDEase.out((appear * 0.2 - 0.06) / 0.12) * (1 - min(1, hide / 0.6))
+        HUDEase.out((appear * appearSeconds - 0.06) / 0.12) * (1 - min(1, hide / 0.6))
     }
-    var tabSlide: Double { (1 - HUDEase.out((appear * 0.2 - 0.06) / 0.12)) * 4 }
+    var tabSlide: Double { (1 - HUDEase.out((appear * appearSeconds - 0.06) / 0.12)) * 4 }
     var flash: Double { max(0, 1 - appear / 0.35) * (1 - hide) }
 
     struct TabText {
@@ -175,6 +224,7 @@ final class HUDAnimator {
     var isVisible: ((Track) -> Bool)?
     private(set) var latency = Double(HUDAnimator.defaultLatencyMs) / 1000
     private(set) var smoothing = true
+    private(set) var options = HUDOptions()
 
     private var states: [Int: DisplayState] = [:]
     private var lockState: DisplayState?
@@ -190,7 +240,10 @@ final class HUDAnimator {
         smoothing = (defaults.object(forKey: SettingsKey.boxSmoothing) as? Bool) ?? true
         let ms = (defaults.object(forKey: SettingsKey.boxLatencyMs) as? Int) ?? Self.defaultLatencyMs
         latency = Double(min(max(ms, 0), 150)) / 1000
+        options = HUDOptions.read()
     }
+
+    private var appearSeconds: Double { options.style == .futuristic ? 0.34 : 0.2 }
 
     func update(tracks: [Track], now: Double) -> [DisplayTrack] {
         refreshSettings(now: now)
@@ -211,9 +264,11 @@ final class HUDAnimator {
             states[t.id] = s
             s.track = t
             if gap { s.reset() }
+            s.appearSeconds = appearSeconds
             s.advance(visible: isVisible?(t) ?? true, dt: dt)
             s.step(a: t.displayRect(at: renderTime), b: t.displayRect(at: renderTime + 0.02), probe: 0.02,
                    dt: dt, smoothing: smoothing, params: params)
+            s.updateMotion(now: now, dt: dt)
             out.append(make(t, s))
         }
 
@@ -230,6 +285,7 @@ final class HUDAnimator {
             }
             s.step(a: t.displayRect(at: renderTime), b: t.displayRect(at: renderTime + 0.02), probe: 0.02,
                    dt: dt, smoothing: smoothing, params: params)
+            s.updateMotion(now: now, dt: dt)
             out.append(make(t, s))
         }
         for id in finished { states.removeValue(forKey: id) }
@@ -238,7 +294,8 @@ final class HUDAnimator {
 
     private func make(_ t: Track, _ s: DisplayState) -> DisplayTrack {
         DisplayTrack(track: t, state: s, rect: s.rect, alpha: s.alpha, scale: CGFloat(s.scale), arm: CGFloat(s.arm),
-                     tabAlpha: s.tabAlpha, tabSlide: CGFloat(s.tabSlide), flash: s.flash)
+                     tabAlpha: s.tabAlpha, tabSlide: CGFloat(s.tabSlide), flash: s.flash,
+                     drawIn: s.drawIn, moving: s.movingAmount)
     }
 
     func smoothedLockRect(_ lock: TargetLockState, now: Double) -> CGRect {

@@ -50,6 +50,8 @@ struct TargetLockState {
 
     var ownVelocity: CGVector = .zero
 
+    var silhouette: SilhouetteOutline?
+
     func predictedRect(at t: Double) -> CGRect {
         guard phase != .lost else { return rect }
         guard motionTime > 0 else {
@@ -124,6 +126,7 @@ final class TargetLock {
     private let lock = NSLock()
     private let trackQueue = DispatchQueue(label: "kestrel.lock.track", qos: .userInteractive)
     private let workQueue = DispatchQueue(label: "kestrel.lock.work", qos: .userInitiated)
+    private let silhouettes = LockSilhouetteGenerator()
     private var ciContext: CIContext { Imaging.context }
 
     private struct GalleryItem {
@@ -264,12 +267,20 @@ final class TargetLock {
         lock.lock()
         latestBuffer = buffer
         frameCount += 1
-        guard state != nil, state?.phase != .lost, !tracking, frameCount % max(1, frameStride) == 0 else {
-            lock.unlock()
-            return
+        var silhouetteTarget: (id: Int, rect: CGRect, trackMs: Double)?
+        if let current = state, current.phase == .locked {
+            silhouetteTarget = (current.id, current.rect, current.trackMs)
         }
-        tracking = true
+        let shouldTrack = state != nil && state?.phase != .lost && !tracking && frameCount % max(1, frameStride) == 0
+        if shouldTrack { tracking = true }
         lock.unlock()
+
+        if let target = silhouetteTarget {
+            silhouettes.submit(buffer: buffer, rect: target.rect, lockID: target.id, trackMs: target.trackMs) { [weak self] outline in
+                self?.storeSilhouette(outline)
+            }
+        }
+        guard shouldTrack else { return }
 
         trackQueue.async { [self] in
             trackFrame(buffer, time, pts: captureTime > 0 ? captureTime : time)
@@ -277,6 +288,12 @@ final class TargetLock {
             tracking = false
             lock.unlock()
         }
+    }
+
+    private func storeSilhouette(_ outline: SilhouetteOutline) {
+        lock.lock()
+        if state?.id == outline.lockID, state?.phase == .locked { state?.silhouette = outline }
+        lock.unlock()
     }
 
     func fuse(tracks: [Track], detections: [Detection], time: Double) {

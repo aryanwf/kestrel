@@ -44,18 +44,18 @@ final class TrackState {
 
 final class Tracker {
     var confirmHits = 3
-    var tentativeMaxMisses = 3
+    var tentativeMaxMisses = 4
 
-    var coastSeconds = 0.5
+    var coastSeconds = 0.7
 
-    var lostKeepSeconds = 2.0
+    var lostKeepSeconds = 3.5
 
     var highConfidence: Float = 0.35
 
     var lowConfidence: Float = 0.10
     var minBirthConfidence: Float = 0.35
     var highMaxCost = 0.8
-    var lowMaxCost = 0.55
+    var lowMaxCost = 0.6
     var lowMinIoU: CGFloat = 0.3
 
     var policy = DisplayPolicy()
