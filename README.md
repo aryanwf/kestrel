@@ -23,6 +23,7 @@ Open Settings (gear, top right):
 - Licence plate outlines (plate text is never read)
 - Performance profiles: FAST, BALANCED, MAX
 - Screen recording
+- Front camera with TrueDepth night vision
 
 ## Models and licences
 

@@ -14,10 +14,27 @@ enum CameraLens: String {
     }
 }
 
-final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+enum CameraPosition: String {
+    case back
+    case front
+
+    static var stored: CameraPosition {
+        CameraPosition(rawValue: UserDefaults.standard.string(forKey: NightVisionKey.cameraPosition) ?? "") ?? .back
+    }
+}
+
+struct CameraSource: Equatable {
+    var position: CameraPosition
+    var nightVision: Bool
+}
+
+final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureDataOutputSynchronizerDelegate {
     let session = AVCaptureSession()
 
     var onFrame: ((CVPixelBuffer) -> Void)?
+    var onDepth: ((DepthFrame) -> Void)?
+    var onSource: ((CameraSource) -> Void)?
+    var onAmbientLight: ((Float) -> Void)?
     var onFPS: ((Double) -> Void)?
     var onInfo: ((String) -> Void)?
     var onError: ((String) -> Void)?
@@ -42,6 +59,11 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var lastInfo: String?
     private var currentInput: AVCaptureDeviceInput?
     private var currentLens = CameraLens.wide
+    private var currentPosition = CameraPosition.back
+    private var currentNight = false
+    private var nightUnavailable = false
+    private let depthOutput = AVCaptureDepthDataOutput()
+    private var synchronizer: AVCaptureDataOutputSynchronizer?
 
     private var requestedFPS = PerfProfile.current.cameraFPS
 
@@ -58,6 +80,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { [weak self] _ in
+            self?.applyStoredSource()
             self?.applyStoredLens()
             self?.applyStoredProfile()
         }
@@ -130,60 +153,211 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     }
 
     private func configure() -> Bool {
+        let position = CameraPosition.stored
+        return installSource(position: position, night: wantsNight(position))
+    }
+
+    private func wantsNight(_ position: CameraPosition) -> Bool {
+        position == .front && NightVisionSettings.enabled && NightVisionSupport.isAvailable && !nightUnavailable
+    }
+
+    private func applyStoredSource() {
+        sessionQueue.async { [self] in
+            guard configured else { return }
+            if !NightVisionSettings.enabled { nightUnavailable = false }
+            let position = CameraPosition.stored
+            let night = wantsNight(position)
+            guard position != currentPosition || night != currentNight else { return }
+            installSource(position: position, night: night)
+        }
+    }
+
+    private func revertStoredPosition() {
+        let position = currentPosition
+        DispatchQueue.main.async {
+            UserDefaults.standard.set(position.rawValue, forKey: NightVisionKey.cameraPosition)
+        }
+    }
+
+    @discardableResult
+    private func installSource(position: CameraPosition, night: Bool) -> Bool {
         var lens = CameraLens.stored
-        if lens == .ultraWide, AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) == nil {
+        if position == .back, lens == .ultraWide,
+           AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) == nil {
             lens = .wide
         }
-        guard let device = AVCaptureDevice.default(lens.deviceType, for: .video, position: .back),
+        guard let device = Self.captureDevice(position: position, night: night, lens: lens),
               let input = try? AVCaptureDeviceInput(device: device) else {
-            onError?("No back camera available")
+            onError?(position == .front ? "Front camera not available" : "No back camera available")
+            revertStoredPosition()
             return false
         }
-        currentLens = lens
-        currentInput = input
 
+        stopSynchronizer()
+        let previous = currentInput
         session.beginConfiguration()
-        session.sessionPreset = .hd1920x1080
+        if let previous { session.removeInput(previous) }
         guard session.canAddInput(input) else {
+            if let previous, session.canAddInput(previous) { session.addInput(previous) }
             session.commitConfiguration()
             onError?("Cannot add camera input")
+            revertStoredPosition()
             return false
         }
         session.addInput(input)
+        session.sessionPreset = night ? .inputPriority : .hd1920x1080
 
-        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        output.alwaysDiscardsLateVideoFrames = true
-        output.setSampleBufferDelegate(self, queue: frameQueue)
-        guard session.canAddOutput(output) else {
-            session.commitConfiguration()
-            onError?("Cannot add video output")
-            return false
+        if !session.outputs.contains(output) {
+            output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            output.alwaysDiscardsLateVideoFrames = true
+            output.setSampleBufferDelegate(self, queue: frameQueue)
+            guard session.canAddOutput(output) else {
+                session.commitConfiguration()
+                onError?("Cannot add video output")
+                return false
+            }
+            session.addOutput(output)
         }
-        session.addOutput(output)
+
+        var depthAttached = false
+        if night {
+            if !session.outputs.contains(depthOutput) {
+                depthOutput.isFilteringEnabled = true
+                depthOutput.alwaysDiscardsLateDepthData = true
+                if session.canAddOutput(depthOutput) { session.addOutput(depthOutput) }
+            }
+            depthAttached = session.outputs.contains(depthOutput)
+        } else if session.outputs.contains(depthOutput) {
+            session.removeOutput(depthOutput)
+        }
         session.commitConfiguration()
 
-        requestedFPS = PerfProfile.current.cameraFPS
-        let fps = selectFormat(device, target: requestedFPS)
-
-        if let connection = output.connection(with: .video),
-           connection.isVideoStabilizationSupported {
-            connection.preferredVideoStabilizationMode = .off
+        currentInput = input
+        currentPosition = position
+        currentNight = false
+        if night, !depthAttached {
+            nightUnavailable = true
+            onError?("Night vision is not available on this device")
+            return installSource(position: position, night: false)
         }
 
-        onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
-        lastInfo = "1080P\(fps)"
-        announceFormat(fps)
+        let fps: Int
+        if night {
+            guard let depthFPS = selectDepthFormat(device) else {
+                nightUnavailable = true
+                onError?("Depth is not available on this camera")
+                return installSource(position: position, night: false)
+            }
+            fps = depthFPS
+        } else {
+            requestedFPS = PerfProfile.current.cameraFPS
+            fps = selectFormat(device, target: requestedFPS)
+        }
+        currentNight = night
+
+        configureConnections(front: position == .front)
+        if night { startSynchronizer() }
+
+        onFieldOfView?(position == .front ? 0 : Double(device.activeFormat.videoFieldOfView))
+        if night {
+            let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+            lastInfo = "\(dims.height)P\(fps)"
+            onInfo?(lastInfo ?? "")
+        } else {
+            lastInfo = "1080P\(fps)"
+            announceFormat(fps)
+        }
+        onSource?(CameraSource(position: position, nightVision: night))
+
+        statsQueue.async { [self] in shutterCapped = false }
         startStatsTimer(device)
         DispatchQueue.main.async { [self] in
             self.device = device
+            rotationObservation = nil
+            rotationCoordinator = nil
             setupRotationIfReady()
         }
         return true
     }
 
+    private static func captureDevice(position: CameraPosition, night: Bool, lens: CameraLens) -> AVCaptureDevice? {
+        switch (position, night) {
+        case (.front, true):
+            return AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
+        case (.front, false):
+            return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+                ?? AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
+        case (.back, _):
+            return AVCaptureDevice.default(lens.deviceType, for: .video, position: .back)
+        }
+    }
+
+    private func configureConnections(front: Bool) {
+        if let connection = output.connection(with: .video) {
+            if connection.isVideoStabilizationSupported {
+                connection.preferredVideoStabilizationMode = .off
+            }
+            if connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
+                connection.isVideoMirrored = front
+            }
+        }
+        if let connection = depthOutput.connection(with: .depthData), connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = false
+        }
+    }
+
+    private func startSynchronizer() {
+        let sync = AVCaptureDataOutputSynchronizer(dataOutputs: [output, depthOutput])
+        sync.setDelegate(self, queue: frameQueue)
+        synchronizer = sync
+    }
+
+    private func stopSynchronizer() {
+        guard synchronizer != nil else { return }
+        synchronizer = nil
+        output.setSampleBufferDelegate(self, queue: frameQueue)
+    }
+
+    private func selectDepthFormat(_ device: AVCaptureDevice) -> Int? {
+        let accepted: Set<OSType> = [kCVPixelFormatType_DepthFloat16, kCVPixelFormatType_DepthFloat32]
+        func supportsThirty(_ format: AVCaptureDevice.Format) -> Bool {
+            format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && 30 <= $0.maxFrameRate }
+        }
+        var best: (video: AVCaptureDevice.Format, depth: AVCaptureDevice.Format, score: Int)?
+        for video in device.formats {
+            let videoDims = CMVideoFormatDescriptionGetDimensions(video.formatDescription)
+            guard videoDims.width <= 1920, supportsThirty(video) else { continue }
+            for depth in video.supportedDepthDataFormats {
+                let subtype = CMFormatDescriptionGetMediaSubType(depth.formatDescription)
+                guard accepted.contains(subtype), supportsThirty(depth) else { continue }
+                let depthDims = CMVideoFormatDescriptionGetDimensions(depth.formatDescription)
+                let depthArea = Int(depthDims.width) * Int(depthDims.height)
+                let videoArea = Int(videoDims.width) * Int(videoDims.height)
+                let half = subtype == kCVPixelFormatType_DepthFloat16 ? 1 : 0
+                let score = depthArea * 20_000_000 + videoArea * 2 + half
+                if best == nil || score > best!.score { best = (video, depth, score) }
+            }
+        }
+        guard let best else { return nil }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.activeFormat = best.video
+            device.activeDepthDataFormat = best.depth
+            let duration = CMTime(value: 1, timescale: 30)
+            device.activeVideoMinFrameDuration = duration
+            device.activeVideoMaxFrameDuration = duration
+        } catch {
+            return nil
+        }
+        return 30
+    }
+
     private func applyStoredLens() {
         sessionQueue.async { [self] in
-            guard configured else { return }
+            guard configured, currentPosition == .back else { return }
             let wanted = CameraLens.stored
             guard wanted != currentLens else { return }
             switchLens(to: wanted)
@@ -218,9 +392,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
         requestedFPS = PerfProfile.current.cameraFPS
         let fps = selectFormat(device, target: requestedFPS)
-        if let connection = output.connection(with: .video), connection.isVideoStabilizationSupported {
-            connection.preferredVideoStabilizationMode = .off
-        }
+        configureConnections(front: false)
         onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
         lastInfo = "1080P\(fps)"
         announceFormat(fps)
@@ -242,7 +414,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     private func applyStoredProfile() {
         sessionQueue.async { [self] in
-            guard configured, let device = currentInput?.device else { return }
+            guard configured, !currentNight, let device = currentInput?.device else { return }
             let target = PerfProfile.current.cameraFPS
             guard target != requestedFPS else { return }
             requestedFPS = target
@@ -377,7 +549,23 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        deliver(buffer, sampleBuffer: sampleBuffer)
+    }
 
+    func dataOutputSynchronizer(_ synchronizer: AVCaptureDataOutputSynchronizer,
+                                didOutput collection: AVCaptureSynchronizedDataCollection) {
+        if let video = collection.synchronizedData(for: output) as? AVCaptureSynchronizedSampleBufferData,
+           !video.sampleBufferWasDropped,
+           let buffer = CMSampleBufferGetImageBuffer(video.sampleBuffer) {
+            deliver(buffer, sampleBuffer: video.sampleBuffer)
+        }
+        if let depth = collection.synchronizedData(for: depthOutput) as? AVCaptureSynchronizedDepthData,
+           !depth.depthDataWasDropped {
+            emitDepth(depth.depthData, time: CMTimeGetSeconds(depth.timestamp))
+        }
+    }
+
+    private func deliver(_ buffer: CVPixelBuffer, sampleBuffer: CMSampleBuffer) {
         frameCount += 1
         let now = CACurrentMediaTime()
         let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
@@ -387,7 +575,35 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             frameCount = 0
             windowStart = now
         }
+        if frameCount % 15 == 0, currentPosition == .front, let light = AmbientLight.measure(buffer) {
+            onAmbientLight?(light)
+        }
 
         onFrame?(buffer)
+    }
+
+    private func emitDepth(_ data: AVDepthData, time: Double) {
+        var depth = data
+        let type = data.depthDataType
+        if type != kCVPixelFormatType_DepthFloat16 && type != kCVPixelFormatType_DepthFloat32 {
+            depth = data.converting(toDepthDataType: kCVPixelFormatType_DepthFloat16)
+        }
+        let map = depth.depthDataMap
+        let width = Float(CVPixelBufferGetWidth(map))
+        let height = Float(CVPixelBufferGetHeight(map))
+        var intrinsics = SIMD4<Float>(width / 1.4, width / 1.4, width / 2, height / 2)
+        if let calibration = depth.cameraCalibrationData {
+            let matrix = calibration.intrinsicMatrix
+            let reference = calibration.intrinsicMatrixReferenceDimensions
+            if reference.width > 0, reference.height > 0 {
+                let scaleX = width / Float(reference.width)
+                let scaleY = height / Float(reference.height)
+                intrinsics = SIMD4<Float>(matrix.columns.0.x * scaleX, matrix.columns.1.y * scaleY,
+                                          matrix.columns.2.x * scaleX, matrix.columns.2.y * scaleY)
+            }
+        }
+        let quarterTurns = ((Int((MotionService.shared.captureAngle / 90).rounded()) % 4) + 4) % 4
+        onDepth?(DepthFrame(buffer: map, intrinsics: intrinsics, quarterTurns: quarterTurns,
+                            mirrored: currentPosition == .front, time: time))
     }
 }

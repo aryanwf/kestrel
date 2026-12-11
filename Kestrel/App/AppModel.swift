@@ -36,11 +36,14 @@ final class AppModel: ObservableObject {
 
     @Published var lock: TargetLockState?
 
+    @Published var cameraSource = CameraSource(position: CameraPosition.stored, nightVision: false)
+
     let camera = CameraService()
     let context = ContextModel()
     let intel = IntelService()
     let pipeline = VisionPipeline()
     let recorder = ScreenRecorder()
+    let nightVision = NightVisionModel()
 
     private var started = false
     private var modelError: String?
@@ -74,6 +77,15 @@ final class AppModel: ObservableObject {
             self?.serviceSceneRequest(buffer)
             pipeline.process(buffer, captureTime: self?.camera.lastCaptureTime ?? 0)
         }
+        camera.onDepth = { [nightVision] frame in
+            nightVision.engine?.ingest(frame)
+        }
+        camera.onAmbientLight = { [nightVision] value in
+            DispatchQueue.main.async { nightVision.receiveAmbient(value) }
+        }
+        camera.onSource = { [weak self] source in
+            DispatchQueue.main.async { self?.applySource(source) }
+        }
         camera.onFieldOfView = { [pipeline] degrees in
             pipeline.setFieldOfView(degrees)
         }
@@ -95,6 +107,14 @@ final class AppModel: ObservableObject {
         }
         context.start(camera: camera)
         camera.start()
+    }
+
+    private func applySource(_ source: CameraSource) {
+        let positionChanged = source.position != cameraSource.position
+        cameraSource = source
+        nightVision.apply(source)
+        pipeline.setFrontCamera(source.position == .front)
+        if positionChanged { unlock() }
     }
 
     func pause() {
@@ -198,12 +218,14 @@ final class AppModel: ObservableObject {
         return sceneContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: floor(w * scale), height: floor(h * scale)))
     }
 
+    private var isFrontCamera: Bool { cameraSource.position == .front }
+
     private func feedIntel(_ snapshot: PipelineSnapshot) {
         let now = CACurrentMediaTime()
 
         var live: [Int: String] = [:]
         let gallery = pipeline.gallery
-        for t in snapshot.tracks where t.category == .veh {
+        for t in snapshot.tracks where t.category == .veh && !isFrontCamera {
             live[t.id] = t.displayID
             guard now - t.firstSeen > 0.4 else { continue }
             let version = gallery.version(of: t.id)
@@ -217,6 +239,7 @@ final class AppModel: ObservableObject {
         }
         liveVehicleIDs = live
 
+        guard !isFrontCamera else { return }
         intel.sceneTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
         intel.hostTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
     }
