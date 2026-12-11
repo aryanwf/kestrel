@@ -111,10 +111,11 @@ final class AppModel: ObservableObject {
 
     private func applySource(_ source: CameraSource) {
         let positionChanged = source.position != cameraSource.position
+        let rearNightChanged = source.position == .back && source.nightVision != cameraSource.nightVision
         cameraSource = source
         nightVision.apply(source)
-        pipeline.setFrontCamera(source.position == .front)
-        if positionChanged { unlock() }
+        pipeline.setSkipsVehicleJobs(source.position == .front || source.nightVision)
+        if positionChanged || rearNightChanged { unlock() }
     }
 
     func pause() {
@@ -218,14 +219,14 @@ final class AppModel: ObservableObject {
         return sceneContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: floor(w * scale), height: floor(h * scale)))
     }
 
-    private var isFrontCamera: Bool { cameraSource.position == .front }
+    private var pausesVehicleIntel: Bool { cameraSource.position == .front || cameraSource.nightVision }
 
     private func feedIntel(_ snapshot: PipelineSnapshot) {
         let now = CACurrentMediaTime()
 
         var live: [Int: String] = [:]
         let gallery = pipeline.gallery
-        for t in snapshot.tracks where t.category == .veh && !isFrontCamera {
+        for t in snapshot.tracks where t.category == .veh && !pausesVehicleIntel {
             live[t.id] = t.displayID
             guard now - t.firstSeen > 0.4 else { continue }
             let version = gallery.version(of: t.id)
@@ -239,7 +240,7 @@ final class AppModel: ObservableObject {
         }
         liveVehicleIDs = live
 
-        guard !isFrontCamera else { return }
+        guard !pausesVehicleIntel else { return }
         intel.sceneTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
         intel.hostTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
     }

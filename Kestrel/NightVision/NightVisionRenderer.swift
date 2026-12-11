@@ -236,12 +236,13 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
         let size = view.drawableSize
         aspect = size.height > 0 ? Float(size.width / size.height) : 0.5
 
+        let sensor = snapshot?.sensor ?? .trueDepth
         let grid = effectiveDensity.grid
         let count = min(grid.width * grid.height, Self.maxParticles)
         if let compute = commands.makeComputeCommandEncoder() {
             var sim = SimUniforms(
                 grid: SIMD4(UInt32(grid.width), UInt32(grid.height), UInt32(count), snapshot == nil ? 0 : 1),
-                timing: SIMD4(dt, clock, NightVisionSupport.minRangeMetres, NightVisionSupport.maxRangeMetres),
+                timing: SIMD4(dt, clock, sensor.minRangeMetres, sensor.maxRangeMetres),
                 intrinsics: snapshot?.intrinsics ?? .zero,
                 basis: snapshot?.basis ?? SIMD4(1, 0, 0, 1),
                 depthSize: SIMD4(UInt32(snapshot?.width ?? 1), UInt32(snapshot?.height ?? 1), 0, 0))
@@ -269,7 +270,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             scene: SIMD4(Self.pivotMetres, clock, 1, sizePoints),
             trig: SIMD4(cos(yaw), sin(yaw), cos(pitch), sin(pitch)),
             counts: SIMD4(UInt32(count), UInt32(outlineCount), 0, 0),
-            params: SIMD4(0.25, 3.0, 0, 0),
+            params: SIMD4(sensor.colourRangeMetres.x, sensor.colourRangeMetres.y, 0, 0),
             palette0: stops[0], palette1: stops[1], palette2: stops[2], palette3: stops[3])
 
         if let encoder = commands.makeRenderCommandEncoder(descriptor: pass) {

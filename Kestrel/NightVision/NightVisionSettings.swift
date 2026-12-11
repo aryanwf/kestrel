@@ -8,6 +8,7 @@ enum NightVisionKey {
     static let nightDensity = "nightDensity"
     static let nightPalette = "nightPalette"
     static let nightAutoSuggest = "nightAutoSuggest"
+    static let failedSensors = "nightVisionFailedSensors"
 }
 
 enum NightDensity: String, CaseIterable {
@@ -76,14 +77,77 @@ enum NightVisionSettings {
     }
 }
 
+enum DepthSensor: String, CaseIterable {
+    case trueDepth
+    case lidar
+
+    init(position: CameraPosition) {
+        self = position == .front ? .trueDepth : .lidar
+    }
+
+    var title: String { self == .lidar ? "LiDAR" : "TrueDepth" }
+
+    var isPresent: Bool {
+        switch self {
+        case .trueDepth:
+            return AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front) != nil
+        case .lidar:
+            return AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back) != nil
+        }
+    }
+
+    var minRangeMetres: Float { self == .lidar ? 0.3 : 0.15 }
+    var maxRangeMetres: Float { self == .lidar ? 5 : 4 }
+    var usefulRangeMetres: Float { self == .lidar ? 5 : 3 }
+    var colourRangeMetres: SIMD2<Float> { self == .lidar ? SIMD2(0.4, 4.5) : SIMD2(0.25, 3) }
+
+    var coveredHint: String {
+        self == .lidar
+            ? "Make sure the rear camera is not covered or in use by another app"
+            : "Make sure the front camera is not covered or in use by another app"
+    }
+}
+
 enum NightVisionSupport {
-    static let isAvailable: Bool = {
-        AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front) != nil && MTLCreateSystemDefaultDevice() != nil
+    static let installed: [DepthSensor] = {
+        guard MTLCreateSystemDefaultDevice() != nil else { return [] }
+        return DepthSensor.allCases.filter { $0.isPresent }
     }()
 
-    static let usefulRangeMetres: Float = 3
-    static let maxRangeMetres: Float = 4
-    static let minRangeMetres: Float = 0.15
+    static var isAvailable: Bool { !installed.isEmpty }
+
+    static var storedFailures: String {
+        UserDefaults.standard.string(forKey: NightVisionKey.failedSensors) ?? ""
+    }
+
+    static func isAvailable(at position: CameraPosition, failures: String = storedFailures) -> Bool {
+        let sensor = DepthSensor(position: position)
+        return installed.contains(sensor) && !failures.contains(sensor.rawValue)
+    }
+
+    static func markFailed(_ sensor: DepthSensor) {
+        let failures = storedFailures
+        guard !failures.contains(sensor.rawValue) else { return }
+        UserDefaults.standard.set(failures + sensor.rawValue + ",", forKey: NightVisionKey.failedSensors)
+        NightVisionSettings.enabled = false
+    }
+
+    static func clearFailures() {
+        UserDefaults.standard.removeObject(forKey: NightVisionKey.failedSensors)
+    }
+
+    static var detectedDescription: String {
+        let found = DepthSensor.allCases.filter { $0.isPresent }.map { $0.title }
+        return found.isEmpty ? "None" : found.joined(separator: ", ")
+    }
+
+    static var hardwareIdentifier: String {
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
 }
 
 struct DepthFrame {
@@ -91,6 +155,7 @@ struct DepthFrame {
     let intrinsics: SIMD4<Float>
     let quarterTurns: Int
     let mirrored: Bool
+    let sensor: DepthSensor
     let time: Double
 
     var basis: SIMD4<Float> {

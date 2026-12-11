@@ -26,6 +26,8 @@ enum CameraPosition: String {
 struct CameraSource: Equatable {
     var position: CameraPosition
     var nightVision: Bool
+
+    var sensor: DepthSensor { DepthSensor(position: position) }
 }
 
 final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureDataOutputSynchronizerDelegate {
@@ -61,7 +63,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var currentLens = CameraLens.wide
     private var currentPosition = CameraPosition.back
     private var currentNight = false
-    private var nightUnavailable = false
     private let depthOutput = AVCaptureDepthDataOutput()
     private var synchronizer: AVCaptureDataOutputSynchronizer?
 
@@ -77,6 +78,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     override init() {
         super.init()
+        NightVisionSupport.clearFailures()
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { [weak self] _ in
@@ -158,13 +160,12 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     }
 
     private func wantsNight(_ position: CameraPosition) -> Bool {
-        position == .front && NightVisionSettings.enabled && NightVisionSupport.isAvailable && !nightUnavailable
+        NightVisionSettings.enabled && NightVisionSupport.isAvailable(at: position)
     }
 
     private func applyStoredSource() {
         sessionQueue.async { [self] in
             guard configured else { return }
-            if !NightVisionSettings.enabled { nightUnavailable = false }
             let position = CameraPosition.stored
             let night = wantsNight(position)
             guard position != currentPosition || night != currentNight else { return }
@@ -188,6 +189,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
         guard let device = Self.captureDevice(position: position, night: night, lens: lens),
               let input = try? AVCaptureDeviceInput(device: device) else {
+            if night { return fallBackFromNight(position: position) }
             onError?(position == .front ? "Front camera not available" : "No back camera available")
             revertStoredPosition()
             return false
@@ -200,6 +202,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         guard session.canAddInput(input) else {
             if let previous, session.canAddInput(previous) { session.addInput(previous) }
             session.commitConfiguration()
+            if night { return fallBackFromNight(position: position) }
             onError?("Cannot add camera input")
             revertStoredPosition()
             return false
@@ -235,18 +238,12 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         currentInput = input
         currentPosition = position
         currentNight = false
-        if night, !depthAttached {
-            nightUnavailable = true
-            onError?("Night vision is not available on this device")
-            return installSource(position: position, night: false)
-        }
+        if night, !depthAttached { return fallBackFromNight(position: position) }
 
         let fps: Int
         if night {
-            guard let depthFPS = selectDepthFormat(device) else {
-                nightUnavailable = true
-                onError?("Depth is not available on this camera")
-                return installSource(position: position, night: false)
+            guard let depthFPS = selectDepthFormat(device, prefersFullHD: position == .back) else {
+                return fallBackFromNight(position: position)
             }
             fps = depthFPS
         } else {
@@ -280,6 +277,13 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         return true
     }
 
+    private func fallBackFromNight(position: CameraPosition) -> Bool {
+        let sensor = DepthSensor(position: position)
+        DispatchQueue.main.async { NightVisionSupport.markFailed(sensor) }
+        onError?("\(sensor.title) night vision could not start. Using the normal camera")
+        return installSource(position: position, night: false)
+    }
+
     private static func captureDevice(position: CameraPosition, night: Bool, lens: CameraLens) -> AVCaptureDevice? {
         switch (position, night) {
         case (.front, true):
@@ -287,7 +291,9 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         case (.front, false):
             return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
                 ?? AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
-        case (.back, _):
+        case (.back, true):
+            return AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back)
+        case (.back, false):
             return AVCaptureDevice.default(lens.deviceType, for: .video, position: .back)
         }
     }
@@ -320,7 +326,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         output.setSampleBufferDelegate(self, queue: frameQueue)
     }
 
-    private func selectDepthFormat(_ device: AVCaptureDevice) -> Int? {
+    private func selectDepthFormat(_ device: AVCaptureDevice, prefersFullHD: Bool) -> Int? {
         let accepted: Set<OSType> = [kCVPixelFormatType_DepthFloat16, kCVPixelFormatType_DepthFloat32]
         func supportsThirty(_ format: AVCaptureDevice.Format) -> Bool {
             format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && 30 <= $0.maxFrameRate }
@@ -336,7 +342,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 let depthArea = Int(depthDims.width) * Int(depthDims.height)
                 let videoArea = Int(videoDims.width) * Int(videoDims.height)
                 let half = subtype == kCVPixelFormatType_DepthFloat16 ? 1 : 0
-                let score = depthArea * 20_000_000 + videoArea * 2 + half
+                let fullHD = prefersFullHD && videoDims.width == 1920 && videoDims.height == 1080
+                let score = (fullHD ? 100_000_000_000_000 : 0) + depthArea * 20_000_000 + videoArea * 2 + half
                 if best == nil || score > best!.score { best = (video, depth, score) }
             }
         }
@@ -357,7 +364,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     private func applyStoredLens() {
         sessionQueue.async { [self] in
-            guard configured, currentPosition == .back else { return }
+            guard configured, currentPosition == .back, !currentNight else { return }
             let wanted = CameraLens.stored
             guard wanted != currentLens else { return }
             switchLens(to: wanted)
@@ -575,7 +582,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             frameCount = 0
             windowStart = now
         }
-        if frameCount % 15 == 0, currentPosition == .front, let light = AmbientLight.measure(buffer) {
+        if frameCount % 15 == 0, NightVisionSupport.isAvailable(at: currentPosition), let light = AmbientLight.measure(buffer) {
             onAmbientLight?(light)
         }
 
@@ -604,6 +611,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
         let quarterTurns = ((Int((MotionService.shared.captureAngle / 90).rounded()) % 4) + 4) % 4
         onDepth?(DepthFrame(buffer: map, intrinsics: intrinsics, quarterTurns: quarterTurns,
-                            mirrored: currentPosition == .front, time: time))
+                            mirrored: currentPosition == .front, sensor: DepthSensor(position: currentPosition),
+                            time: time))
     }
 }

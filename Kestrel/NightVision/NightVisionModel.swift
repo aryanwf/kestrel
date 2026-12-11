@@ -30,6 +30,7 @@ final class NightVisionModel: ObservableObject {
     func apply(_ newSource: CameraSource) {
         guard newSource != source else { return }
         let left = source.nightVision && !newSource.nightVision
+        let positionChanged = source.position != newSource.position
         source = newSource
         if newSource.nightVision { suggesting = false }
         if left || !newSource.nightVision {
@@ -39,15 +40,16 @@ final class NightVisionModel: ObservableObject {
             validFraction = 0
         }
         rendererFailed = false
-        if newSource.position == .back {
+        if positionChanged {
             suggesting = false
             darkSamples = 0
+            suggestionDismissed = false
         }
     }
 
     func receiveAmbient(_ value: Float) {
         ambientLight += (value - ambientLight) * 0.5
-        guard source.position == .front, !source.nightVision, NightVisionSupport.isAvailable else {
+        guard !source.nightVision, NightVisionSupport.isAvailable(at: source.position) else {
             suggesting = false
             return
         }

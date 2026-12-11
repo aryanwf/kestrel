@@ -317,6 +317,8 @@ struct SettingsView: View {
         Section("About") {
             LabeledContent("Version", value: "\(BuildInfo.version) (build \(BuildInfo.build))")
             LabeledContent("Commit", value: BuildInfo.shortCommit)
+            LabeledContent("Device", value: NightVisionSupport.hardwareIdentifier)
+            LabeledContent("Depth sensors", value: NightVisionSupport.detectedDescription)
             Toggle("Check for updates automatically", isOn: $autoUpdateCheck)
             Toggle("Show update banner", isOn: $showUpdateBanner)
             Button(updater.checking ? "Checking…" : "Check for updates") {

@@ -83,7 +83,7 @@ struct NightVisionOverlay: View {
     private func statusText(lost: Bool) -> String {
         if night.rendererFailed { return "Night vision could not start" }
         if lost { return "Night vision · Depth unavailable" }
-        var text = "Night vision · TrueDepth"
+        var text = "Night vision · \(night.source.sensor.title)"
         if let nearest = night.nearest, night.validFraction >= 0.02 {
             text += " · " + Format.distance(Double(nearest), metric: Settings.isMetric)
         }
@@ -94,9 +94,11 @@ struct NightVisionOverlay: View {
     }
 
     private func hintText(lost: Bool) -> String? {
-        if lost { return "Make sure the front camera is not covered or in use by another app" }
+        let sensor = night.source.sensor
+        if lost { return sensor.coveredHint }
         guard night.nearest == nil || night.validFraction < 0.02 else { return nil }
-        let range = Settings.isMetric ? "3 m" : "10 ft"
+        let metres = Double(sensor.usefulRangeMetres)
+        let range = Settings.isMetric ? "\(Int(metres.rounded())) m" : "\(Int((metres * 3.28084).rounded())) ft"
         return "Move closer: depth works up to about \(range)"
     }
 
@@ -151,7 +153,7 @@ struct NightVisionSettingsSection: View {
         } header: {
             Text("Night vision")
         } footer: {
-            Text("Switch to the front camera and tap the moon to start. Night vision draws the depth from the TrueDepth sensor, which sees with infrared and works in total darkness. It reaches about 3 m. Lower density runs cooler and is used automatically when the phone heats up.")
+            Text("Tap the moon to start. It appears on the front camera, and on the rear camera of phones with a LiDAR scanner. Night vision draws the depth from the TrueDepth or LiDAR sensor, which sees with infrared and works in total darkness. TrueDepth reaches about 3 m and LiDAR about 5 m. Lower density runs cooler and is used automatically when the phone heats up.")
         }
     }
 }
