@@ -121,6 +121,7 @@ jobs:
           xcodebuild -project Kestrel.xcodeproj -scheme Kestrel -sdk iphoneos \
             -configuration Release -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" KESTREL_COMMIT="$GITHUB_SHA" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="$FLAGS" build | tee build.log | tail -n 80
 
       - name: Package IPA
@@ -155,6 +156,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           retry() {
             for i in 1 2 3 4 5; do
@@ -164,6 +167,11 @@ jobs:
             done
             return 1
           }
+          jq -n --argjson build "$RUN_NUMBER" --arg commit "$GITHUB_SHA" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg ipa "https://github.com/$GITHUB_REPOSITORY/releases/download/latest/Kestrel.ipa" \
+            --arg notes "$(printf '%s' "$HEAD_MESSAGE" | head -n 1)" \
+            '{build: $build, commit: $commit, date: $date, ipa: $ipa, notes: $notes}' > version.json
+          cat version.json
           NOTES="Unsigned IPA built from ${GITHUB_SHA::7}. Install with Sideloadly."
           move_tag() {
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true \
@@ -172,10 +180,10 @@ jobs:
           publish() {
             if gh release view latest >/dev/null 2>&1; then
               move_tag || return 1
-              gh release upload latest Kestrel.ipa --clobber || return 1
+              gh release upload latest Kestrel.ipa version.json --clobber || return 1
               gh release edit latest --title "Kestrel (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
             else
-              gh release create latest Kestrel.ipa --title "Kestrel (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
+              gh release create latest Kestrel.ipa version.json --title "Kestrel (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
             fi
           }
           retry publish

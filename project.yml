@@ -26,6 +26,9 @@ targets:
       path: Kestrel/Info.plist
       properties:
         CFBundleDisplayName: Kestrel
+        KestrelCommit: $(KESTREL_COMMIT)
+        LSApplicationQueriesSchemes:
+          - livecontainer
         NSCameraUsageDescription: Kestrel uses the camera to detect objects around you.
         NSLocationWhenInUseUsageDescription: Kestrel shows your position and speed on the HUD.
         NSMicrophoneUsageDescription: Kestrel records your voice with screen recordings only when you turn the microphone on in Settings.
@@ -48,6 +51,7 @@ targets:
         PRODUCT_NAME: Kestrel
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
+        KESTREL_COMMIT: dev
         INFOPLIST_FILE: Kestrel/Info.plist
         ENABLE_USER_SCRIPT_SANDBOXING: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
