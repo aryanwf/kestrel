@@ -33,6 +33,10 @@ enum SettingsKey {
     static let ignoreTiny = "ignoreTiny"
     static let apiTier = "apiTier"
     static let quotaLimits = "quotaLimits"
+    static let aiProvider = "aiProvider"
+    static let openRouterApiKey = "openRouterApiKey"
+    static let openRouterModel = "openRouterModel"
+    static let openRouterFallback = "openRouterFallback"
 }
 
 enum APITier: String, CaseIterable {
@@ -111,6 +115,49 @@ enum Settings {
             return value.isEmpty ? defaultGeminiModel : value
         }
         set { defaults.set(newValue, forKey: SettingsKey.geminiModel) }
+    }
+
+
+    static let defaultOpenRouterModel = "nvidia/nemotron-3.5-super-vl:free"
+
+    static var aiProvider: VisionProviderID {
+        get { VisionProviderID(rawValue: defaults.string(forKey: SettingsKey.aiProvider) ?? "") ?? .gemini }
+        set { defaults.set(newValue.rawValue, forKey: SettingsKey.aiProvider) }
+    }
+
+    private static var cachedOpenRouterKey: String?
+
+    static var openRouterApiKey: String {
+        get {
+            keyLock.lock()
+            defer { keyLock.unlock() }
+            if let cachedOpenRouterKey { return cachedOpenRouterKey }
+            let value = (Keychain.get(SettingsKey.openRouterApiKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            cachedOpenRouterKey = value
+            return value
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            keyLock.lock()
+            defer { keyLock.unlock() }
+            Keychain.set(trimmed, for: SettingsKey.openRouterApiKey)
+            cachedOpenRouterKey = trimmed
+        }
+    }
+
+    static var openRouterModel: String {
+        get {
+            let value = (defaults.string(forKey: SettingsKey.openRouterModel) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? defaultOpenRouterModel : value
+        }
+        set { defaults.set(newValue, forKey: SettingsKey.openRouterModel) }
+    }
+
+    static var openRouterFallbackIsSet: Bool { defaults.object(forKey: SettingsKey.openRouterFallback) != nil }
+
+    static var openRouterFallback: Bool {
+        get { bool(SettingsKey.openRouterFallback, default: !openRouterApiKey.isEmpty) }
+        set { defaults.set(newValue, forKey: SettingsKey.openRouterFallback) }
     }
 
     /// Unsure, locked and watchlist vehicles are asked again with this stronger model.
@@ -264,6 +311,7 @@ enum Settings {
 
     /// Conservative free-tier numbers used until the real ones are entered from the AI Studio rate-limit page.
     static func defaultLimits(for model: String) -> ModelLimits {
+        if QuotaManager.isOpenRouter(model) { return ModelLimits(rpm: 20, rpd: 50, tpm: 0) }
         if GeminiClient.isLite(model) { return ModelLimits(rpm: 10, rpd: 500, tpm: 0) }
         return ModelLimits(rpm: 5, rpd: 100, tpm: 0)
     }

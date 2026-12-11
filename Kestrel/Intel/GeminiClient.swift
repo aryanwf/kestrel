@@ -299,6 +299,21 @@ struct GeminiClient {
         thinkingLevel: String?,
         mediaResolution: String? = nil
     ) async throws -> String {
+        try await generateWithUsage(apiKey: apiKey, model: model, system: system, prompt: prompt, jpegs: jpegs, schema: schema,
+                                    maxOutputTokens: maxOutputTokens, thinkingLevel: thinkingLevel, mediaResolution: mediaResolution).text
+    }
+
+    func generateWithUsage(
+        apiKey: String,
+        model: String,
+        system: String?,
+        prompt: String,
+        jpegs: [Data],
+        schema: JSONValue?,
+        maxOutputTokens: Int = 512,
+        thinkingLevel: String?,
+        mediaResolution: String? = nil
+    ) async throws -> (text: String, usage: VisionUsage) {
         guard !apiKey.isEmpty else { throw GeminiError.noKey }
         var sendMedia = !jpegs.isEmpty && mediaResolution != nil && !Self.isDisabled(.media, model: model)
         var sendThinking = !Self.isDisabled(.thinking, model: model)
@@ -339,7 +354,7 @@ struct GeminiClient {
         thinkingLevel: String?,
         mediaResolution: String?,
         sendThinking: Bool
-    ) async throws -> String {
+    ) async throws -> (text: String, usage: VisionUsage) {
         guard let url = URL(string: "\(Self.endpoint)/\(model):generateContent") else { throw GeminiError.decoding }
 
         var parts: [GenerateRequest.Part] = []
@@ -390,10 +405,10 @@ struct GeminiClient {
         }
 
         guard let decoded = try? JSONDecoder().decode(GenerateResponse.self, from: data) else { throw GeminiError.decoding }
+        var usage = VisionUsage()
         if let meta = decoded.usageMetadata {
-            QuotaManager.shared.recordUsage(model: model, usage: GeminiUsage(
-                prompt: meta.promptTokenCount ?? 0, candidates: meta.candidatesTokenCount ?? 0, thoughts: meta.thoughtsTokenCount ?? 0
-            ))
+            usage = VisionUsage(prompt: meta.promptTokenCount ?? 0, candidates: meta.candidatesTokenCount ?? 0, thoughts: meta.thoughtsTokenCount ?? 0)
+            QuotaManager.shared.recordUsage(model: model, usage: usage)
         }
         if decoded.promptFeedback?.blockReason != nil { throw GeminiError.blocked }
         let text = (decoded.candidates?.first?.content?.parts ?? [])
@@ -401,7 +416,7 @@ struct GeminiClient {
             .compactMap { $0.text }
             .joined()
         if text.isEmpty { throw GeminiError.emptyResponse }
-        return text
+        return (text, usage)
     }
 
     /// Tiny text-only request used by the settings screen. Returns "OK" or an error summary.

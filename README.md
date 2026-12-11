@@ -81,6 +81,10 @@ When Gemini is throttled the HUD keeps improving IDs on the device: the car clas
 
 PAID keeps the old behaviour (no budget, 2 requests at once) but still sends valid thinking levels and handles 429s. On the free tier Google may use submitted images to improve its products; use PAID if that matters.
 
+## OpenRouter (optional)
+
+Get a key at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) and paste it in Settings > Car ID > OpenRouter. It can replace Gemini or back it up when Gemini is limited. The free `nvidia/nemotron-3.5-super-vl:free` model may log your images.
+
 ## Features beyond the core HUD
 
 All of these are in **Settings** (gear, top right of the HUD).

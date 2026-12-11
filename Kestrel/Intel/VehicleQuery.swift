@@ -3,7 +3,7 @@ import CoreGraphics
 
 // MARK: - Answer
 
-/// Gemini's answer about one vehicle. Every field is optional and numbers may arrive as text, so decoding never fails on shape.
+/// A cloud model's answer about one vehicle (Gemini or OpenRouter). Every field is optional and numbers may arrive as text, so decoding never fails on shape.
 struct GeminiVehicleAnswer: Decodable {
     struct Spec: Decodable {
         var engine: String?
@@ -220,25 +220,28 @@ enum VehicleQuery {
     }()
 
     /// Sends the crops (long side 640 px, JPEG 0.8) in one request.
-    static func run(client: GeminiClient, key: String, model: String, tier: VehicleTier, thinking: String?,
+    static func run(route: VisionRoute, tier: VehicleTier, thinking: String?,
                     images: [CGImage], context: Context, media: String? = nil) async throws -> GeminiVehicleAnswer {
         let jpegs = images.compactMap { GeminiClient.jpeg(from: $0, maxDimension: 640, quality: 0.8) }
-        guard !jpegs.isEmpty else { throw GeminiError.decoding }
-        let text = try await client.generate(
-            apiKey: key, model: model, system: system, prompt: prompt(context, imageCount: jpegs.count), jpegs: jpegs,
-            schema: schema, maxOutputTokens: tier == .lite ? 1400 : 3200, thinkingLevel: thinking, mediaResolution: media
+        guard !jpegs.isEmpty else { throw VisionError.decoding }
+        let request = VisionRequest(
+            system: system, prompt: prompt(context, imageCount: jpegs.count), jpegs: jpegs, schema: schema,
+            maxOutputTokens: tier == .lite ? 1400 : 3200, thinking: thinking, mediaResolution: media
         )
-        guard let data = text.data(using: .utf8), let answer = try? JSONDecoder().decode(GeminiVehicleAnswer.self, from: data) else {
-            throw GeminiError.decoding
-        }
-        return answer
+        return try await route.send(request, strong: tier == .strong).decode(GeminiVehicleAnswer.self)
     }
 
     // MARK: Answer -> evidence
 
+    static func evidenceSource(tier: VehicleTier, provider: VisionProviderID) -> VehicleEvidence.Source {
+        if provider == .openRouter { return .openRouter }
+        return tier == .lite ? .geminiLite : .geminiStrong
+    }
+
     /// Primary answer plus runners-up as evidence for the fusion engine.
-    static func evidence(from answer: GeminiVehicleAnswer, tier: VehicleTier, hinted: Bool, answerID: Int) -> [VehicleEvidence] {
-        let source: VehicleEvidence.Source = tier == .lite ? .geminiLite : .geminiStrong
+    static func evidence(from answer: GeminiVehicleAnswer, tier: VehicleTier, provider: VisionProviderID = .gemini,
+                         hinted: Bool, answerID: Int) -> [VehicleEvidence] {
+        let source = evidenceSource(tier: tier, provider: provider)
         var out: [VehicleEvidence] = []
 
         let make = BadgeTable.normalizeMake(answer.make ?? "")
