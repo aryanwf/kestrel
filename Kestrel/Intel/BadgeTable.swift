@@ -76,7 +76,8 @@ enum BadgeTable {
             ("INFINITI", "INFINITI"), ("JEEP", "JEEP"), ("DODGE", "DODGE"), ("TESLA", "TESLA"), ("VOLVO", "VOLVO"),
             ("GMC", "GMC"), ("BUICK", "BUICK"), ("CADILLAC", "CADILLAC"), ("CHRYSLER", "CHRYSLER"), ("LINCOLN", "LINCOLN"),
             ("PORSCHE", "PORSCHE"), ("MITSUBISHI", "MITSUBISHI"), ("FIAT", "FIAT"), ("MINI", "MINI"), ("GENESIS", "GENESIS"),
-            ("SUZUKI", "SUZUKI"), ("JAGUAR", "JAGUAR"), ("RIVIAN", "RIVIAN"), ("POLESTAR", "POLESTAR"), ("PONTIAC", "PONTIAC"),
+            ("SUZUKI", "SUZUKI"), ("MARUTI", "SUZUKI"), ("MARUTISUZUKI", "SUZUKI"), ("TATA", "TATA"),
+            ("TATAMOTORS", "TATA"), ("MAHINDRA", "MAHINDRA"), ("JAGUAR", "JAGUAR"), ("RIVIAN", "RIVIAN"), ("POLESTAR", "POLESTAR"), ("PONTIAC", "PONTIAC"),
             ("LANDROVER", "LAND ROVER"), ("RANGEROVER", "LAND ROVER"), ("MASERATI", "MASERATI"), ("FERRARI", "FERRARI"),
             ("LAMBORGHINI", "LAMBORGHINI"), ("BENTLEY", "BENTLEY"), ("ALFAROMEO", "ALFA ROMEO"), ("LUCID", "LUCID"),
         ]

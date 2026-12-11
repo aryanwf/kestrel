@@ -2,6 +2,7 @@ import Foundation
 import CoreML
 import Vision
 import CoreGraphics
+import QuartzCore
 
 /// One class of the on-device car classifier, parsed from a label such as `toyota|camry|xv70|2018-2024`.
 struct CarLabel: Hashable {
@@ -96,6 +97,8 @@ struct CarLabel: Hashable {
 struct ClassifierPrediction: Equatable {
     let label: CarLabel
     let probability: Float
+    /// Fused log score (debug readout only).
+    var score: Float = 0
 }
 
 /// Anything that can classify a vehicle crop into `label -> probability`.
@@ -139,7 +142,22 @@ final class CarClassifierService: CarClassifying {
         guard let ml = try? MLModel(contentsOf: url, configuration: config),
               let vn = try? VNCoreMLModel(for: ml) else { return }
         model = vn
+        outputName = inspect(ml, name: Self.modelName, wantedOutput: "logits").output
         loadLabels()
+    }
+
+    private var outputName: String?
+
+    /// Labels by output index (from `CarClassifier.labels.json`), empty when the file is missing.
+    var classLabels: [String] { indexLabels }
+
+    /// log_softmax of the `logits` output for one crop (input 0-255, normalisation is inside the model).
+    func logScores(_ image: CGImage) -> [Float]? {
+        guard let model else { return nil }
+        let start = CACurrentMediaTime()
+        guard let raw = runScores(model, outputName: outputName ?? "logits", image: image), raw.count > 1 else { return nil }
+        CarIDDebug.shared.record(classifierMs: (CACurrentMediaTime() - start) * 1000)
+        return CarMath.logSoftmax(raw)
     }
 
     private func loadLabels() {
