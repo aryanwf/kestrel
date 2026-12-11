@@ -1,4 +1,3 @@
-"""Shared helpers: AutoVision label list -> Kestrel labels, text prompts."""
 import json
 import os
 import re
@@ -6,9 +5,8 @@ from pathlib import Path
 
 _P = (lambda p: Path("/mnt/c" + p[2:].replace("\\", "/"))) if os.name != "nt" else Path
 WORK = _P(r"C:\Users\xd\dev\carid")
-AV_DIR = _P(r"C:\Users\xd\AppData\Local\Temp\opencode\cand\av")  # AutoVision v5.13.0 release assets
+AV_DIR = _P(r"C:\Users\xd\AppData\Local\Temp\opencode\cand\av")
 OUT = WORK / "out"
-
 
 def _slug(s: str) -> str:
     s = re.sub(r"\(.*?\)", "", s or "").strip().lower()
@@ -16,22 +14,17 @@ def _slug(s: str) -> str:
     s = re.sub(r"\s+", "_", s)
     return s
 
-
 def is_background(c):
     return not c.get("make") or str(c["make"]).startswith("_")
 
-
 def load_av_classes():
     return json.load(open(AV_DIR / "class_mapping.json", encoding="utf-8"))
-
 
 def years(c) -> str:
     a, b = c.get("year_start"), c.get("year_end")
     return f"{a}-{b}" if a and b else ""
 
-
 def kestrel_labels(classes):
-    """make|model|generation|years, lowercase, underscores for spaces. Background keeps its slot."""
     out = []
     for c in classes:
         if is_background(c):
@@ -40,14 +33,12 @@ def kestrel_labels(classes):
         out.append("|".join([_slug(c["make"]), _slug(c["model"]), _slug(c.get("generation") or ""), years(c)]))
     return out
 
-
 def display_names(classes):
     return [
         {"make": c.get("make") or "", "model": re.sub(r"\s*\(.*?\)", "", c.get("model") or "").strip(),
          "generation": c.get("generation") or "", "years": years(c)}
         for c in classes
     ]
-
 
 TEMPLATES = [
     "a photo of a {ys} {make} {model}",
@@ -64,9 +55,7 @@ TEMPLATES = [
     "a photo of a {make} {model} at night with headlights on",
 ]
 
-
 def prompts_for(e, templates=None, max_makes=2):
-    """e: taxonomy entry dict (make, model, generation, year_start, year_end, aliases, make_aliases)."""
     templates = templates or TEMPLATES
     models = [re.sub(r"\s*\(.*?\)", "", e["model"]).strip()] + list(e.get("aliases") or [])
     gen = (e.get("generation") or "").strip()
@@ -79,4 +68,3 @@ def prompts_for(e, templates=None, max_makes=2):
                 s = t.format(make=make, model=model, gen=gen, ys=ys, ye=ye)
                 out.append(re.sub(r"\s+", " ", s).replace(" ,", ",").strip())
     return out
-

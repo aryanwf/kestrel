@@ -4,45 +4,39 @@ import CoreVideo
 import CoreGraphics
 import Vision
 
-/// One saved view of a vehicle, cut from the full-resolution camera buffer.
 struct GalleryShot: Identifiable {
     let id: Int
-    /// CACurrentMediaTime clock.
+
     let time: Double
-    /// Normalized rect (top-left origin) in the frame it was taken from.
+
     let rect: CGRect
     let aspect: CGFloat
-    /// 0 front or rear (narrow), 1 three-quarter, 2 side (wide).
+
     let bucket: Int
     let score: Float
     let sharpness: Float
-    /// At most 640 px on the long side, 10% padding, no plate masking.
+
     let image: CGImage
     var print: VNFeaturePrintObservation?
-    /// log_softmax of the car classifier logits for this crop (897 values).
+
     var logA: [Float]?
-    /// log_softmax of the car reranker scores for this crop, background removed (1652 values).
+
     var logS: [Float]?
 }
 
-/// What the intel side reads for a track.
 struct GallerySnapshot {
     var version: Int
-    /// Best first.
+
     var shots: [GalleryShot]
-    /// Classifier output averaged over the shots that have been classified, best first.
+
     var classifier: [ClassifierPrediction]
-    /// Set when the first shot matched a car seen earlier.
+
     var reid: CachedVehicleID?
 
     var bestScore: Float { shots.first?.score ?? 0 }
     var bestPrint: VNFeaturePrintObservation? { shots.first(where: { $0.print != nil })?.print }
 }
 
-/// Keeps up to 4 diverse, sharp, unclipped views per vehicle track. Thread-safe.
-///
-/// `consider` runs on the pipeline analysis queue and only renders a crop when it would be kept. Feature prints,
-/// the car classifier and re-ID lookups run afterwards on a background queue.
 final class CropGallery {
     static let maxShots = 4
     static let maxSide: CGFloat = 640
@@ -69,14 +63,11 @@ final class CropGallery {
     private var lastRender: Double = 0
     private var minAddInterval = 0.5
 
-    /// Shortest time between two saved views of the same vehicle (the perf profile sets it).
     func setMinAddInterval(_ seconds: Double) {
         lock.lock()
         minAddInterval = seconds
         lock.unlock()
     }
-
-    // MARK: Reading
 
     func version(of trackID: Int) -> Int {
         lock.lock()
@@ -92,16 +83,12 @@ final class CropGallery {
                                classifier: entry.classifier, reid: entry.reid)
     }
 
-    /// Drops galleries of tracks that no longer exist.
     func prune(keeping live: Set<Int>) {
         lock.lock()
         entries = entries.filter { live.contains($0.key) }
         lock.unlock()
     }
 
-    // MARK: Writing (analysis queue)
-
-    /// Call for a vehicle track with its current box. Cheap unless the view would be kept.
     func consider(trackID: Int, rect: CGRect, time: Double, view: PixelView, buffer: CVPixelBuffer) {
         let W = CGFloat(CVPixelBufferGetWidth(buffer))
         let H = CGFloat(CVPixelBufferGetHeight(buffer))
@@ -155,9 +142,6 @@ final class CropGallery {
         analyseLater(trackID: trackID, shot: shot, lookupReID: needsReID)
     }
 
-    // MARK: Selection
-
-    /// Value of keeping a shot: its score, discounted when it duplicates another view.
     private static func value(of shot: GalleryShot, among shots: [GalleryShot]) -> Float {
         let others = shots.filter { $0.id != shot.id }
         guard !others.isEmpty else { return shot.score }
@@ -188,7 +172,7 @@ final class CropGallery {
     private static func plan(shots: [GalleryShot], bucket: Int, time: Double, score: Float) -> Plan {
         if shots.isEmpty { return .add }
         if shots.count < maxShots {
-            // A near duplicate (same viewpoint, taken moments ago) only replaces its twin when clearly better.
+
             if let twin = shots.firstIndex(where: { $0.bucket == bucket && abs($0.time - time) < 1.5 }) {
                 return score > shots[twin].score * 1.2 ? .replace(twin) : .reject
             }
@@ -212,14 +196,12 @@ final class CropGallery {
         return candidate > lowest * 1.15 ? .replace(victim) : .reject
     }
 
-    // MARK: Rendering
-
     private func renderCrop(_ buffer: CVPixelBuffer, rect: CGRect) -> CGImage? {
         let W = CGFloat(CVPixelBufferGetWidth(buffer))
         let H = CGFloat(CVPixelBufferGetHeight(buffer))
         let padded = rect.insetBy(dx: -rect.width * Self.padding, dy: -rect.height * Self.padding)
             .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-        // Core Image uses a bottom-left origin.
+
         let crop = CGRect(x: padded.minX * W, y: (1 - padded.maxY) * H, width: padded.width * W, height: padded.height * H).integral
         guard crop.width >= 8, crop.height >= 8 else { return nil }
 
@@ -232,7 +214,6 @@ final class CropGallery {
         return ciContext.createCGImage(image, from: out)
     }
 
-    /// Variance of the 4-neighbour Laplacian of the green channel over a sparse grid. Higher is sharper.
     static func laplacianVariance(_ view: PixelView, rect: CGRect) -> Float {
         let w = CGFloat(view.width)
         let h = CGFloat(view.height)
@@ -261,10 +242,6 @@ final class CropGallery {
         return Float(max(0, sumSq / n - mean * mean))
     }
 
-    // MARK: Background work
-
-    /// Classifier and feature print run as separate jobs on the ANE scheduler (classifier first, prints last), each
-    /// only when it fits into the time before the next detector pass. A refused job leaves that part of the shot empty.
     private func analyseLater(trackID: Int, shot: GalleryShot, lookupReID: Bool) {
         let scheduler = ANEScheduler.shared
         let classifier = CarClassifierService.shared
@@ -293,7 +270,6 @@ final class CropGallery {
         })
     }
 
-    /// Saves one crop's scores and refreshes the track's fused answer (mean over the crops scored so far).
     private func store(trackID: Int, shotID: Int, scores: [Float]?, reranked: Bool) {
         guard let scores else { return }
         let params = CarRerankerService.shared.params

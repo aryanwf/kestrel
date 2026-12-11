@@ -5,8 +5,6 @@ import CoreVideo
 import Vision
 import QuartzCore
 
-// MARK: - Public types
-
 enum LockPhase: String {
     case locked = "LOCKED"
     case searching = "SEARCHING"
@@ -18,46 +16,40 @@ enum LockOrigin {
     case watchlist
 }
 
-/// What the single-target lock knows right now. All rects are normalized (0...1), top-left origin, relative to the
-/// upright camera frame. `rect` is valid at `rectTime` (CACurrentMediaTime clock).
 struct TargetLockState {
     let id: Int
     var rect: CGRect
     var rectTime: Double
-    /// Centre velocity in frame units per second.
+
     var velocity: CGVector
     var phase: LockPhase
     var confidence: Float
     var origin: LockOrigin
-    /// Watchlist label when the lock was created by a watchlist match.
+
     var watchLabel: String?
-    /// Multi-object track currently matched to the lock, if any.
+
     var linkedTrackID: Int?
     var linkedDisplayID: String?
     var category: TrackCategory?
-    /// Short class label such as CAR (only when linked to a track at some point).
+
     var label: String?
     var startedAt: Double
-    /// Last time the lock was acquired or re-acquired (drives the lock-on animation).
+
     var acquiredAt: Double
     var searchingSince: Double?
-    /// Reference crop (at most 384 px), refreshed while the lock is healthy and kept after the lock is lost.
+
     var referenceCrop: CGImage?
     var cropVersion = 0
     var rangeM: Double?
     var closingMps: Double?
-    /// Average cost of one tracking frame in milliseconds, and the Vision tracking level in use.
+
     var trackMs: Double = 0
     var accurate = true
-    /// Capture time of the frame `rect` was measured on (EgoMotion clock). 0 until the first measured frame.
+
     var motionTime: Double = 0
-    /// Centre velocity of the target itself, with the camera's motion taken out (frame units per second).
+
     var ownVelocity: CGVector = .zero
 
-
-    /// Rect at time `t`, for drawing between camera frames. The target's own motion (capped to 0.25 s ahead), then the
-    /// camera's ego-motion since the frame the box was measured on, so a fixed object stays under the brackets while
-    /// the phone moves.
     func predictedRect(at t: Double) -> CGRect {
         guard phase != .lost else { return rect }
         guard motionTime > 0 else {
@@ -74,7 +66,6 @@ struct TargetLockState {
     }
 }
 
-/// Where a lost target is likely to be. Swappable so camera motion compensation can replace the velocity guess.
 struct LockKinematics {
     var rect: CGRect
     var time: Double
@@ -85,7 +76,6 @@ protocol LockMotionModel {
     func predict(_ k: LockKinematics, at time: Double) -> (rect: CGRect, velocity: CGVector)
 }
 
-/// Constant velocity that fades out, so a lost target drifts on for a moment instead of flying away.
 struct VelocityMotionModel: LockMotionModel {
     var decay = 1.2
 
@@ -98,8 +88,6 @@ struct VelocityMotionModel: LockMotionModel {
     }
 }
 
-/// Uses the gyro and image registration from `EgoMotion`: the target is carried along with the scene as the phone
-/// moves (exact for street furniture), plus whatever motion it had of its own at the moment it was lost.
 struct CameraCompensatedMotion: LockMotionModel {
     var fallback = VelocityMotionModel()
 
@@ -112,32 +100,22 @@ struct CameraCompensatedMotion: LockMotionModel {
         guard probed.midX.isFinite, probed.midY.isFinite, warped.midX.isFinite, warped.midY.isFinite,
               warped.width > 0, warped.height > 0 else { return fallback.predict(k, at: time) }
 
-        // The part of the apparent velocity that is not the camera's.
         let cameraX = (probed.midX - k.rect.midX) / CGFloat(probe)
         let cameraY = (probed.midY - k.rect.midY) / CGFloat(probe)
         let own = CGVector(dx: min(max(k.velocity.dx - cameraX, -1.5), 1.5), dy: min(max(k.velocity.dy - cameraY, -1.5), 1.5))
         return fallback.predict(LockKinematics(rect: warped, time: k.time, velocity: own), at: time)
     }
 }
-// MARK: - Tracker
 
-/// Single-target lock that follows one object at camera frame rate.
-///
-/// Per frame it runs a Vision object tracker on its own queue (`process`). Each detector pass the pipeline calls
-/// `fuse`, which corrects the tracker with the multi-object tracker's tighter box. If the Vision tracker loses the
-/// object, the lock goes to `SEARCHING` and, for a few seconds, compares feature prints of saved crops with
-/// detector boxes and windows around the predicted position.
-///
-/// Rects are top-left origin normalized; Vision wants bottom-left, so every Vision call flips y.
 final class TargetLock {
-    /// Called off the main thread when the lock changes, and about 10 times a second while it moves.
+
     var onChange: ((TargetLockState?) -> Void)?
-    /// Run the tracker on every Nth camera frame (2 under serious thermal pressure).
+
     var frameStride = 1
     var motion: LockMotionModel = CameraCompensatedMotion()
 
     static let searchTimeout = 5.0
-    /// Feature print distances (smaller is more alike). Tuned by feel, adjust on device.
+
     static let detectorMatchDistance: Float = 0.55
     static let windowMatchDistance: Float = 0.40
     private static let budgetMs = 3.0
@@ -162,7 +140,6 @@ final class TargetLock {
         let detections: [CGRect]
     }
 
-    // Guarded by `lock`.
     private var state: TargetLockState?
     private var pendingSeed: CGRect?
     private var lastObservation: VNDetectedObjectObservation?
@@ -192,13 +169,9 @@ final class TargetLock {
     private var lastKey = ""
     private var lastPublish = 0.0
 
-    // Track queue only.
     private var sequence = VNSequenceRequestHandler()
     private var sequenceLockID = -1
 
-    // MARK: Public API
-
-    /// False keeps the Vision tracker at `.accurate` even when it is slow (BALANCED and MAX, unless the phone is hot).
     func setAllowsFast(_ allowed: Bool) {
         lock.lock()
         allowsFast = allowed
@@ -222,7 +195,6 @@ final class TargetLock {
         return makeSnapshot()
     }
 
-    /// Lock onto a box (a tapped detection, a drawn rectangle or a watchlist vehicle).
     func start(rect: CGRect, track: Track?, origin: LockOrigin, watchLabel: String? = nil) {
         let r = Self.sanitize(rect)
         let now = CACurrentMediaTime()
@@ -258,7 +230,6 @@ final class TargetLock {
         publish(force: true)
     }
 
-    /// Lock onto whatever is under a point (normalized frame coordinates): a salient object, else a small fixed box.
     func start(atFramePoint p: CGPoint, origin: LockOrigin = .manual) {
         lock.lock()
         token += 1
@@ -289,7 +260,6 @@ final class TargetLock {
         publish(force: true)
     }
 
-    /// Camera frame queue, every frame. Cheap unless a lock is active.
     func process(_ buffer: CVPixelBuffer, time: Double, captureTime: Double = 0) {
         lock.lock()
         latestBuffer = buffer
@@ -309,7 +279,6 @@ final class TargetLock {
         }
     }
 
-    /// Analysis queue, once per detector pass, after the multi-object tracker ran. `tracks` are confirmed tracks.
     func fuse(tracks: [Track], detections: [Detection], time: Double) {
         var changed = false
         lock.lock()
@@ -322,8 +291,6 @@ final class TargetLock {
         lock.unlock()
         if changed { publish(force: true) }
     }
-
-    // MARK: Fusion (lock held)
 
     private func fuseLocked(_ s: inout TargetLockState, tracks: [Track], time: Double) -> Bool {
         var changed = false
@@ -354,7 +321,7 @@ final class TargetLock {
         guard let m = match, m.misses == 0 else { return changed }
 
         if s.phase == .searching {
-            // The multi-object tracker found the same track again: trust its id.
+
             let mid = CGPoint(x: m.rect.midX, y: m.rect.midY)
             let at = CGPoint(x: s.rect.midX, y: s.rect.midY)
             if hypot(mid.x - at.x, mid.y - at.y) < 0.5 {
@@ -374,7 +341,6 @@ final class TargetLock {
         s.label = m.label
         lastFuse = time
 
-        // The detector box is a little old: move it by how far the lock moved since then.
         var det = m.rect
         if let past = rect(at: time), past.width > 0, past.height > 0 {
             let sx = s.rect.width / past.width
@@ -402,7 +368,6 @@ final class TargetLock {
         }
     }
 
-    /// Lock held. Puts the lock back to `LOCKED` on `rect` and restarts the Vision tracker from it.
     private func reacquireLocked(_ rect: CGRect, time: Double) {
         guard var s = state else { return }
         let r = Self.sanitize(rect)
@@ -425,8 +390,6 @@ final class TargetLock {
     private func rect(at t: Double) -> CGRect? {
         history.min { abs($0.t - t) < abs($1.t - t) }?.r
     }
-
-    // MARK: Per-frame tracking (track queue)
 
     private func trackFrame(_ buffer: CVPixelBuffer, _ time: Double, pts: Double) {
         lock.lock()
@@ -500,7 +463,7 @@ final class TargetLock {
                 let raw = CGVector(dx: (n.midX - previous.midX) / CGFloat(dt), dy: (n.midY - previous.midY) / CGFloat(dt))
                 v = CGVector(dx: v.dx * 0.75 + raw.dx * 0.25, dy: v.dy * 0.75 + raw.dy * 0.25)
             }
-            // Own motion: what is left of the movement once the camera's part (gyro + registration) is removed.
+
             let lastMotion = state!.motionTime
             var own = state!.ownVelocity
             let span = pts - lastMotion
@@ -548,7 +511,6 @@ final class TargetLock {
         publish(force: phaseChanged)
     }
 
-    /// Lock held. Switches to the fast tracker when a frame costs too much, and retries accurate after a while.
     private func updateBudget(_ ms: Double) {
         avgMs = avgMs == 0 ? ms : avgMs * 0.9 + ms * 0.1
         levelFrames += 1
@@ -562,8 +524,6 @@ final class TargetLock {
             avgMs = 0
         }
     }
-
-    // MARK: Searching
 
     private func searchFrame(_ buffer: CVPixelBuffer, _ time: Double, id: Int) {
         var job: ReacqJob?
@@ -648,7 +608,7 @@ final class TargetLock {
         guard let top = scored.first else { return }
         let limit = top.fromDetector ? Self.detectorMatchDistance : Self.windowMatchDistance
         guard top.distance < limit else { return }
-        // Two near identical candidates (a row of the same parked car) is not a match.
+
         if scored.count > 1, scored[1].distance < top.distance * 1.1, Tracker.iou(scored[1].rect, top.rect) < 0.3 { return }
 
         lock.lock()
@@ -658,9 +618,6 @@ final class TargetLock {
         if stillSearching { publish(force: true) }
     }
 
-    // MARK: Reference crops
-
-    /// Lock held. Returns the rect to crop when it is time to take another reference crop.
     private func cropDue(_ buffer: CVPixelBuffer, rect: CGRect, time: Double) -> CGRect? {
         guard !cropBusy, time - lastCropAt >= 1.0, let s = state else { return nil }
         let verified = time - lastFuse < 0.6
@@ -699,7 +656,7 @@ final class TargetLock {
         let H = CGFloat(CVPixelBufferGetHeight(buffer))
         let padded = rect.insetBy(dx: -rect.width * 0.04, dy: -rect.height * 0.04).intersection(Self.unit)
         guard !padded.isNull else { return nil }
-        // Core Image uses a bottom-left origin.
+
         let crop = CGRect(x: padded.minX * W, y: (1 - padded.maxY) * H, width: padded.width * W, height: padded.height * H).integral
         guard crop.width >= 8, crop.height >= 8 else { return nil }
         var image = CIImage(cvPixelBuffer: buffer)
@@ -725,9 +682,6 @@ final class TargetLock {
         return d
     }
 
-    // MARK: Seeding helpers
-
-    /// The salient object under (or nearest to) a point, as a normalized top-left rect.
     private static func salientRect(_ buffer: CVPixelBuffer, near p: CGPoint) -> CGRect? {
         let request = VNGenerateObjectnessBasedSaliencyImageRequest()
         let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
@@ -748,7 +702,6 @@ final class TargetLock {
         return near?.rect
     }
 
-    /// A square of 15% of the short side centred on the point.
     private static func fixedBox(around p: CGPoint, buffer: CVPixelBuffer) -> CGRect {
         let W = CGFloat(CVPixelBufferGetWidth(buffer))
         let H = CGFloat(CVPixelBufferGetHeight(buffer))
@@ -760,15 +713,12 @@ final class TargetLock {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
-    // MARK: Geometry
-
     static func flip(_ r: CGRect) -> CGRect {
         CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
     }
 
     static func unflip(_ r: CGRect) -> CGRect { flip(r) }
 
-    /// Inside the frame and not smaller than about 1% of it.
     static func sanitize(_ rect: CGRect) -> CGRect {
         var r = rect.intersection(unit)
         if r.isNull || r.isEmpty { r = CGRect(x: 0.45, y: 0.45, width: 0.1, height: 0.1) }
@@ -783,9 +733,6 @@ final class TargetLock {
         Double(max(r.width * r.height, 1e-9)).squareRoot()
     }
 
-    // MARK: Publishing
-
-    /// Lock held.
     private func makeSnapshot() -> TargetLockState? {
         guard var s = state else { return nil }
         if s.phase == .locked, let range = refRange, refSize > 0 {

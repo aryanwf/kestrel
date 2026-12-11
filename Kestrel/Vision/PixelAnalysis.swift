@@ -2,7 +2,6 @@ import Foundation
 import CoreVideo
 import CoreGraphics
 
-/// Read-only view of a locked BGRA pixel buffer.
 struct PixelView {
     let base: UnsafePointer<UInt8>
     let bytesPerRow: Int
@@ -19,9 +18,8 @@ struct PixelView {
     }
 }
 
-/// Cheap CPU analysis on sparse pixel grids. All functions expect normalized top-left rects.
 enum PixelAnalysis {
-    /// Locks the buffer for reading and runs `body`. Returns nil when the buffer is not 32-bit BGRA.
+
     static func withPixels<T>(_ buffer: CVPixelBuffer, _ body: (PixelView) -> T) -> T? {
         guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
         guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
@@ -36,7 +34,6 @@ enum PixelAnalysis {
         return body(view)
     }
 
-    /// Pixel-space sub-rectangle of a normalized rect, clamped to the frame. Nil when too small.
     private static func region(_ view: PixelView, rect: CGRect, fx: ClosedRange<CGFloat>, fy: ClosedRange<CGFloat>) -> (x0: Int, y0: Int, x1: Int, y1: Int)? {
         let w = CGFloat(view.width)
         let h = CGFloat(view.height)
@@ -66,8 +63,6 @@ enum PixelAnalysis {
         return (h, mx > 0 ? d / mx : 0, mx)
     }
 
-    // MARK: Vehicle colour
-
     static func colourIndex(h: Float, s: Float, v: Float) -> VehicleColour {
         if v < 0.18 { return .black }
         if s < 0.14 {
@@ -93,7 +88,6 @@ enum PixelAnalysis {
         return .blue
     }
 
-    /// One frame's colour vote for a vehicle: majority over a sparse grid on the lower-middle body.
     static func vehicleColour(_ view: PixelView, rect: CGRect) -> VehicleColour? {
         guard let r = region(view, rect: rect, fx: 0.2...0.8, fy: 0.45...0.85) else { return nil }
         let nx = 8
@@ -113,9 +107,6 @@ enum PixelAnalysis {
         return VehicleColour.allCases[best]
     }
 
-    // MARK: Traffic light
-
-    /// Bright saturated pixels vote for red / amber / green. Unknown when too few lit pixels are found.
     static func signalState(_ view: PixelView, rect: CGRect) -> SignalState {
         guard let r = region(view, rect: rect, fx: 0.1...0.9, fy: 0.0...1.0) else { return .unknown }
         let nx = 12
@@ -146,9 +137,6 @@ enum PixelAnalysis {
         return .green
     }
 
-    // MARK: Sharpness
-
-    /// Mean absolute green-channel gradient over a sparse grid. Higher is sharper (a proxy, not Laplacian variance).
     static func sharpness(_ view: PixelView, rect: CGRect) -> Float {
         guard let r = region(view, rect: rect, fx: 0.05...0.95, fy: 0.05...0.95) else { return 0 }
         let nx = 24
@@ -169,10 +157,8 @@ enum PixelAnalysis {
     }
 }
 
-// MARK: - Range and closing speed
-
 enum Ranging {
-    /// Plate width in metres. US 0.305, EU 0.52.
+
     static let plateWidthMetres = 0.305
 
     private enum Dimension { case width, height }
@@ -199,7 +185,6 @@ enum Ranging {
         }
     }
 
-    /// Focal length in pixels. The sensor's horizontal FOV spans the long side of the 16:9 frame in both orientations.
     static func focalPixels(fovDegrees: Double, frameSize: CGSize) -> Double? {
         guard fovDegrees > 5, fovDegrees < 170 else { return nil }
         let longSide = Double(max(frameSize.width, frameSize.height))
@@ -207,7 +192,6 @@ enum Ranging {
         return (longSide / 2) / tan(fovDegrees * .pi / 360)
     }
 
-    /// Range in metres from the plate width if known, else from the class's real-world size. Nil when clipped or implausible.
     static func range(for track: Track, focal: Double, frameSize: CGSize) -> Double? {
         if track.category == .veh, let plate = track.plates.max(by: { $0.confidence < $1.confidence }) {
             let wPx = Double(plate.relRect.width * track.rect.width * frameSize.width)
@@ -230,8 +214,6 @@ enum Ranging {
         }
     }
 
-    /// True when the last samples (about 0.5 s) lie close to a straight line: at least 4 samples over 0.25 s and the
-    /// residual under 4 % of the range.
     private static func isSteady(_ h: [(t: Double, r: Double)]) -> Bool {
         guard h.count >= 4, let first = h.first, let last = h.last, last.t - first.t >= 0.25 else { return false }
         let n = Double(h.count)
@@ -257,7 +239,6 @@ enum Ranging {
         (v >= 1 && v <= 250) ? v : nil
     }
 
-    /// Updates smoothed range and closing speed on `state` with a new sample.
     static func update(_ state: TrackState, rawRange: Double, time: Double) {
         if let prev = state.smoothedRange, abs(rawRange - prev) < prev * 0.5 {
             state.smoothedRange = prev * 0.65 + rawRange * 0.35

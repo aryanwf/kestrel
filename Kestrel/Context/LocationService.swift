@@ -13,21 +13,20 @@ struct LocationSnapshot {
     var fix: Fix = .notDetermined
     var latitude = 0.0
     var longitude = 0.0
-    /// Meters, nil if unknown.
+
     var horizontalAccuracy: Double?
-    /// Meters per second, nil when the speed is invalid (negative) or stale.
+
     var speedMps: Double?
-    /// Degrees clockwise from north of travel direction, nil when invalid.
+
     var course: Double?
-    /// Compass heading in degrees (true north when available, else magnetic).
+
     var heading: Double?
     var headingIsTrue = false
     var timestamp: Date?
 }
 
-/// When-in-use location + compass. Create and use on the main thread.
 final class LocationService: NSObject, CLLocationManagerDelegate {
-    /// Called on the main thread whenever anything in the snapshot changes.
+
     var onChange: ((LocationSnapshot) -> Void)?
 
     private let manager = CLLocationManager()
@@ -37,7 +36,6 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     private var speedValue: Double?
     private var speedTime: Date?
 
-    /// Ego speed in m/s from the latest GPS fix. Thread-safe. Nil if no valid or recent (<5 s) speed.
     var egoSpeedMps: Double? {
         lock.lock()
         defer { lock.unlock() }
@@ -58,7 +56,6 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     private var orientationObserver: NSObjectProtocol?
 
-    /// Keeps the compass correct in portrait and both landscapes. Core Location needs the device orientation.
     private func observeOrientation() {
         let device = UIDevice.current
         device.beginGeneratingDeviceOrientationNotifications()
@@ -95,8 +92,6 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         }
         onChange?(snapshot)
     }
-
-    // MARK: CLLocationManagerDelegate
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         updateAuthorization(manager.authorizationStatus)

@@ -1,7 +1,3 @@
-"""Evaluate AutoVision (TFLite, Core ML-style normalisation), the CLIP reranker alone, and the rerank mix.
-
-Needs the eval crops from prep_eval.py / prep_reel.py in C:\\Users\\xd\\dev\\carid\\eval.
-"""
 import json
 import re
 import sys
@@ -33,10 +29,8 @@ reel = sorted((EV / "reel").glob("*.jpg"))
 S_PATHS = list(street.path)
 R_PATHS = [str(p) for p in reel]
 
-
 def load(p, size):
     return Image.open(p).convert("RGB").resize((size, size), Image.BICUBIC)
-
 
 def av_logits(paths, exact_norm=False):
     from ai_edge_litert.interpreter import Interpreter
@@ -51,14 +45,13 @@ def av_logits(paths, exact_norm=False):
         px = np.asarray(load(p, 384), np.float32)
         if exact_norm:
             x = (px / 255 - mean) / std
-        else:  # what the Core ML package does inside: x*scale + bias
+        else:
             x = px * 0.01735207438468933 + np.array([-2.1179039478302, -2.0357143878936768, -1.804444432258606], np.float32)
         x = x.transpose(2, 0, 1) if nchw else x
         it.set_tensor(i["index"], x[None].astype(np.float32))
         it.invoke()
         out.append(it.get_tensor(o["index"])[0])
     return np.stack(out)
-
 
 def clip_feats(m_vis, paths):
     fs = []
@@ -68,7 +61,6 @@ def clip_feats(m_vis, paths):
             fs.append(torch.nn.functional.normalize(m_vis(x.cuda()), dim=-1).cpu())
     return torch.cat(fs)
 
-
 def cached(name, fn):
     p = CACHE / f"{name}.npy"
     if p.exists():
@@ -76,7 +68,6 @@ def cached(name, fn):
     a = fn()
     np.save(p, a)
     return a
-
 
 def model_top(order, n=5):
     seen = []
@@ -89,14 +80,11 @@ def model_top(order, n=5):
             break
     return seen
 
-
 def softmax(x):
     e = np.exp(x - x.max(-1, keepdims=True))
     return e / e.sum(-1, keepdims=True)
 
-
 def rerank(av, sc, w, k=5, mode="lin"):
-    """av: AutoVision logits [N,897]; sc: reranker scores [N,897]. Returns final class order per image."""
     pa = softmax(av)
     outs = []
     for i in range(len(av)):
@@ -107,7 +95,6 @@ def rerank(av, sc, w, k=5, mode="lin"):
         outs.append([cand[j] for j in np.argsort(-s)])
     return outs
 
-
 def acc(orders, gt):
     t1 = t5 = 0
     for o, g in zip(orders, gt):
@@ -115,7 +102,6 @@ def acc(orders, gt):
         t1 += top[0] == g
         t5 += g in top
     return t1 / len(gt), t5 / len(gt)
-
 
 if __name__ == "__main__":
     gt = list(street.k)
@@ -137,7 +123,7 @@ if __name__ == "__main__":
     sc_s = (fs @ W.T).numpy(); sc_r = (fr @ W.T).numpy()
     np.save(CACHE / "clip_street.npy", sc_s); np.save(CACHE / "clip_reel.npy", sc_r)
     print("MobileCLIP2-S2 alone (8-prompt ensemble):", acc([np.argsort(-s) for s in sc_s], gt))
-    # single prompt baseline
+
     m = m.cpu()
     W1 = R.text_matrix(m, tok, classes, templates=[common.TEMPLATES[0]])
     print("MobileCLIP2-S2 alone (1 prompt):", acc([np.argsort(-s) for s in (fs @ (W1 * ls).T).numpy()], gt))
@@ -149,7 +135,7 @@ if __name__ == "__main__":
         for k in (5, 3, 10):
             res = {w: acc(rerank(av_s, sc_s, w, k, mode), gt)[0] for w in grid}
             print(mode, "k", k, {w: round(v, 4) for w, v in res.items()})
-    # honest estimate: tune on half A, test on B and vice versa
+
     for mode in ("lin", "log"):
         tot = 0
         for tune, test in ((A, B), (B, A)):

@@ -1,7 +1,6 @@
 import Foundation
 import Vision
 
-/// What we remember about a car that was identified earlier.
 struct CachedVehicleID: Equatable {
     var make: String
     var model: String
@@ -11,12 +10,9 @@ struct CachedVehicleID: Equatable {
     var confidence: Double
 }
 
-/// Small LRU of image feature print -> vehicle ID, so a car that comes back (new track id) gets its old ID at once.
-/// Thread-safe. Feature prints use revision 2 (normalised, distances 0...2).
 final class ReIDCache {
     static let shared = ReIDCache()
 
-    /// Euclidean distance under which two crops count as the same car. Tight on purpose: a wrong inherited ID is worse than none.
     static let threshold: Float = 0.40
     static let capacity = 64
 
@@ -54,7 +50,7 @@ final class ReIDCache {
         lock.lock()
         defer { lock.unlock() }
         clock += 1
-        // Same car seen again: refresh the old entry instead of adding a twin.
+
         for (i, entry) in entries.enumerated() {
             if let d = distance(print, entry.print), d <= Self.threshold * 0.6 {
                 if id.confidence >= entry.id.confidence { entries[i].id = id }

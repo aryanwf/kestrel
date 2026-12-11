@@ -1,7 +1,3 @@
-"""Export the Kestrel detectors to Core ML packages in models-out/.
-
-Run on macOS or x86-64 Linux (Python 3.13 or older). coremltools does not run on Windows.
-"""
 import shutil
 import sys
 import urllib.request
@@ -18,7 +14,6 @@ PLATE_URL = (
     "resolve/main/license-plate-finetune-v1n.pt"
 )
 
-# (weights, output package name, imgsz)
 JOBS = [
     ("yolo26n.pt", "ObjectDetector.mlpackage", 640),
     ("yolo26s.pt", "ObjectDetectorS.mlpackage", 640),
@@ -26,16 +21,14 @@ JOBS = [
     (PLATE_URL, "PlateDetector.mlpackage", 416),
 ]
 
-
 def fetch(weights: str) -> Path:
     if not weights.startswith("http"):
-        return Path(weights)  # ultralytics downloads it into the cwd
+        return Path(weights)
     dest = WORK / weights.rsplit("/", 1)[-1]
     if not dest.exists():
         print(f"downloading {weights}")
         urllib.request.urlretrieve(weights, dest)
     return dest
-
 
 def export(weights: str, out_name: str, imgsz: int) -> None:
     pt = fetch(weights)
@@ -44,7 +37,7 @@ def export(weights: str, out_name: str, imgsz: int) -> None:
     try:
         result = model.export(quantize=8, **kwargs)
     except TypeError:
-        # older ultralytics: int8 flag instead of quantize
+
         result = model.export(int8=True, **kwargs)
     src = Path(result)
     if not src.is_absolute():
@@ -55,7 +48,6 @@ def export(weights: str, out_name: str, imgsz: int) -> None:
     shutil.move(str(src), str(dst))
     print(f"wrote {dst}")
 
-
 def main() -> int:
     WORK.mkdir(parents=True, exist_ok=True)
     import os
@@ -65,7 +57,6 @@ def main() -> int:
         export(*job)
     shutil.rmtree(WORK, ignore_errors=True)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

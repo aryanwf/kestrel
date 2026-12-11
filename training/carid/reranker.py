@@ -1,4 +1,3 @@
-"""MobileCLIP2-S2 reranker: image encoder + baked text embeddings as one linear layer."""
 import copy
 
 import numpy as np
@@ -12,16 +11,13 @@ import common
 
 ARCH, PRETRAINED, SIZE = "MobileCLIP2-S3", "dfndr2b", 256
 
-
 def load_clip():
     m, _, _ = open_clip.create_model_and_transforms(ARCH, pretrained=PRETRAINED)
     m.eval()
     tok = open_clip.get_tokenizer(ARCH)
     return m, tok
 
-
 def text_matrix(m, tok, entries, templates=None, device="cuda", max_makes=2):
-    """Prompt-ensembled, L2-normalised text embeddings [N, D]; background gets street-scene prompts."""
     m = m.to(device)
     rows = []
     with torch.no_grad():
@@ -34,9 +30,7 @@ def text_matrix(m, tok, entries, templates=None, device="cuda", max_makes=2):
             rows.append(F.normalize(f, dim=-1).float().cpu())
     return torch.stack(rows)
 
-
 def make_attention_static(visual, size=SIZE):
-    """Replace FastViT's Attention.forward by a fixed-shape version (coremltools can't cast the traced H*W)."""
     from timm.models.fastvit import Attention
     shapes = {}
     hooks = [m.register_forward_pre_hook(lambda mod, inp, name=n: shapes.__setitem__(name, tuple(inp[0].shape)))
@@ -62,9 +56,7 @@ def make_attention_static(visual, size=SIZE):
             m.forward = fwd
     return visual
 
-
 class Reranker(nn.Module):
-    """RGB 0..1 [1,3,256,256] -> scores [1,N] = logit_scale * cos(image, text)."""
 
     def __init__(self, clip_model, text_emb, logit_scale, delta=None):
         super().__init__()
@@ -74,13 +66,10 @@ class Reranker(nn.Module):
         make_attention_static(self.visual)
         self.head = nn.Linear(text_emb.shape[1], text_emb.shape[0], bias=False)
         w = (text_emb * logit_scale).float().clone()
-        if delta is not None:  # linear adapter, zero-padded for labels added after training
+        if delta is not None:
             w[: len(delta)] += torch.from_numpy(delta).float()
         self.head.weight.data = w
 
     def forward(self, x):
         f = F.normalize(self.visual(x), dim=-1)
         return self.head(f)
-
-
-

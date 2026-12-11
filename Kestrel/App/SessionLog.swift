@@ -3,7 +3,6 @@ import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One row per tracked object. Deliberately holds no plate text and no images.
 struct SessionLogEntry: Codable {
     var id: String
     var category: String
@@ -18,14 +17,13 @@ struct SessionLogEntry: Codable {
     var generation: String?
     var years: String?
     var trim: String?
-    /// Fused vehicle ID confidence, 0 to 1.
+
     var idConfidence: Double?
-    /// ID PENDING, MAKE ONLY, MODEL, GENERATION, CONFIRMED or UNRESOLVED.
+
     var idStage: String?
     var status: String?
 }
 
-/// In-memory log of track summaries for the current session, capped in size. Thread-safe.
 final class SessionLog: @unchecked Sendable {
     static let shared = SessionLog()
     static let maxEntries = 2000
@@ -33,7 +31,7 @@ final class SessionLog: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [Int: SessionLogEntry] = [:]
     private var order: [Int] = []
-    /// Converts the CACurrentMediaTime clock used by tracks to wall-clock time.
+
     private let clockOffset = Date().timeIntervalSinceReferenceDate - CACurrentMediaTime()
 
     var count: Int {
@@ -42,7 +40,6 @@ final class SessionLog: @unchecked Sendable {
         return order.count
     }
 
-    /// Call with the confirmed tracks of each snapshot. `intel` returns the vehicle ID for a track's displayID.
     func record(_ tracks: [Track], intel: (String) -> VehicleIntel?) {
         lock.lock()
         defer { lock.unlock() }
@@ -111,8 +108,6 @@ final class SessionLog: @unchecked Sendable {
         return order.compactMap { entries[$0] }
     }
 
-    // MARK: Export
-
     func csv() -> String {
         let iso = ISO8601DateFormatter()
         func field(_ s: String?) -> String {
@@ -149,7 +144,6 @@ final class SessionLog: @unchecked Sendable {
     }
 }
 
-/// Share sheet payloads for `ShareLink`. The file is written when the user shares.
 struct SessionLogCSV: Transferable {
     let log: SessionLog
 

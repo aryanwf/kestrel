@@ -1,8 +1,6 @@
 import SwiftUI
 import QuartzCore
 
-/// Debug text block at the bottom of the screen (Settings > Advanced): pipeline mode, fps, tracker and camera-motion
-/// numbers, the per-stage timing line and the plate model status. Not shown in normal use.
 struct DebugInfoView: View {
     let model: AppModel
     let tracker: Bool
@@ -42,9 +40,6 @@ struct DebugInfoView: View {
     }
 }
 
-/// Tracker debug overlay (Settings > tracker debug): tentative tracks in cyan, lost tracks in orange (dashed, at
-/// the position the tracker predicts for them), and for every confirmed track the last matched detection in magenta
-/// next to the smoothed box that the HUD draws.
 struct TrackerDebugLayer: View {
     let tracks: [Track]
     let debugTracks: [Track]
@@ -73,7 +68,7 @@ struct TrackerDebugLayer: View {
 
         for t in debugTracks {
             let r = HUDGeometry.viewRect(t.predictedRect(at: now), viewSize: size, frameSize: frameSize)
-            // Confirmed tracks the display policy hides (strict mode) are grey and dim, with their confidence.
+
             let hidden = t.lifecycle == .confirmed
             let colour: Color = hidden ? .white : (t.lifecycle == .lost ? .orange : .cyan)
             context.stroke(Path(r), with: .color(colour.opacity(hidden ? 0.45 : 0.9)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))

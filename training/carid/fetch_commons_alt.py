@@ -1,4 +1,3 @@
-"""Third pass: explicit alternative Commons category names for classes the first two passes missed."""
 import csv
 import random
 import time
@@ -32,7 +31,6 @@ ALT = {
     "Porsche Cayenne (E3)": ["Porsche Cayenne (E3)", "Porsche Cayenne (PO536)"], "Maserati Ghibli (M157)": ["Maserati Ghibli (M157)", "Maserati Ghibli III"],
     "Ford GT (2005)": ["Ford GT (2005)", "Ford GT"], "Ford GT (2017)": ["Ford GT (2017)", "Ford GT (second generation)"],
 }
-
 
 def main(per=8):
     random.seed(2)
@@ -70,7 +68,6 @@ def main(per=8):
     with open(F.OUT / "eval2_raw.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
     print("total", len(rows))
-
 
 if __name__ == "__main__":
     main()

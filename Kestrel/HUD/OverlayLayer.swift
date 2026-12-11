@@ -1,19 +1,16 @@
 import SwiftUI
 import QuartzCore
 
-/// Per-track strings and measured text sizes, so the Canvas does not rebuild them every display frame.
-/// Only touched from the Canvas draw closure (main thread).
 final class OverlayCache {
     struct Texts {
         var rectTime: Double
         var intel: VehicleIntel?
         var policy = DisplayPolicy()
 
-        /// First line, with the confidence for vehicles and people.
         var title = ""
-        /// Everything in `title` except the confidence digits; a change here crossfades the label.
+
         var key = ""
-        /// `Toyota Camry · 2018–24`.
+
         var second: String?
     }
 
@@ -23,7 +20,6 @@ final class OverlayCache {
         let weight: Int
     }
 
-    /// One label waiting for a place this frame.
     struct LabelRequest {
         var id: Int
         var priority: Double
@@ -38,7 +34,6 @@ final class OverlayCache {
         var size: CGSize
     }
 
-    /// Where a track's label sat last frame, so it keeps the same slot while that slot is free.
     struct LabelSlot {
         var index: Int
         var alpha: Double
@@ -49,7 +44,6 @@ final class OverlayCache {
     var sizes: [SizeKey: CGSize] = [:]
     var lastPrune = 0.0
 
-    // Label layout scratch space, reused every frame.
     var requests: [LabelRequest] = []
     var placed: [CGRect] = []
     var slots: [Int: LabelSlot] = [:]
@@ -57,16 +51,14 @@ final class OverlayCache {
     var insets = UIEdgeInsets.zero
 }
 
-/// Draws tracks over an aspect-fill camera preview, redrawn every display frame with boxes
-/// extrapolated from each track's velocity so they glide between detections.
 struct OverlayLayer: View {
     let tracks: [Track]
-    /// Pixel size of the upright frame the normalized rects refer to.
+
     let frameSize: CGSize
-    /// Vehicle intel by `Track.displayID`, from `IntelService`.
+
     var intel: [String: VehicleIntel] = [:]
     var callouts: [SceneCallout] = []
-    /// Live lock state, read every display frame so the target box follows the 60 Hz lock tracker.
+
     var lockSource: (() -> TargetLockState?)?
     var showPlates = Settings.showPlates
     var maskPlates = Settings.maskPlates
@@ -77,7 +69,7 @@ struct OverlayLayer: View {
     @StateObject private var clock = HUDClock()
 
     var body: some View {
-        // Redrawn on every display refresh by the display link; boxes are smoothed and timed by `HUDAnimator`.
+
         let now = clock.time > 0 ? clock.time : CACurrentMediaTime()
         Canvas { context, size in
             let token = PerfStats.shared.begin(.hud)
@@ -89,12 +81,9 @@ struct OverlayLayer: View {
         .onDisappear { clock.stop() }
     }
 
-    // MARK: Drawing
-
     private func draw(_ context: inout GraphicsContext, size: CGSize, now: Double) {
         guard frameSize.width > 0, frameSize.height > 0 else { return }
 
-        // Aspect fill: scale so the frame covers the view, centre it, crop the overflow.
         let scale = max(size.width / frameSize.width, size.height / frameSize.height)
         let shown = CGSize(width: frameSize.width * scale, height: frameSize.height * scale)
         let origin = CGPoint(x: (size.width - shown.width) / 2, y: (size.height - shown.height) / 2)
@@ -112,7 +101,7 @@ struct OverlayLayer: View {
         animator.isVisible = { $0.isVisible(at: now) }
         let px = 1 / max(1, context.environment.displayScale)
         func snap(_ v: CGFloat) -> CGFloat { (v / px).rounded() * px }
-        // Edges on whole device pixels, after smoothing, so a resting box does not shimmer between pixels.
+
         func snapped(_ r: CGRect) -> CGRect {
             let x0 = snap(r.minX), y0 = snap(r.minY), x1 = snap(r.maxX), y1 = snap(r.maxY)
             return CGRect(x: x0, y: y0, width: max(px, x1 - x0), height: max(px, y1 - y0))
@@ -120,7 +109,7 @@ struct OverlayLayer: View {
         let visible = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60)
         let lock = lockSource?()
         if lock == nil { animator.clearLock() }
-        // The lock draws its own box for the track it follows.
+
         let lockedID = lock?.phase == .locked ? lock?.linkedTrackID : nil
 
         for d in animator.update(tracks: tracks, now: now) {
@@ -128,7 +117,7 @@ struct OverlayLayer: View {
             let base = snapped(toView(d.rect))
             guard base.intersects(visible) else { continue }
             if track.id == lockedID, track.category != .veh { continue }
-            // Boxes that lost their detection fade out instead of vanishing.
+
             let fade = d.alpha * track.opacity(at: now)
             guard fade > 0.02 else { continue }
             var tc = context
@@ -141,10 +130,10 @@ struct OverlayLayer: View {
             case .veh:
                 drawBox(&tc, rect: rect, colour: HUDStyle.boxVehicle, flash: d.flash, hidden: hidden)
                 if !hidden {
-                    // Make and model only fit on boxes wide enough to carry them.
+
                     queueLabel(&tc, d, base: base, wide: rect.width >= 70, dot: nil, emphasis: 1, bounds: size, now: now)
                 }
-                // Plates sit on the smoothed vehicle box, so they move with it.
+
                 let plates = track.plates.map { p in
                     toView(CGRect(x: d.rect.minX + p.relRect.minX * d.rect.width, y: d.rect.minY + p.relRect.minY * d.rect.height,
                                   width: p.relRect.width * d.rect.width, height: p.relRect.height * d.rect.height))
@@ -182,8 +171,6 @@ struct OverlayLayer: View {
         return CGRect(x: r.midX - r.width * k / 2, y: r.midY - r.height * k / 2, width: r.width * k, height: r.height * k)
     }
 
-    // MARK: Boxes
-
     private static func radius(_ rect: CGRect, _ base: CGFloat = HUDStyle.boxRadius) -> CGFloat {
         max(1, min(base, min(rect.width, rect.height) / 3))
     }
@@ -202,21 +189,16 @@ struct OverlayLayer: View {
         }
     }
 
-    /// Plate boxes are a thin outline, no label.
     private func drawPlates(_ context: inout GraphicsContext, track: Track, plates: [CGRect]) {
         guard showPlates else { return }
         for (i, plate) in plates.enumerated() where plate.width > 2 {
             if maskPlates { context.fill(Path(plate), with: .color(.black)) }
-            // Strict mode draws a plate box only when the plate detector itself is confident.
+
             if policy.strict, i < track.plates.count, track.plates[i].confidence < policy.threshold(for: .veh) { continue }
             context.stroke(Self.path(plate, radius: 2), with: .color(HUDStyle.boxPlate), lineWidth: 1)
         }
     }
 
-    // MARK: Labels
-
-    /// Queues the label for a track (it eases in after the box, crossfades when the name changes).
-    /// `placeLabels` then gives every queued label a spot that does not overlap a more important one.
     private func queueLabel(_ context: inout GraphicsContext, _ d: DisplayTrack, base: CGRect, wide: Bool, dot: Color?,
                             emphasis: Double, bounds: CGSize, now: Double) {
         let texts = texts(for: d.track, now: now)
@@ -226,7 +208,6 @@ struct OverlayLayer: View {
         let label = d.state.label(key: texts.key, text: texts.title, now: now)
         let second = wide ? d.state.throttled(1, texts.second, now: now) : nil
 
-        // Vehicles first (bigger first), then people, then everything else.
         let weight: Double
         switch d.track.category {
         case .veh: weight = 30
@@ -240,9 +221,6 @@ struct OverlayLayer: View {
             previous: label.previous, mix: label.mix, second: second, dot: dot, opacity: opacity, size: labelSize))
     }
 
-    /// Greedy layout, most important label first. Each label tries the slot it had last frame, then the others:
-    /// above the box, below it, inside at the top, inside at the bottom. A label that finds no free slot fades out
-    /// (its box stays), and slots only change when the old one is taken, so labels do not hop around.
     private func placeLabels(_ context: inout GraphicsContext, size: CGSize, now: Double) {
         let count = cache.requests.count
         guard count > 0 else { return }
@@ -252,7 +230,6 @@ struct OverlayLayer: View {
         cache.lastPlace = now
         let blend = min(1, dt * 14)
 
-        // Insertion sort: a screen holds a few dozen labels at most.
         var i = 1
         while i < count {
             let item = cache.requests[i]
@@ -312,7 +289,7 @@ struct OverlayLayer: View {
                 cache.slots[r.id] = OverlayCache.LabelSlot(index: chosen.index, alpha: alpha, rect: chosen.rect)
                 drawQueued(&context, r, tab: chosen.rect, alpha: alpha)
             } else if let old {
-                // No room: fade out where it was.
+
                 let alpha = old.alpha * (1 - blend)
                 cache.slots[r.id] = OverlayCache.LabelSlot(index: old.index, alpha: alpha, rect: old.rect)
                 if alpha > 0.02 { drawQueued(&context, r, tab: old.rect, alpha: alpha) }
@@ -365,8 +342,6 @@ struct OverlayLayer: View {
         cache.insets = scene?.keyWindow?.safeAreaInsets ?? .zero
     }
 
-    // MARK: Primitives
-
     private func prepare(_ context: inout GraphicsContext, _ string: String, size: CGFloat, weight: Font.Weight, colour: Color)
         -> (text: GraphicsContext.ResolvedText, size: CGSize) {
         let resolved = context.resolve(Text(string).font(HUDStyle.font(size, weight)).foregroundColor(colour))
@@ -377,8 +352,6 @@ struct OverlayLayer: View {
         return (resolved, measured)
     }
 
-    /// Dark rounded label whose bottom edge sits at `bottom`, kept inside the view: a bold first line, an optional
-    /// lighter second line, an optional colour dot. Returns the label rect.
     @discardableResult
     private func drawPill(_ context: inout GraphicsContext, title: String, previous: String? = nil, mix: Double = 1,
                           second: String? = nil, dot: Color? = nil, x: CGFloat, bottom: CGFloat, bounds: CGSize) -> CGRect {
@@ -404,7 +377,6 @@ struct OverlayLayer: View {
     private static let padX: CGFloat = 7
     private static let padY: CGFloat = 4
 
-    /// Size of a label: while text crossfades it grows or shrinks to the new width instead of jumping.
     private func pillSize(_ context: inout GraphicsContext, title: String, previous: String?, mix: Double,
                           second: String?, dot: Color?) -> CGSize {
         let item = measure(&context, title, size: HUDStyle.sizeLabel, weight: .semibold)
@@ -448,9 +420,6 @@ struct OverlayLayer: View {
         }
     }
 
-    // MARK: Scene callouts
-
-    /// Off by default (Settings > Advanced). A thin outline with a small label above it.
     private func drawCallout(_ context: inout GraphicsContext, callout: SceneCallout, rect: CGRect, size: CGSize, now: Double) {
         let alpha = max(0, min(1, (callout.expires - now) / 1.0, (now - callout.created) / 0.25 + 0.2))
         guard alpha > 0 else { return }
@@ -462,11 +431,8 @@ struct OverlayLayer: View {
     }
 }
 
-// MARK: - Target lock
-
 extension OverlayLayer {
-    /// The target box: accent colour, a little thicker, zooming in for 200 ms when acquired. Dashed and pulsing while
-    /// searching, a small chevron on the screen edge when the target is outside the view. The card shows the details.
+
     func drawLock(_ context: inout GraphicsContext, lock: TargetLockState, size: CGSize, now: Double,
                   toView: (CGRect) -> CGRect) {
         guard lock.phase != .lost else { return }
@@ -486,7 +452,6 @@ extension OverlayLayer {
             return
         }
 
-        // Lock-on: the box eases in from 1.25x to 1x over 200 ms, on the same cubic ease-out as the track boxes.
         let k = min(1, max(0, (now - lock.acquiredAt) / 0.2))
         let ease = HUDEase.out(k)
         let zoom = CGFloat(1.25 - 0.25 * ease)
@@ -497,7 +462,6 @@ extension OverlayLayer {
         ctx.stroke(Self.path(boxed), with: .color(HUDStyle.accent), lineWidth: HUDStyle.lockLine)
     }
 
-    /// Chevron on the screen edge pointing at a target outside the view.
     private func drawEdgeArrow(_ context: inout GraphicsContext, centre: CGPoint, size: CGSize) {
         let middle = CGPoint(x: size.width / 2, y: size.height / 2)
         let dx = centre.x - middle.x

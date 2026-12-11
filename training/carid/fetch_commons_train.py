@@ -1,8 +1,3 @@
-"""Commons images for the linear probe: same categories as the eval set (plus a few train-only ones), but never the eval
-photos and never the eval photographers (so near-duplicate shots of the same car cannot leak into the eval).
-
-Output: WORK/train2/*.jpg + train2_raw.csv (path, make, model, gt_label, category, artist). Photos stay local (not redistributed).
-"""
 import csv
 import json
 import random
@@ -43,11 +38,9 @@ TRAIN_ONLY = [
     ("Mahindra Jeeto", "mahindra", "jeeto"), ("Force Traveller", "force", "traveller"), ("Hindustan Contessa", "hindustan", "contessa"),
 ]
 
-
 def artist_of(meta):
     a = (meta or {}).get("Artist", {}).get("value", "")
     return re.sub(r"<[^>]+>", "", a).strip().lower()
-
 
 def info(titles, width):
     out = {}
@@ -58,7 +51,6 @@ def info(titles, width):
             if "imageinfo" in p:
                 out[p["title"]] = p["imageinfo"][0]
     return out
-
 
 def work(case):
     cat, make, model, gen, eval_titles, eval_artists = case
@@ -94,7 +86,6 @@ def work(case):
         time.sleep(0.05)
     return cat, rows
 
-
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     raw = pd.read_csv(F.OUT / "eval2_raw.csv")
@@ -119,7 +110,6 @@ def main():
     with open(OUT / "train2_raw.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
     print("total", len(rows))
-
 
 if __name__ == "__main__":
     main()

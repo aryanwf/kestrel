@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// Top row: one quiet status line (time, speed, weather) on the left; on the right a warning icon when Gemini has a
-/// problem, the recording timer while recording, and the record and settings buttons.
-/// Redraws at most once a second.
 struct TopBar: View {
     let onSettings: () -> Void
 
@@ -31,8 +28,6 @@ struct TopBar: View {
         )
     }
 
-    // MARK: Status line
-
     private var statusLine: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             Text(statusText(at: timeline.date))
@@ -60,8 +55,6 @@ struct TopBar: View {
         return parts.joined(separator: " · ")
     }
 
-    // MARK: Controls
-
     private var controls: some View {
         let hidden = cleanRecording && recorder.isRecording
         return VStack(alignment: .trailing, spacing: 6) {
@@ -80,7 +73,7 @@ struct TopBar: View {
                 if recorder.isRecording, let start = recorder.startDate {
                     recordingTimer(since: start)
                 }
-                // Hidden buttons stay in place so the record button can still stop a clean recording.
+
                 Button(action: { recorder.toggle() }) {
                     Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
                         .font(.system(size: 15, weight: .semibold))

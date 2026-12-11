@@ -1,25 +1,9 @@
 import Foundation
 import QuartzCore
 
-/// One work queue for everything that competes with the object detector for the Neural Engine.
-///
-/// Priority, highest first: detector, target lock, plates, car classifier / reranker, feature prints. The detector
-/// and the lock run on their own queues and are only reported here (`detectorBegan`, `detectorEnded`,
-/// `setLockActive`); plates, classifier, reranker and prints are submitted as jobs and run one at a time.
-///
-/// Budget: the detector starts about every `period` seconds. A job only starts when the detector is idle and its
-/// expected cost (rolling average of its stage) fits before the next detector start, after reserving the lock's
-/// cost. So background ML never delays the next detector frame; jobs that do not fit wait for a later window.
-/// A job that waited 1.5 s runs anyway (at most once a second) so slow phones still get classifications.
-/// Plates may use at most 60% of a window while lower priority work is waiting.
-///
-/// Heat: `.fair` changes nothing. Under `.serious` the classifier and reranker are paused first (the pipeline lowers
-/// the detector rate only after 15 s more); under `.critical` prints and plates are paused too.
-/// Paused jobs are dropped, and `submit` refuses them.
 final class ANEScheduler {
     static let shared = ANEScheduler()
 
-    /// Raw value is the priority (lower runs first).
     enum Stage: Int, CaseIterable {
         case plates = 0
         case classifier
@@ -35,7 +19,6 @@ final class ANEScheduler {
             }
         }
 
-        /// Used until the stage has been measured.
         var fallbackMs: Double {
             switch self {
             case .plates: return 2.5
@@ -45,7 +28,6 @@ final class ANEScheduler {
             }
         }
 
-        /// Jobs waiting at most; further submissions are refused.
         var cap: Int {
             switch self {
             case .plates: return 10
@@ -85,9 +67,6 @@ final class ANEScheduler {
     private var limits = [Int](repeating: 99, count: Stage.allCases.count)
     private var lastForced = 0.0
 
-    // MARK: Configuration (any thread)
-
-    /// Time between detector starts, in seconds.
     func setPeriod(_ seconds: Double) {
         lock.lock()
         period = min(max(seconds, 0.008), 0.2)
@@ -107,15 +86,12 @@ final class ANEScheduler {
         kick()
     }
 
-    /// Car classifier crops allowed per detector window.
     func setClassifierLimit(_ count: Int) {
         lock.lock()
         limits[Stage.classifier.rawValue] = max(1, count)
         limits[Stage.reranker.rawValue] = max(1, count)
         lock.unlock()
     }
-
-    // MARK: Detector hooks (detector queue)
 
     func detectorBegan() {
         lock.lock()
@@ -135,11 +111,6 @@ final class ANEScheduler {
         kick()
     }
 
-    // MARK: Jobs
-
-    /// Queues `work`. Returns false (and never calls `dropped`) when the stage is paused for heat or already has
-    /// too many jobs waiting. `dropped` is called instead of `work` when the job expires or heat pauses it.
-    /// `maxAge` is how long the job may wait, in seconds.
     @discardableResult
     func submit(_ stage: Stage, maxAge: Double, work: @escaping () -> Void, dropped: (() -> Void)? = nil) -> Bool {
         lock.lock()
@@ -155,16 +126,12 @@ final class ANEScheduler {
         return true
     }
 
-    /// True while the stage accepts work (not paused for heat).
     func accepts(_ stage: Stage) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return !isPaused(stage)
     }
 
-    // MARK: Pump
-
-    /// Lock held.
     private func isPaused(_ stage: Stage) -> Bool {
         switch thermal {
         case .nominal, .fair: return false
@@ -217,13 +184,11 @@ final class ANEScheduler {
             lock.unlock()
         }
 
-        // Normally the next detector pass wakes us. This covers a detector that stopped or a long wait.
         if waitingAtEnd {
             queue.asyncAfter(deadline: .now() + 0.1) { [self] in kick() }
         }
     }
 
-    /// Lock held. Highest priority job that fits the time left before the next detector pass.
     private func pick(now: Double) -> Job? {
         let idle = now - detectorStart > 0.25
         let detectorMs = PerfStats.shared.estimate(.detector, fallback: 8) / 1000

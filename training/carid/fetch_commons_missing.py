@@ -1,4 +1,3 @@
-"""Second pass for Commons categories that did not exist under the guessed name: search category names."""
 import csv
 import random
 import re
@@ -12,14 +11,12 @@ from PIL import Image
 import common
 import fetch_commons_eval as F
 
-
 def find_cats(name):
     words = [w for w in re.split(r"[\s()]+", name.lower()) if w]
     j = F.api({"action": "query", "list": "search", "srnamespace": 14, "srsearch": name, "srlimit": 15})
     cats = [x["title"][len("Category:"):] for x in j.get("query", {}).get("search", [])]
     good = [c for c in cats if all(w in c.lower() for w in words[:3])]
     return good[:4]
-
 
 def main(per=8):
     random.seed(1)
@@ -57,7 +54,6 @@ def main(per=8):
     with open(F.OUT / "eval2_raw.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
     print("total", len(rows))
-
 
 if __name__ == "__main__":
     main()

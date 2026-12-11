@@ -4,8 +4,6 @@ import CoreMotion
 import CoreVideo
 import QuartzCore
 
-// MARK: - Small maths
-
 struct Mat3 {
     var a: Double, b: Double, c: Double
     var d: Double, e: Double, f: Double
@@ -28,7 +26,6 @@ struct Mat3 {
     }
 }
 
-/// Unit quaternion (Hamilton convention), device-to-reference rotation.
 struct Quat {
     var w = 1.0
     var x = 0.0
@@ -54,7 +51,6 @@ struct Quat {
         return Quat(w: w / n, x: x / n, y: y / n, z: z / n)
     }
 
-    /// Rotation by the vector `v` (axis * angle, radians).
     static func exp(_ vx: Double, _ vy: Double, _ vz: Double) -> Quat {
         let angle = (vx * vx + vy * vy + vz * vz).squareRoot()
         if angle < 1e-12 { return Quat(w: 1, x: vx / 2, y: vy / 2, z: vz / 2) }
@@ -81,14 +77,6 @@ struct Quat {
     }
 }
 
-// MARK: - Gyro
-
-/// Device attitude at 100 Hz from Core Motion, integrated from the bias-corrected rotation rate. Only relative
-/// rotations between two instants are used, so the arbitrary reference and slow drift do not matter.
-///
-/// Clocks: `CMDeviceMotion.timestamp` counts seconds since boot, like `CACurrentMediaTime()` and the camera's
-/// sample-buffer presentation timestamps (host time clock). If a device ever reports a different base, the offset is
-/// measured from the first sample.
 final class MotionService {
     static let shared = MotionService()
 
@@ -136,7 +124,6 @@ final class MotionService {
         lock.unlock()
     }
 
-    /// Rotation of the frames we analyse relative to the sensor's native orientation: 0, 90, 180 or 270 (90 is portrait).
     var captureAngle: Double {
         lock.lock()
         defer { lock.unlock() }
@@ -162,7 +149,7 @@ final class MotionService {
         if lastT > 0 {
             let dt = t - lastT
             if dt > 0, dt < 0.1 {
-                // Trapezoid: mean of the previous and the new rate over the step.
+
                 let q = Quat.exp((lastW.0 + r.x) / 2 * dt, (lastW.1 + r.y) / 2 * dt, (lastW.2 + r.z) / 2 * dt)
                 current = (current * q).normalized
             }
@@ -173,7 +160,6 @@ final class MotionService {
         if samples.count > 600 { samples.removeFirst(200) }
     }
 
-    /// Attitude at `t`; interpolated, or extrapolated by up to 0.1 s past the newest sample. Lock must be held.
     private func attitude(at t: Double) -> Quat? {
         guard let first = samples.first, let last = samples.last else { return nil }
         if t >= last.t {
@@ -194,7 +180,6 @@ final class MotionService {
         return span > 1e-9 ? Quat.nlerp(a.q, b.q, (t - a.t) / span) : a.q
     }
 
-    /// Rotation that maps a direction in the device frame at `t0` to the device frame at `t1`. Nil when there is no data.
     func relativeRotation(from t0: Double, to t1: Double) -> Quat? {
         lock.lock()
         defer { lock.unlock() }
@@ -203,30 +188,23 @@ final class MotionService {
     }
 }
 
-// MARK: - Frame motion
-
-/// Pinhole camera of the upright frame: focal length in frame pixels, and the frame size.
 struct FrameIntrinsics {
     var focal = 1000.0
     var width = 1080.0
     var height = 1920.0
 }
 
-/// Camera motion between two instants, as a map on normalized frame coordinates (top-left origin): first the
-/// rotation seen by the gyro (a homography), then a small similarity (translation + scale about the centre) measured
-/// from the images.
 struct FrameMotion {
     var gyro: Mat3?
     var intrinsics = FrameIntrinsics()
-    /// Residual translation (normalized units) and fractional scale after the gyro rotation.
+
     var tx = 0.0
     var ty = 0.0
     var scale = 0.0
-    /// Seconds between the two instants.
+
     var dt = 0.0
     var visualOK = false
 
-    /// How far the frame centre moves, in normalized units.
     private(set) var shift = 0.0
     private(set) var isActive = false
 
@@ -266,7 +244,6 @@ struct FrameMotion {
         return CGPoint(x: x, y: y)
     }
 
-    /// Where the content of `rect` is after the camera moved.
     func apply(to rect: CGRect) -> CGRect {
         guard isActive else { return rect }
         let c = map(CGPoint(x: rect.midX, y: rect.midY))
@@ -281,8 +258,6 @@ struct FrameMotion {
     }
 }
 
-/// Process-wide camera ego-motion, so any view can keep a box on its object between detections:
-/// rotation from the gyro for the exact interval, plus the image-registration residual extrapolated at its last rate.
 final class EgoMotion {
     static let shared = EgoMotion()
 
@@ -305,7 +280,6 @@ final class EgoMotion {
         lock.unlock()
     }
 
-    /// Latest image-registration residual per second, and whether the gyro agrees with the images.
     func setVisual(rate new: (tx: Double, ty: Double, s: Double), gyroTrusted: Bool) {
         lock.lock()
         rate = new
@@ -326,22 +300,17 @@ final class EgoMotion {
         return intrinsics
     }
 
-    /// Homography of the camera-coordinate plane (focal units) for the rotation between two instants.
-    ///
-    /// The upright frame's axes in the device frame: right = (cos p, sin p, 0), up = (-sin p, cos p, 0) with
-    /// p = captureAngle - 90 degrees (portrait: right = +x, up = +y); the camera looks along -z.
     func gyroMatrix(from t0: Double, to t1: Double) -> Mat3? {
         guard let q = MotionService.shared.relativeRotation(from: t0, to: t1) else { return nil }
         let m = q.rotationMatrix
         let p = (MotionService.shared.captureAngle - 90) * .pi / 180
         let cp = cos(p)
         let sp = sin(p)
-        // Columns: right, up, forward (-z).
+
         let basis = Mat3(a: cp, b: -sp, c: 0, d: sp, e: cp, f: 0, g: 0, h: 0, i: -1)
         return basis.transposed * m * basis
     }
 
-    /// Motion from the frame captured at `t0` to `elapsed` seconds later.
     func motion(from t0: Double, elapsed: Double) -> FrameMotion {
         lock.lock()
         if cacheKey.t0 == t0, cacheKey.elapsed == elapsed { defer { lock.unlock() }; return cacheValue }
@@ -361,16 +330,11 @@ final class EgoMotion {
         return m
     }
 
-    /// Moves a box from where it was at capture time `time` to where the object is `elapsed` seconds later.
     func warp(_ rect: CGRect, from time: Double, elapsed: Double) -> CGRect {
         motion(from: time, elapsed: elapsed).apply(to: rect)
     }
 }
 
-// MARK: - Per-frame estimator
-
-/// Combines the gyro and image registration into the `FrameMotion` between consecutive analysed frames.
-/// Analysis queue only.
 final class MotionCompensator {
     private let visual = VisualMotion()
     private var prevPts: Double?
@@ -381,17 +345,15 @@ final class MotionCompensator {
     private var applied = (tx: 0.0, ty: 0.0, s: 0.0)
     private var gainNum = 0.0
     private var gainDen = 0.0
-    /// Same statistics over a window of about six measurements, to catch a gyro that points the wrong way quickly.
+
     private var gainNumFast = 0.0
     private var gainDenFast = 0.0
     private var trusted = true
 
-    /// Debug readout.
     private(set) var gyroGain = 1.0
     private(set) var visualMs = 0.0
     private(set) var lastVisualOK = false
 
-    /// Motion from the previously analysed frame to this one.
     func update(buffer: CVPixelBuffer, pts: Double, frameSize: CGSize, focal: Double?, allowVisual: Bool) -> FrameMotion {
         guard let focal else {
             reset()
@@ -424,7 +386,7 @@ final class MotionCompensator {
             if let r = estimateVisual(buffer, pts: pts, gyroFrom: (from, gyroSpan), intr: intr) {
                 let span = pts - from
                 if r.ok, span > 0.001 {
-                    // Net of what was already applied for skipped frames since the last measurement.
+
                     tx = r.tx - applied.tx
                     ty = r.ty - applied.ty
                     s = r.s - applied.s
@@ -445,7 +407,6 @@ final class MotionCompensator {
         }
         lastVisualOK = ok
 
-        // Visual says the gyro disagrees (wrong axis mapping, bad scale): stop using it and rely on the images.
         trusted = gyroTrustedNow()
         ego.setVisual(rate: rate, gyroTrusted: trusted)
 
@@ -453,7 +414,7 @@ final class MotionCompensator {
     }
 
     private func gyroTrustedNow() -> Bool {
-        // Opposite sign or more than 2.5x the predicted motion for the last few measurements: drop the gyro now.
+
         if gainDenFast > 120 {
             let f = gainNumFast / gainDenFast
             let ok = trusted ? (f > 0.1 && f < 2.5) : (f > 0.4 && f < 1.8)
@@ -462,7 +423,7 @@ final class MotionCompensator {
                 return false
             }
         }
-        // Not enough evidence yet: keep trusting. Otherwise the images should see about the motion the gyro predicts.
+
         guard gainDen > 400 else { return true }
         let g = gainNum / gainDen
         gyroGain = g
@@ -476,7 +437,6 @@ final class MotionCompensator {
         var ok: Bool
     }
 
-    /// Residual (normalized) of the images after the gyro prediction over [from, pts].
     private func estimateVisual(_ buffer: CVPixelBuffer, pts: Double, gyroFrom: (Double, Mat3?)?, intr: FrameIntrinsics) -> VisualResult? {
         let start = CACurrentMediaTime()
         let gyro: Mat3? = gyroFrom?.1
@@ -502,7 +462,6 @@ final class MotionCompensator {
         return VisualResult(tx: r.tx, ty: r.ty, s: r.s, ok: r.ok)
     }
 
-    /// Gyro-only fallback state after a long gap or a change of lens.
     func reset() {
         prevPts = nil
         visualPts = nil

@@ -1,4 +1,3 @@
-"""Zero-shot candidates on the merged taxonomy: Commons eval2 (India/BMW/Mercedes/supercars) + the 707-photo US/EU street set."""
 import json
 import re
 import sys
@@ -18,8 +17,8 @@ tax = json.load(open(common.OUT / "taxonomy.json", encoding="utf-8"))
 entries, labels, NAV = tax["entries"], tax["labels"], tax["autovision_count"]
 BG = [i for i, e in enumerate(entries) if e["background"]][0]
 norm = lambda s: re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)", "", str(s).lower()))
-nm = lambda s: norm(s).replace("benz", "").replace("maruti", "")  # Maruti Suzuki == Suzuki for scoring
-_ev = lambda s: re.sub(r"(ev|electric)$", "", norm(s)) or norm(s)  # Tiago EV == Tiago for scoring
+nm = lambda s: norm(s).replace("benz", "").replace("maruti", "")
+_ev = lambda s: re.sub(r"(ev|electric)$", "", norm(s)) or norm(s)
 keys = [(nm(l.split("|")[0]), _ev(l.split("|")[1])) for l in labels]
 
 E2 = pd.read_csv(common.WORK / "eval2" / "eval2.csv").fillna("")
@@ -37,7 +36,6 @@ CANDS = {
     "siglip2_b16_256": ("ViT-B-16-SigLIP2-256", "webli"), "siglip2_b32_256": ("ViT-B-32-SigLIP2-256", "webli"),
 }
 
-
 def feats(model, pre, paths, size, mean, std):
     out = []
     for i in range(0, len(paths), 32):
@@ -47,7 +45,6 @@ def feats(model, pre, paths, size, mean, std):
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
             out.append(F.normalize(model.encode_image(x).float(), dim=-1).cpu())
     return torch.cat(out)
-
 
 def top_models(order, n=5):
     seen = []
@@ -59,7 +56,6 @@ def top_models(order, n=5):
         if len(seen) >= n:
             break
     return seen
-
 
 def evaluate(sc, df):
     n = len(df); m1 = m5 = g1 = g5 = ng = mk1 = 0
@@ -75,7 +71,6 @@ def evaluate(sc, df):
             g1 += labels[order[0]] == gl; g5 += gl in lab5
     return dict(n=n, make1=round(mk1 / n, 3), model1=round(m1 / n, 3), model5=round(m5 / n, 3), gen_n=ng,
                 gen1=round(g1 / max(ng, 1), 3), gen5=round(g5 / max(ng, 1), 3))
-
 
 if __name__ == "__main__":
     sel = sys.argv[1:] or list(CANDS)
@@ -97,5 +92,3 @@ if __name__ == "__main__":
         print(name, json.dumps(r), flush=True)
         del m; torch.cuda.empty_cache()
     json.dump(res, open(common.WORK / "eval2" / "candidates.json", "w"), indent=1)
-
-

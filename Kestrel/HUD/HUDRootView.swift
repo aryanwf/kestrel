@@ -8,7 +8,6 @@ struct HUDRootView: View {
     @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
     @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
 
-    // Touch state for the lock gestures.
     @State private var touchStart: CGPoint?
     @State private var touchNow: CGPoint?
     @State private var touchBegan = 0.0
@@ -19,7 +18,6 @@ struct HUDRootView: View {
     private static let longPress = 0.6
     private static let doubleTap = 0.35
 
-    /// Tracked boxes that can be tapped to lock. Normalized rects, top-left origin.
     private var tapTargets: [(id: String, rect: CGRect)] {
         let now = CACurrentMediaTime()
         return model.tracks.filter { $0.isVisible(at: now) }.map { (id: String($0.id), rect: $0.predictedRect(at: now)) }
@@ -68,7 +66,6 @@ struct HUDRootView: View {
             }
             .ignoresSafeArea()
 
-            // Panels respect the safe areas (Dynamic Island, home indicator); the camera stays full-bleed.
             VStack(spacing: 0) {
                 TopBar(onSettings: { showSettings = true })
                 Spacer(minLength: 0)
@@ -89,9 +86,6 @@ struct HUDRootView: View {
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(intel) }
     }
 
-    // MARK: Lock gestures
-
-    /// Rubber band while the finger is dragging.
     private var drawnRect: CGRect? {
         guard let a = touchStart, let b = touchNow, hypot(b.x - a.x, b.y - a.y) > Self.dragThreshold else { return nil }
         return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
@@ -119,7 +113,6 @@ struct HUDRootView: View {
         }
         let onLock = lockedRect?.contains(start) ?? false
 
-        // Two quick taps in the same place: let go of the target.
         if now - lastTapTime < Self.doubleTap, hypot(start.x - lastTapPoint.x, start.y - lastTapPoint.y) < 50 {
             lastTapTime = 0
             model.unlock()
@@ -129,7 +122,7 @@ struct HUDRootView: View {
         lastTapPoint = start
 
         if onLock {
-            // Tap or long press on the locked box.
+
             model.unlock()
             return
         }
@@ -142,7 +135,6 @@ struct HUDRootView: View {
         }
     }
 
-    /// Cards sit at the bottom edge, inside the safe area, so the middle of the picture stays clear.
     private var bottomStack: some View {
         VStack(alignment: .leading, spacing: 8) {
             HostVehicleCard(intel: intel)

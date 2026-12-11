@@ -4,15 +4,14 @@ import Foundation
 struct WeatherSnapshot {
     var temperatureF: Double
     var conditions: String
-    /// Percent, nil if unavailable.
+
     var precipChance: Int?
     var windMph: Double
     var isDay: Bool
 }
 
-/// Open-Meteo current conditions. Use on the main thread.
 final class WeatherService {
-    /// Called on the main thread with each new snapshot.
+
     var onChange: ((WeatherSnapshot) -> Void)?
 
     private var lastFetch: Date?
@@ -23,7 +22,6 @@ final class WeatherService {
     private let refreshDistance: CLLocationDistance = 2000
     private let retryInterval: TimeInterval = 60
 
-    /// Call with every location update. Fetches when due (10 min, or moved more than 2 km).
     func update(latitude: Double, longitude: Double) {
         guard !inFlight else { return }
         let here = CLLocation(latitude: latitude, longitude: longitude)
@@ -50,7 +48,7 @@ final class WeatherService {
         guard let url = comps.url else { return }
 
         inFlight = true
-        // Failed fetches retry after a minute rather than waiting the full interval.
+
         lastFetch = Date().addingTimeInterval(retryInterval - refreshInterval)
         lastLocation = location
 
@@ -72,8 +70,6 @@ final class WeatherService {
         }.resume()
     }
 
-    // MARK: Decoding
-
     private struct Reply: Decodable {
         struct Current: Decodable {
             let time: String
@@ -90,7 +86,7 @@ final class WeatherService {
     }
 
     private static func snapshot(from reply: Reply) -> WeatherSnapshot {
-        // current.time looks like "2026-12-10T14:00"; the hour indexes the hourly arrays.
+
         var chance: Int?
         if let hourly = reply.hourly, reply.current.time.count >= 13 {
             let start = reply.current.time.index(reply.current.time.startIndex, offsetBy: 11)
@@ -108,7 +104,6 @@ final class WeatherService {
         )
     }
 
-    /// WMO weather interpretation codes as used by Open-Meteo.
     static func conditions(forCode code: Int) -> String {
         switch code {
         case 0: return "CLEAR"

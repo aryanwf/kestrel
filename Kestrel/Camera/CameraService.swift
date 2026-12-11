@@ -1,7 +1,6 @@
 import AVFoundation
 import UIKit
 
-/// Which back camera to use. Raw values are stored in the `cameraLens` setting.
 enum CameraLens: String {
     case wide
     case ultraWide
@@ -15,27 +14,23 @@ enum CameraLens: String {
     }
 }
 
-/// Back wide or ultra-wide camera, 1080p, BGRA frames, at the frame rate of the performance profile (60, 45 or 30 fps;
-/// the next lower rate the camera offers when it cannot do that).
 final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
 
-    /// Called on the frame queue for every frame. Buffers are upright (rotated by the output connection).
     var onFrame: ((CVPixelBuffer) -> Void)?
     var onFPS: ((Double) -> Void)?
     var onInfo: ((String) -> Void)?
     var onError: ((String) -> Void)?
-    /// Called on a utility queue about 4 times per second.
+
     var onStats: ((CameraStats) -> Void)?
-    /// Our speed in m/s (nil when unknown). Used for the motion shutter. Called on a utility queue.
+
     var egoSpeed: (() -> Double?)?
-    /// Presentation timestamp of the frame being delivered to `onFrame` (host clock, same as CACurrentMediaTime).
-    /// Only valid inside `onFrame`, on the frame queue.
+
     private(set) var lastCaptureTime: Double = 0
     private let statsQueue = DispatchQueue(label: "kestrel.camera.stats", qos: .utility)
     private var shutterCapped = false
     private var statsTimer: DispatchSourceTimer?
-    /// Horizontal field of view (degrees) of the active format, called once after configuration.
+
     var onFieldOfView: ((Double) -> Void)?
 
     private let sessionQueue = DispatchQueue(label: "kestrel.camera.session")
@@ -43,21 +38,18 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private let output = AVCaptureVideoDataOutput()
     private var configured = false
 
-    // Session queue only.
     private var wantsRunning = false
     private var lastInfo: String?
     private var currentInput: AVCaptureDeviceInput?
     private var currentLens = CameraLens.wide
-    /// Frame rate asked for (the profile's), not necessarily the one the camera gave.
+
     private var requestedFPS = PerfProfile.current.cameraFPS
 
-    // Main thread only.
     private var device: AVCaptureDevice?
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservation: NSKeyValueObservation?
 
-    // Frame queue only.
     private var frameCount = 0
     private var windowStart = CACurrentMediaTime()
 
@@ -75,7 +67,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
         center.addObserver(forName: .AVCaptureSessionWasInterrupted, object: session, queue: nil) { [weak self] note in
             let raw = note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int
-            // Going to the background is handled by stop().
+
             if raw == AVCaptureSession.InterruptionReason.videoDeviceNotAvailableInBackground.rawValue { return }
             self?.onError?("Camera interrupted")
         }
@@ -86,15 +78,12 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// Session queue work after a runtime error (for example media services were reset).
     private func restartSoon() {
         sessionQueue.asyncAfter(deadline: .now() + 0.5) { [self] in
             guard wantsRunning, configured, !session.isRunning else { return }
             session.startRunning()
         }
     }
-
-    // MARK: Lifecycle
 
     func start() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -113,7 +102,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// App went to the background: stop the camera and the stats timer.
     func stop() {
         sessionQueue.async { [self] in
             wantsRunning = false
@@ -123,7 +111,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// App is active again. Does not ask for permission a second time while the system dialog is up.
     func resume() {
         if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined { return }
         start()
@@ -141,8 +128,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             if let info = lastInfo { onInfo?(info) }
         }
     }
-
-    // MARK: Configuration (session queue)
 
     private func configure() -> Bool {
         var lens = CameraLens.stored
@@ -196,9 +181,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         return true
     }
 
-    // MARK: Lens switching
-
-    /// Any thread. Switches the input when the stored lens differs from the active one.
     private func applyStoredLens() {
         sessionQueue.async { [self] in
             guard configured else { return }
@@ -208,11 +190,10 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// Session queue. Swaps the camera input live, then re-selects the format and rebuilds rotation.
     private func switchLens(to lens: CameraLens) {
         guard let device = AVCaptureDevice.default(lens.deviceType, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device) else {
-            // Remember the failure so we do not retry on every defaults change.
+
             currentLens = lens
             onError?(lens == .ultraWide ? "Ultra-wide camera not available" : "Wide camera not available")
             return
@@ -243,7 +224,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
         lastInfo = "1080P\(fps)"
         announceFormat(fps)
-        // A new format resets the exposure cap.
+
         statsQueue.async { [self] in shutterCapped = false }
         startStatsTimer(device)
         DispatchQueue.main.async { [self] in
@@ -254,13 +235,11 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// Session queue. Reports the format in use, and says so on the HUD when the camera cannot reach the profile's rate.
     private func announceFormat(_ fps: Int) {
         onInfo?("1080P\(fps)")
         if fps < requestedFPS { onError?("\(requestedFPS) fps not available, using \(fps)") }
     }
 
-    /// Session queue. The profile changed: move the camera to its frame rate (same lens, usually a new format).
     private func applyStoredProfile() {
         sessionQueue.async { [self] in
             guard configured, let device = currentInput?.device else { return }
@@ -271,14 +250,11 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             onFieldOfView?(Double(device.activeFormat.videoFieldOfView))
             lastInfo = "1080P\(fps)"
             announceFormat(fps)
-            // A new format resets the exposure cap.
+
             statsQueue.async { [self] in shutterCapped = false }
         }
     }
 
-    /// Picks a 1080p format that can run at `target` fps (60, 45 or 30), else the next lower rate down to 30.
-    /// Among the formats that can, the one with the lowest top frame rate wins: it is the least demanding mode of the
-    /// sensor. The frame duration is pinned to the rate, so the auto-exposure time never exceeds 1/fps. Returns the fps used.
     private func selectFormat(_ device: AVCaptureDevice, target: Int) -> Int {
         let formats1080 = device.formats.filter { format in
             let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
@@ -317,8 +293,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         return 30
     }
 
-    // MARK: Stats (utility queue, 4 Hz)
-
     private func startStatsTimer(_ device: AVCaptureDevice) {
         statsTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: statsQueue)
@@ -332,10 +306,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         timer.resume()
     }
 
-    // MARK: Motion shutter (utility queue, 4 Hz)
-
-    /// While driving (> 5 m/s) in good light, limit the auto-exposure time to 1/250 s so frames are sharper for the
-    /// detector. Released when slower, when the light drops (ISO high), or when the setting is off.
     private func updateMotionShutter(_ device: AVCaptureDevice, stats: CameraStats) {
         let speed = egoSpeed?() ?? 0
         let enabled = Settings.motionShutter
@@ -365,8 +335,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    // MARK: Preview + rotation (main thread)
-
     func attach(previewLayer layer: AVCaptureVideoPreviewLayer) {
         previewLayer = layer
         layer.session = session
@@ -389,7 +357,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
-    /// Video stabilisation adds latency and shifts the picture, so boxes would no longer line up. Keep it off.
     private func disablePreviewStabilization() {
         if let connection = previewLayer?.connection, connection.isVideoStabilizationSupported {
             connection.preferredVideoStabilizationMode = .off
@@ -402,13 +369,11 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         if let connection = previewLayer?.connection, connection.isVideoRotationAngleSupported(preview) {
             connection.videoRotationAngle = preview
         }
-        // The frames we analyse are upright in the capture sense, so use the capture angle for them.
+
         if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(capture) {
             connection.videoRotationAngle = capture
         }
     }
-
-    // MARK: Frames (frame queue)
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }

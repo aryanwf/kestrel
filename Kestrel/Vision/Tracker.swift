@@ -2,12 +2,11 @@ import Foundation
 import CoreGraphics
 import Vision
 
-/// Mutable per-track working data. Only touched on the pipeline analysis queue.
 final class TrackState {
     var track: Track
     var kf: BoxKalman
     var lifecycle: TrackLifecycle = .tentative
-    /// True for tracks that are shown and analysed (not tentative, not lost).
+
     var confirmed: Bool { lifecycle == .confirmed }
     var labelScores: [String: Float] = [:]
     var colourVotes: [Int] = []
@@ -18,23 +17,22 @@ final class TrackState {
     var ticks = 0
     var plateHits = 0
     var plateCounted = false
-    /// Plate rects relative to the vehicle, kept forever, used for masking crops.
+
     var knownPlateRels: [CGRect] = []
     var lastCropRender: Double = 0
     var statusMemory = StatusMemory()
-    /// Consecutive detections that were confident enough to count towards showing the box.
+
     var hitStreak = 0
-    /// Strict display state with hysteresis.
+
     var displayed = false
 
-    // Association / re-identification bookkeeping.
     var matched = false
     var consecutiveMisses = 0
     var birthTime: Double
     var gallery: [VNFeaturePrintObservation] = []
     var printInFlight = false
     var lastPrintTime = -100.0
-    /// A new track waiting for its first appearance embedding, to see whether it is a lost track coming back.
+
     var reidPending = false
 
     init(track: Track, kf: BoxKalman, birthTime: Double) {
@@ -44,33 +42,22 @@ final class TrackState {
     }
 }
 
-/// Multi-object tracker in the SORT / ByteTrack / BoT-SORT family.
-///
-/// * Kalman filter per track on (cx, cy, w, h) and their velocities, noise scaled by box size.
-/// * Camera motion compensation: before predicting, every state is moved by the ego-motion between the two frames
-///   (gyro + image registration, see `MotionCompensation.swift`), so velocities describe the object, not the phone.
-/// * ByteTrack association: confident detections first (confirmed + lost tracks), then weak detections for the
-///   tracks that are still unmatched (keeps tracks alive through blur and partial occlusion), then new tentative tracks.
-///   Assignment is optimal (Hungarian) on a cost mixing 1 - IoU with centre distance normalised by box size, so boxes
-///   that moved far between frames still match even when they no longer overlap.
-/// * Lifecycle: tentative -> confirmed -> (0.5 s unmatched) lost -> removed after 2 s. Lost tracks can be revived by
-///   position or, when a new track appears, by appearance (feature prints).
 final class Tracker {
     var confirmHits = 3
     var tentativeMaxMisses = 3
-    /// Seconds a confirmed track is still shown (coasting on ego-motion) without a match.
+
     var coastSeconds = 0.5
-    /// Seconds a lost track is remembered for re-identification.
+
     var lostKeepSeconds = 2.0
-    /// Detections at or above this are matched first and can start tracks.
+
     var highConfidence: Float = 0.35
-    /// Detections below `highConfidence` and at or above this can keep existing tracks alive.
+
     var lowConfidence: Float = 0.10
     var minBirthConfidence: Float = 0.35
     var highMaxCost = 0.8
     var lowMaxCost = 0.55
     var lowMinIoU: CGFloat = 0.3
-    /// What may be shown. Set by the pipeline before each update.
+
     var policy = DisplayPolicy()
 
     private(set) var states: [TrackState] = []
@@ -82,13 +69,10 @@ final class Tracker {
     private var lastTime: Double?
     private var lastPts: Double = 0
 
-    // Appearance statistics: typical distance between two prints of the same track and of different tracks.
     private var posMean = 0.0
     private var posCount = 0
     private var negMean = 0.0
     private var negCount = 0
-
-    // MARK: Classes
 
     static func classify(_ rawLabel: String) -> (TrackCategory, String)? {
         let name = rawLabel.lowercased().replacingOccurrences(of: "_", with: " ")
@@ -113,10 +97,9 @@ final class Tracker {
     }
 
     private static let carLike: Set<String> = ["CAR", "TRUCK", "BUS"]
-    /// Categories that are normally standing still, so ego-motion alone explains how they move.
+
     private static let staticCategories: Set<TrackCategory> = [.sgn, .sig, .obj]
 
-    /// Extra cost for matching a detection of one class to a track of another; nil means never.
     private static func classPenalty(trackLabel: String, trackCategory: TrackCategory, label: String, category: TrackCategory) -> Double? {
         guard trackCategory == category else { return nil }
         if trackLabel == label { return 0 }
@@ -128,13 +111,10 @@ final class Tracker {
         }
     }
 
-    // MARK: Output
-
     var confirmedTracks: [Track] {
         states.compactMap { $0.lifecycle == .confirmed ? $0.track : nil }
     }
 
-    /// Everything including tentative and lost tracks (debug overlay).
     var allTracks: [Track] { states.map { $0.track } }
 
     func state(id: Int) -> TrackState? {
@@ -153,16 +133,12 @@ final class Tracker {
         return i
     }
 
-    // MARK: Update
-
     private struct Item {
         let category: TrackCategory
         let label: String
         let det: Detection
     }
 
-    /// `time` is when the frame arrived (CACurrentMediaTime), `pts` its capture time, `motion` the camera motion since
-    /// the previous call, `egoSpeed` our speed in m/s.
     func update(_ detections: [Detection], time: Double, pts: Double? = nil, motion: FrameMotion? = nil, egoSpeed: Double? = nil) {
         let motionTime = pts ?? time
         let dt = lastTime.map { min(max(time - $0, 0.001), 0.5) } ?? (1.0 / 60)
@@ -187,7 +163,6 @@ final class Tracker {
         let high = items.indices.filter { items[$0].det.confidence >= highConfidence }
         let low = items.indices.filter { items[$0].det.confidence < highConfidence }
 
-        // Stage 1: confident detections against confirmed and lost tracks.
         let pool1 = states.filter { $0.lifecycle != .tentative }
         for (si, ii) in associate(pool1, items: items, cols: high, taken: itemTaken, low: false) {
             pool1[si].matched = true
@@ -195,7 +170,6 @@ final class Tracker {
             applyMatch(items[ii], to: pool1[si], time: time, pts: motionTime, low: false)
         }
 
-        // Stage 2: weak detections keep confirmed tracks alive (blur, occlusion).
         let pool2 = states.filter { $0.lifecycle == .confirmed && !$0.matched }
         for (si, ii) in associate(pool2, items: items, cols: low, taken: itemTaken, low: true) {
             pool2[si].matched = true
@@ -203,7 +177,6 @@ final class Tracker {
             applyMatch(items[ii], to: pool2[si], time: time, pts: motionTime, low: true)
         }
 
-        // Stage 3: tentative tracks against what is left of the confident detections.
         let pool3 = states.filter { $0.lifecycle == .tentative }
         for (si, ii) in associate(pool3, items: items, cols: high, taken: itemTaken, low: false) {
             pool3[si].matched = true
@@ -211,7 +184,6 @@ final class Tracker {
             applyMatch(items[ii], to: pool3[si], time: time, pts: motionTime, low: false)
         }
 
-        // Unmatched tracks coast or die.
         var dead = Set<ObjectIdentifier>()
         for s in states where !s.matched {
             s.track.misses += 1
@@ -234,13 +206,12 @@ final class Tracker {
         }
         if !dead.isEmpty { states.removeAll { dead.contains(ObjectIdentifier($0)) } }
 
-        // Births.
         let lostCategories = Set(states.filter { $0.lifecycle == .lost && !$0.gallery.isEmpty }.map { $0.track.category })
         for ii in high where !itemTaken[ii] {
             let item = items[ii]
             let threshold: Float = item.category == .obj ? max(minBirthConfidence, 0.4) : minBirthConfidence
             guard item.det.confidence >= threshold else { continue }
-            // Skip duplicate boxes on something that already has a track.
+
             if states.contains(where: { $0.lifecycle != .lost && $0.track.category == item.category && Tracker.iou($0.kf.rect, item.det.rect) > 0.7 }) {
                 continue
             }
@@ -263,17 +234,13 @@ final class Tracker {
         for s in states { publish(s, time: time, pts: motionTime) }
     }
 
-    // MARK: Prediction
-
     private func advance(_ s: TrackState, dt: Double, motion: FrameMotion?, egoSpeed: Double?) {
         if let m = motion, m.isActive {
             s.kf.move(to: m.apply(to: s.kf.rect))
-            // The ego-motion estimate is good to roughly 15 %, and worse for a big jump.
+
             s.kf.inflate(shift: 0.15 * m.shift, scale: 0.15 * abs(m.scale))
         }
 
-        // Forward motion: things standing still grow as we approach. The image registration already moves everything
-        // by the average growth; here the object's own range adds the difference. Without registration, use all of it.
         if let ego = egoSpeed, ego > 2, Tracker.staticCategories.contains(s.track.category),
            let z = s.track.rangeM, z > 1 {
             let g = min(ego / z, 1.2)
@@ -290,9 +257,6 @@ final class Tracker {
         s.kf.predict(dt: dt)
     }
 
-    // MARK: Association
-
-    /// Optimal assignment of `rows` to the detections in `cols`. Returns (row index, item index) pairs.
     private func associate(_ rows: [TrackState], items: [Item], cols: [Int], taken: [Bool], low: Bool) -> [(Int, Int)] {
         let free = cols.filter { !taken[$0] }
         guard !rows.isEmpty, !free.isEmpty else { return [] }
@@ -315,7 +279,6 @@ final class Tracker {
         return out
     }
 
-    /// 1 - IoU mixed with centre distance (in box sizes), plus a class penalty; nil when the pair is impossible.
     private func pairCost(_ s: TrackState, pred: CGRect, item: Item, low: Bool) -> Double? {
         guard let penalty = Tracker.classPenalty(trackLabel: s.track.label, trackCategory: s.track.category,
                                                  label: item.label, category: item.category) else { return nil }
@@ -341,11 +304,9 @@ final class Tracker {
         let det = item.det
         let old = s.track
 
-        // Weak detections are less precise (blur, partial boxes).
         let noise = low ? 2.5 : 1.0 + Double(max(0, 0.6 - det.confidence))
         s.kf.update(rect: det.rect, noise: noise)
 
-        // Label vote, decayed so a class change can win over time.
         for key in Array(s.labelScores.keys) {
             s.labelScores[key] = (s.labelScores[key] ?? 0) * 0.9
         }
@@ -371,7 +332,7 @@ final class Tracker {
             s.lifecycle = .confirmed
         case .tentative:
             let needed = det.confidence >= 0.6 ? max(2, confirmHits - 1) : confirmHits
-            // Hold back confirmation briefly while the appearance check for a returning lost track is pending.
+
             let holding = s.reidPending && time - s.birthTime < 0.35
             if s.track.hits >= needed && !holding { confirm(s) }
         case .confirmed:
@@ -390,7 +351,6 @@ final class Tracker {
         totals.add(s.track.category)
     }
 
-    /// Copies the filter state into the public `Track`.
     private func publish(_ s: TrackState, time: Double, pts: Double) {
         s.track.rect = s.kf.rect
         s.track.rectTime = time
@@ -403,8 +363,6 @@ final class Tracker {
         if s.lifecycle == .tentative && s.reidPending && time - s.birthTime >= 0.35 { s.reidPending = false }
     }
 
-    /// Decides whether the HUD may draw this track. Strict mode needs a confirmed track with a few confident hits in a
-    /// row, a smoothed confidence at the threshold (kept until it drops 0.1 below) and a box that is not tiny.
     private func updateDisplay(_ s: TrackState, time: Double) {
         let t = s.track
         s.track.strictVisibility = policy.strict
@@ -439,7 +397,6 @@ final class Tracker {
         s.track.displayable = s.displayed
     }
 
-    /// Two confirmed tracks on the same thing: keep the older one.
     private func removeDuplicates() {
         var drop = Set<ObjectIdentifier>()
         for i in 0..<states.count {
@@ -455,10 +412,6 @@ final class Tracker {
         if !drop.isEmpty { states.removeAll { drop.contains(ObjectIdentifier($0)) } }
     }
 
-    // MARK: Appearance (re-identification)
-
-    /// Tracks that want a new appearance embedding, most urgent first. They are marked in flight; report back with
-    /// `receivePrint` (or `cancelPrint` if the crop could not be submitted).
     func nextPrintRequests(max count: Int, time: Double) -> [(id: Int, rect: CGRect)] {
         var picks: [(TrackState, Int)] = []
         for s in states where !s.printInFlight && s.lifecycle != .lost && s.track.misses == 0 && s.track.category != .sig {
@@ -488,7 +441,6 @@ final class Tracker {
         state(id: id)?.printInFlight = false
     }
 
-    /// Stores an embedding. For a new track this may revive a lost track instead.
     func receivePrint(id: Int, observation: VNFeaturePrintObservation?, time: Double) {
         guard let s = state(id: id) else { return }
         s.printInFlight = false
@@ -497,7 +449,6 @@ final class Tracker {
             return
         }
 
-        // Calibrate what "same" and "different" distances look like on this device and model.
         if let last = s.gallery.last, let d = FeaturePrint.distance(last, obs) {
             posCount += 1
             posMean += (Double(d) - posMean) / Double(min(posCount, 30))
@@ -571,8 +522,6 @@ final class Tracker {
         publish(lost, time: lastTime ?? time, pts: lastPts)
     }
 
-    /// Best live or lost track whose appearance matches `observation`, for re-acquiring a target. Smaller distance is
-    /// closer; compare with `typicalDistances`.
     func bestMatch(for observation: VNFeaturePrintObservation, category: TrackCategory? = nil,
                    excluding: Set<Int> = []) -> (id: Int, distance: Float)? {
         var best: (Int, Float)?
@@ -584,15 +533,10 @@ final class Tracker {
         return best.map { (id: $0.0, distance: $0.1) }
     }
 
-    /// Running averages of the feature-print distance between two looks at the same track (`same`) and between
-    /// different tracks (`different`). Nil until enough samples exist.
     var typicalDistances: (same: Double, different: Double)? {
         posCount >= 3 && negCount >= 4 ? (posMean, negMean) : nil
     }
 
-    // MARK: Helpers
-
-    /// Counts a plate for a vehicle once (called by the pipeline).
     func countPlate() {
         totals.plates += 1
     }

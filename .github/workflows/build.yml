@@ -56,7 +56,7 @@ jobs:
   build:
     name: build
     needs: models
-    # Xcode 27 image: the iOS 27 SDK is needed for the on-device model fallback (Foundation Models image input).
+
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4

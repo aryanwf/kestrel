@@ -1,14 +1,12 @@
 import Foundation
 import CoreGraphics
 
-/// What a vehicle track is doing, as best we can tell.
 enum VehicleStatus: String {
     case unknown
     case parked
     case stopped
     case moving
 
-    /// Short uppercase text for the HUD.
     var label: String {
         switch self {
         case .unknown: return "UNKNOWN"
@@ -19,7 +17,6 @@ enum VehicleStatus: String {
     }
 }
 
-/// Per-track memory for status estimation. Analysis queue only.
 struct StatusMemory {
     var samples: [(t: Double, cx: Double, cy: Double, w: Double)] = []
     var everMoving = false
@@ -28,7 +25,6 @@ struct StatusMemory {
     var candidateSince = 0.0
 }
 
-/// Combines box motion and range trend with our own GPS speed. Conservative, with hysteresis.
 enum StatusEstimator {
     private static let window = 1.5
     private static let hold = 0.6
@@ -43,10 +39,9 @@ enum StatusEstimator {
         m.samples.append((time, Double(r.midX * frameSize.width), Double(r.midY * frameSize.height), Double(r.width * frameSize.width)))
         m.samples.removeAll { time - $0.t > window + 0.5 }
 
-        // nil = no clear evidence, true = moving, false = not moving.
         var moving: Bool?
         if let ego = egoSpeed, ego >= 2 {
-            // Vehicle speed along our axis is roughly ego - closing. Near zero means it is standing still.
+
             if let closing = s.track.closingMps {
                 let v = abs(ego - closing)
                 let threshold = max(2.0, 0.3 * ego)

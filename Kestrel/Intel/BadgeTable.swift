@@ -2,15 +2,14 @@ import Foundation
 
 struct BadgeHit: Equatable {
     let make: String
-    /// nil when only a make word was read.
+
     let model: String?
-    /// The badge word that matched (never a plate).
+
     let text: String
 }
 
-/// Maps badge words read by OCR to make / model.
 enum BadgeTable {
-    /// Keys are uppercase with everything except letters and digits removed ("CR-V" -> "CRV").
+
     private static let models: [String: (make: String, model: String)] = {
         let rows: [(String, String, String)] = [
             ("CAMRY", "TOYOTA", "CAMRY"), ("RAV4", "TOYOTA", "RAV4"), ("COROLLA", "TOYOTA", "COROLLA"),
@@ -84,7 +83,6 @@ enum BadgeTable {
         return Dictionary(rows, uniquingKeysWith: { first, _ in first })
     }()
 
-    /// Canonical make name, so "CHEVY" and "Chevrolet" compare equal.
     static func normalizeMake(_ raw: String) -> String {
         let key = strip(raw)
         return makes[key] ?? raw.uppercased().trimmingCharacters(in: .whitespaces)
@@ -94,7 +92,6 @@ enum BadgeTable {
         String(s.uppercased().filter { $0.isLetter || $0.isNumber })
     }
 
-    /// Looks for badge words in OCR lines. A model hit beats a make-only hit.
     static func match(lines: [String]) -> BadgeHit? {
         var makeHit: BadgeHit?
         for line in lines {

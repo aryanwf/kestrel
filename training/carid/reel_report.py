@@ -1,4 +1,3 @@
-"""Qualitative check on the reel crops: AutoVision alone vs the fused answer (ship-time CarReranker head)."""
 import collections
 import json
 
@@ -33,5 +32,3 @@ for i, p in enumerate(paths):
 for k in res:
     print(k, res[k].most_common(10))
 json.dump(rows, open(common.WORK / "eval" / "reel_fused.json", "w"), indent=0)
-
-

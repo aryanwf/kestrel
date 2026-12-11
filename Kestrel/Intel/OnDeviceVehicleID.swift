@@ -32,8 +32,6 @@ struct OnDeviceCarAnswer {
 }
 #endif
 
-/// Offline fallback for host vehicle mode: Apple's on-device model with image input (iOS 27 Foundation
-/// Models). Only compiled when the build sets `KESTREL_FM_IMAGE` (iOS 27 SDK); otherwise it reports unavailable.
 enum OnDeviceVehicleID {
     static var isAvailable: Bool {
         #if canImport(FoundationModels) && KESTREL_FM_IMAGE
@@ -44,7 +42,6 @@ enum OnDeviceVehicleID {
         return false
     }
 
-    /// Identifies the vehicle in a crop of the outside of a car. Runs on device; nil when the model is not available.
     static func identifyExterior(_ crop: CGImage) async throws -> HostGuess? {
         #if canImport(FoundationModels) && KESTREL_FM_IMAGE
         if #available(iOS 27.0, *) {
@@ -66,7 +63,6 @@ enum OnDeviceVehicleID {
         return nil
     }
 
-    /// Runs on device.
     static func identify(_ frame: CGImage) async throws -> HostGuess? {
         #if canImport(FoundationModels) && KESTREL_FM_IMAGE
         if #available(iOS 27.0, *) {
