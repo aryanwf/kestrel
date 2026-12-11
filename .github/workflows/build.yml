@@ -93,14 +93,16 @@ jobs:
             for z in classifier-dl/*.zip; do
               if [ -f "$z" ]; then unzip -q -o "$z" -d classifier-dl; fi
             done
-            pkg=$(find classifier-dl -name 'CarClassifier.mlpackage' | head -1)
-            if [ -n "$pkg" ]; then xcrun coremlcompiler compile "$pkg" Models/; fi
-            compiled=$(find classifier-dl -name 'CarClassifier.mlmodelc' | head -1)
-            if [ -n "$compiled" ]; then cp -R "$compiled" Models/; fi
-            labels=$(find classifier-dl -name 'CarClassifier.labels.json' | head -1)
-            if [ -n "$labels" ]; then cp "$labels" Models/; fi
+            for name in CarClassifier CarReranker; do
+              pkg=$(find classifier-dl -name "$name.mlpackage" | head -1)
+              if [ -n "$pkg" ]; then xcrun coremlcompiler compile "$pkg" Models/; fi
+              compiled=$(find classifier-dl -name "$name.mlmodelc" | head -1)
+              if [ -n "$compiled" ]; then cp -R "$compiled" Models/; fi
+              labels=$(find classifier-dl -name "$name.labels.json" | head -1)
+              if [ -n "$labels" ]; then cp "$labels" Models/; fi
+            done
           else
-            echo "No car-classifier release yet; building without CarClassifier"
+            echo "No car-classifier release yet; building without CarClassifier / CarReranker"
           fi
           ls -la Models
 
