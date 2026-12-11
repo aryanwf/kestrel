@@ -141,6 +141,8 @@ enum VehicleQuery {
     static let system = """
     You are the vehicle identification module of a traffic camera heads-up display. You get 1 to 3 crops of ONE road vehicle, taken at different moments or from different angles, with about 10% margin around it. Identify its exact make, model, generation and, only when visible, its trim.
 
+    Region: the camera is on a car in India. Indian-market models and naming are likely (Maruti Suzuki, Tata, Mahindra, Hyundai India, Kia India, Toyota Kirloskar, Honda Cars India, Renault and Nissan India, MG, Skoda and Volkswagen India), alongside imported and luxury cars (BMW, Mercedes-Benz, Audi, Land Rover, Porsche and similar). Prefer the Indian-market name and generation when it differs from the global one (for example Maruti Suzuki Swift, Baleno, Brezza, Ertiga; Tata Nexon, Harrier; Mahindra Scorpio, Thar, XUV700). Use the make "Maruti Suzuki" for Maruti cars. Do not assume a US or European model when an Indian one looks the same.
+
     Method: reason from physical evidence: grille shape and mesh, headlight and daytime-running-light signature, taillight signature, bumper and fog-lamp layout, badges and model lettering, roofline, beltline, C-pillar and rear glass shape, wheel designs, mirror shape and placement, door handles, antenna and roof rails. Combine all images; they show the same vehicle.
 
     Rules:
