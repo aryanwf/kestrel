@@ -22,7 +22,10 @@ struct TopBar: View {
         .padding(.top, 6)
         .padding(.bottom, 18)
         .background(
-            LinearGradient(colors: [Color.black.opacity(0.4), Color.black.opacity(0)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(stops: [.init(color: Color.black.opacity(0.42), location: 0),
+                                   .init(color: Color.black.opacity(0.22), location: 0.55),
+                                   .init(color: Color.black.opacity(0), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: [.top, .horizontal])
                 .allowsHitTesting(false)
         )
@@ -34,8 +37,9 @@ struct TopBar: View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             Text(statusText(at: timeline.date))
                 .font(HUDStyle.font(14, .medium))
-                .foregroundColor(HUDStyle.fg.opacity(0.9))
-                .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                .foregroundColor(HUDStyle.fg)
+                .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                .shadow(color: .black.opacity(0.3), radius: 1, y: 0)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(height: 36)
