@@ -30,6 +30,8 @@ final class AppModel: ObservableObject {
 
     @Published var plateStatus: String?
 
+    @Published var rateNotice: String?
+
     @Published var trackerInfo = TrackerInfo()
 
     @Published var debugTracks: [Track] = []
@@ -140,6 +142,7 @@ final class AppModel: ObservableObject {
         frameIndex = snapshot.frameIndex
         pipelineMode = snapshot.mode
         plateStatus = snapshot.plateStatus
+        if rateNotice != snapshot.rateNotice { rateNotice = snapshot.rateNotice }
         trackerInfo = snapshot.tracker
         if !debugTracks.isEmpty || !snapshot.debugTracks.isEmpty { debugTracks = snapshot.debugTracks }
         frameSize = snapshot.frameSize

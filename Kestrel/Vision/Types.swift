@@ -234,6 +234,7 @@ enum DetectorChoice: String, CaseIterable {
     case s
     case m
     case l
+    case x
 
     var modelName: String {
         switch self {
@@ -241,6 +242,7 @@ enum DetectorChoice: String, CaseIterable {
         case .s: return "ObjectDetectorS"
         case .m: return "ObjectDetectorM"
         case .l: return "ObjectDetectorL"
+        case .x: return "ObjectDetectorX"
         }
     }
 
@@ -258,6 +260,8 @@ struct PipelineSnapshot {
     var mode: String
 
     var plateStatus: String?
+
+    var rateNotice: String?
 
     var tracker = TrackerInfo()
 

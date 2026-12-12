@@ -383,7 +383,7 @@ struct SettingsView: View {
         } header: {
             Text("Advanced")
         } footer: {
-            Text("Tracker debug and the performance line add a small text block at the bottom of the screen, and tracker debug draws tentative and lost tracks (dashed). Box latency is how far behind the live camera the boxes are drawn so they line up with the preview: raise it if boxes lead a moving object, lower it if they trail. Motion shutter caps the exposure at 1/250 s in good light above about 18 km/h. Scene callouts and host vehicle mode send camera frames to Gemini every few seconds and are off by default. Mask plates blacks out plates on the screen and in car crops. The session log has per-track summaries only: no plate text, no images. The benchmark times the four detectors on live frames for about 3 s each; hold the phone still.")
+            Text("Tracker debug and the performance line add a small text block at the bottom of the screen, and tracker debug draws tentative and lost tracks (dashed). Box latency is how far behind the live camera the boxes are drawn so they line up with the preview: raise it if boxes lead a moving object, lower it if they trail. Motion shutter caps the exposure at 1/250 s in good light above about 18 km/h. Scene callouts and host vehicle mode send camera frames to Gemini every few seconds and are off by default. Mask plates blacks out plates on the screen and in car crops. The session log has per-track summaries only: no plate text, no images. The benchmark times the five detectors on live frames for about 3 s each; hold the phone still.")
         }
     }
 

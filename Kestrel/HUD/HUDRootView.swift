@@ -81,6 +81,10 @@ struct HUDRootView: View {
                 TopBar(onSettings: { showSettings = true })
                 UpdateBanner()
                     .animation(.easeInOut(duration: 0.2), value: updater.updateAvailable)
+                if let notice = model.rateNotice {
+                    RateNotice(text: notice)
+                        .transition(.opacity)
+                }
                 Spacer(minLength: 0)
                 bottomStack
             }
@@ -165,5 +169,20 @@ struct HUDRootView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
+    }
+}
+
+struct RateNotice: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundColor(HUDStyle.amber)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(.ultraThinMaterial))
+            .allowsHitTesting(false)
+            .animation(.easeInOut(duration: 0.2), value: text)
     }
 }
