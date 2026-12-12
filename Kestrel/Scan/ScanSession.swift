@@ -124,6 +124,8 @@ final class ScanSession: ObservableObject {
     @Published private(set) var reducedDetail = false
     @Published private(set) var logCount = 0
     @Published private(set) var textureProgress: Double?
+    @Published private(set) var finishingNote: String?
+    @Published private(set) var loopClosed: String?
     @Published var preset: ScanPreset = .face
     @Published var mode: ScanMode = .head
     @Published var finished: ScanRecord?
@@ -150,6 +152,7 @@ final class ScanSession: ObservableObject {
     private var startTime = 0.0
     private var thermalObserver: NSObjectProtocol?
     private var hintToken = 0
+    private var loopToken = 0
     private var headDistance: Float = 0.4
     private var coverageModel = HeadCoverage()
     private var baselineYaw: Float = 0
@@ -169,6 +172,7 @@ final class ScanSession: ObservableObject {
         fusion?.onInput = { [weak self] state, input, integrated in
             self?.keyframes.consider(state, input, integrated: integrated)
         }
+        keyframes.onLoopClosed = { [weak self] drift, turn in self?.announceLoop(drift: drift, turn: turn) }
     }
 
     var isSupported: Bool { fusion != nil }
@@ -232,7 +236,8 @@ final class ScanSession: ObservableObject {
         ScanLog.shared.reset(header: "scan start \(chosen.logName) \(preset.rawValue) \(Int(preset.size * 100))cm "
             + "\(setup.resolution)^3 thermal \(thermal.rawValue)")
         gravityDown = nil
-        keyframes.begin(centre: fusion.volumeCentre, capacity: reduced ? ScanKeyframeRecorder.reducedCapacity : ScanKeyframeRecorder.normalCapacity)
+        keyframes.begin(centre: fusion.volumeCentre, capacity: reduced ? ScanKeyframeRecorder.reducedCapacity : ScanKeyframeRecorder.normalCapacity,
+                         detectsLoops: chosen != .head)
         segments = [Bool](repeating: false, count: Self.segmentCount)
         coverageModel = HeadCoverage()
         bins = coverageModel.filled
@@ -313,6 +318,18 @@ final class ScanSession: ObservableObject {
         faceVisible = visible
         ScanLog.shared.add(visible ? "face found" : "face lost, integration paused")
         logCount = ScanLog.shared.count
+    }
+
+    private func announceLoop(drift: Float, turn: Float) {
+        guard phase == .scanning else { return }
+        let text = String(format: "Loop closed \u{00B7} %.1f cm, %.1f\u{00B0}", drift * 100, turn)
+        loopClosed = text
+        loopToken += 1
+        let token = loopToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            guard let self, self.loopToken == token else { return }
+            self.loopClosed = nil
+        }
     }
 
     private func abort(_ message: String) {
@@ -496,8 +513,10 @@ final class ScanSession: ObservableObject {
         let filled = head ? coverageModel.filledCount : segments.filter { $0 }.count
         let total = head ? HeadCoverage.binCount : Self.segmentCount
         let rate = Int((engine?.depthHz ?? 0).rounded())
-        let line = String(format: "SCAN %@ pose %@ icp %.1fmm inl %d%% bins %d/%d depth %dHz", activeMode.logName,
-                          poseOK ? "ok" : "lost", state.last.y * 1000, Int((state.last.w * 100).rounded()), filled, total, rate)
+        let loops = keyframes.loopSummary
+        let line = String(format: "SCAN %@ pose %@ icp %.1fmm inl %d%% bins %d/%d depth %dHz loops %d err %.1fcm", activeMode.logName,
+                          poseOK ? "ok" : "lost", state.last.y * 1000, Int((state.last.w * 100).rounded()), filled, total, rate,
+                          loops.count, loops.driftMetres * 100)
         ScanDiagnostics.publish(line)
         if now - lastSummary >= Self.summaryInterval {
             lastSummary = now
@@ -520,6 +539,7 @@ final class ScanSession: ObservableObject {
         fusion?.end()
         startHint = nil
         notice = nil
+        loopClosed = nil
         ScanDiagnostics.clear()
         if activeMode == .head {
             faceSession.stop()
@@ -551,15 +571,23 @@ final class ScanSession: ObservableObject {
         let frames = encodedFrames
         let sensor = DepthSensor(position: position)
         let headSpace = activeMode == .head
-        let capturedKeyframes = keyframes.finish()
-        ScanLog.shared.add("keyframes \(capturedKeyframes.count)")
+        var capturedKeyframes = keyframes.finish()
+        let archived = keyframes.archivedFrames()
+        ScanLog.shared.add("keyframes \(capturedKeyframes.count) depth frames \(archived.count)")
         textureProgress = nil
+        finishingNote = nil
+        let maskFor = replayMask(fusion)
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            if frames >= 8, archived.count >= 8 {
+                capturedKeyframes = Self.alignAndRefuse(fusion, archived: archived, keyframes: capturedKeyframes, sensor: sensor,
+                                                        mask: maskFor) { note in DispatchQueue.main.async { self?.finishingNote = note } }
+            }
             guard frames >= 8, let raw = fusion.extractMesh(),
                   let processed = ScanMeshProcessor.process(raw, gravityDown: gravity, voxelSize: voxel, headSpace: headSpace) else {
                 DispatchQueue.main.async { self?.finish(record: nil, message: "Not enough surface captured. Try again and move more slowly") }
                 return
             }
+            DispatchQueue.main.async { self?.finishingNote = nil }
             let mesh = processed.mesh
             var texture: ScanTexturedModel?
             var keyframeSet: ScanKeyframeSet?
@@ -588,6 +616,7 @@ final class ScanSession: ObservableObject {
         fusion?.release()
         phase = .idle
         textureProgress = nil
+        finishingNote = nil
         onActiveChange?(false)
         ScanLog.shared.add(record == nil ? "scan failed: \(message)" : "scan saved")
         logCount = ScanLog.shared.count
@@ -595,6 +624,54 @@ final class ScanSession: ObservableObject {
             finished = record
         } else {
             show(failure: message)
+        }
+    }
+
+    private func replayMask(_ fusion: ScanFusion) -> (simd_float4x4) -> ScanMask {
+        if activeMode == .head {
+            let region = preset.headRegion
+            return { pose in
+                ScanMask.ellipsoid(cameraToVolume: pose, centre: region.centre, sideways: region.sideways, up: region.up,
+                                   down: region.down, depth: region.depth, farthest: pose.inverse.columns.3.z + region.depthMargin)
+            }
+        }
+        let moving = activeMode == .orbit
+        let half = fusion.volumeSize / 2
+        let centre = fusion.volumeCentre
+        return { _ in
+            ScanMask.box(cameraToVolume: matrix_identity_float4x4, centre: centre, half: moving ? half + 0.03 : half, followsCamera: moving)
+        }
+    }
+
+    private static func alignAndRefuse(_ fusion: ScanFusion, archived: [ScanDepthFrame], keyframes: [ScanKeyframe], sensor: DepthSensor,
+                                       mask: (simd_float4x4) -> ScanMask, note: (String) -> Void) -> [ScanKeyframe] {
+        note("Aligning scan\u{2026}")
+        let started = CACurrentMediaTime()
+        guard let graph = ScanPoseGraph.optimise(archived) else {
+            ScanLog.shared.add("pose graph found no loop constraints")
+            return keyframes
+        }
+        ScanLog.shared.add(String(format: "pose graph %d frames %d loop edges, loop error %.1f to %.1fmm, correction max %.1fcm %.1fdeg mean %.1fcm %.1fdeg %.1fs",
+                                  archived.count, graph.loopEdges, graph.loopErrorBefore * 1000, graph.loopErrorAfter * 1000,
+                                  graph.maxShift * 100, graph.maxTurnDegrees, graph.meanShift * 100, graph.meanTurnDegrees,
+                                  CACurrentMediaTime() - started))
+        guard graph.needsReintegration else {
+            ScanLog.shared.add("correction is small, volume kept")
+            return keyframes
+        }
+        note("Refining alignment\u{2026}")
+        var colours: [Int: Data] = [:]
+        for keyframe in keyframes where keyframe.serial >= 0 { colours[keyframe.serial] = keyframe.jpeg }
+        let frames = (0..<archived.count).map { ScanReplayFrame(frame: archived[$0], pose: graph.poses[$0], colour: colours[archived[$0].serial]) }
+        let used = fusion.replay(frames, sensor: sensor, mask: mask) { value in note("Refining alignment\u{2026} \(Int((value * 100).rounded()))%") }
+        ScanLog.shared.add("re-fused \(used) of \(frames.count) frames")
+        guard used >= frames.count / 2 else { return keyframes }
+        var corrected: [Int: simd_float4x4] = [:]
+        for index in 0..<archived.count { corrected[archived[index].serial] = graph.poses[index].inverse }
+        return keyframes.map { keyframe in
+            var updated = keyframe
+            if let pose = corrected[keyframe.serial] { updated.volumeToCamera = pose }
+            return updated
         }
     }
 }

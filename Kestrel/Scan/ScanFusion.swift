@@ -165,6 +165,7 @@ final class ScanFusion {
     var volumeOrigin: SIMD3<Float> { setup.origin }
     var volumeCentre: SIMD3<Float> { setup.origin + SIMD3(repeating: setup.size / 2) }
     var voxelSize: Float { setup.size / Float(setup.resolution) }
+    var currentSetup: ScanVolumeSetup { setup }
 
     init?(device: MTLDevice) {
         guard let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary() else { return nil }
@@ -255,6 +256,10 @@ final class ScanFusion {
         modelNormalLevels = []
         modelColourTexture = nil
         configuredWidth = 0
+    }
+
+    func makeCommands() -> MTLCommandBuffer? {
+        queue.makeCommandBuffer()
     }
 
     func resetPose() {
@@ -359,7 +364,7 @@ final class ScanFusion {
 
     @discardableResult
     func encode(_ input: ScanInput, guess: simd_float4x4, integrating: Bool, fillHoles: Bool,
-                mask: ScanMask = .none, seed: simd_float4x4? = nil, into commands: MTLCommandBuffer) -> Bool {
+                mask: ScanMask = .none, seed: simd_float4x4? = nil, lockPose: Bool = false, into commands: MTLCommandBuffer) -> Bool {
         guard isActive, let volume, let voxelColours else { return false }
         let type = CVPixelBufferGetPixelFormatType(input.depth)
         let isHalf = type == kCVPixelFormatType_DepthFloat16
@@ -437,7 +442,7 @@ final class ScanFusion {
         }
         encoder.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
 
-        if frameIndex > 0 {
+        if frameIndex > 0, !lockPose {
             let distance = seed != nil ? 0.03 : max(0.02, setup.size * 0.07)
             let passes = seed != nil ? Self.seededIterations : Self.iterations
             for level in stride(from: Self.levelCount - 1, through: 0, by: -1) {
