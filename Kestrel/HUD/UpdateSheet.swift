@@ -19,6 +19,7 @@ private struct UpdateSheetContent: View {
     let update: UpdateInfo?
     @State private var confirmRestart = false
     @State private var showManualSteps = false
+    @State private var copiedDetails = false
 
     private var label: String {
         guard let update else { return "the latest version" }
@@ -95,6 +96,14 @@ private struct UpdateSheetContent: View {
             .buttonStyle(.borderedProminent)
         case .failed(let message):
             Text(message).font(.footnote).foregroundColor(.red)
+            Button {
+                UIPasteboard.general.string = installer.diagnostics
+                copiedDetails = true
+            } label: {
+                Label(copiedDetails ? "Copied" : "Copy details", systemImage: copiedDetails ? "checkmark" : "doc.on.doc")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
             updateButton
             manualLink
         }

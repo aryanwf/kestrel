@@ -204,10 +204,12 @@ jobs:
           publish() {
             if gh release view latest >/dev/null 2>&1; then
               move_tag || return 1
-              gh release upload latest Kestrel.ipa version.json --clobber || return 1
+              gh release upload latest Kestrel.ipa --clobber || return 1
+              gh release upload latest version.json --clobber || return 1
               gh release edit latest --title "$TITLE" --notes "$SUBJECT" --target "$GITHUB_SHA"
             else
-              gh release create latest Kestrel.ipa version.json --title "$TITLE" --notes "$SUBJECT" --target "$GITHUB_SHA"
+              gh release create latest Kestrel.ipa --title "$TITLE" --notes "$SUBJECT" --target "$GITHUB_SHA" || return 1
+              gh release upload latest version.json --clobber
             fi
           }
           retry publish
