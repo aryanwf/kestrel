@@ -31,6 +31,7 @@ final class UpdateInstaller: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
+    @Published private(set) var diagnostics = ""
 
     let support: UpdateSupport
 
@@ -98,7 +99,7 @@ final class UpdateInstaller: ObservableObject {
                 let installed = try UpdatePackage.swap(staged)
                 await self?.relaunch(installed)
             } catch {
-                await self?.fail(error)
+                await self?.fail(error, log: staged.log)
             }
         }
     }
@@ -160,14 +161,17 @@ final class UpdateInstaller: ObservableObject {
         continuesToInstall = false
         phase = .installing(step: "Preparing", fraction: 0)
         let ipa = UpdateStorage.ipaURL(build: update.build)
+        let log = UpdateLog()
+        log.add("Running build \(BuildInfo.build), version \(BuildInfo.version), commit \(BuildInfo.commit)")
+        diagnostics = ""
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let staged = try UpdatePackage.stage(update: update, ipa: ipa) { step, fraction in
+                let staged = try UpdatePackage.stage(update: update, ipa: ipa, log: log) { step, fraction in
                     Task { @MainActor in self?.installProgress(step: step, fraction: fraction) }
                 }
                 await self?.finishStaging(staged)
             } catch {
-                await self?.fail(error)
+                await self?.fail(error, log: log)
             }
         }
     }
@@ -190,9 +194,11 @@ final class UpdateInstaller: ObservableObject {
         }
     }
 
-    private func fail(_ error: Error) {
+    private func fail(_ error: Error, log: UpdateLog? = nil) {
         continuesToInstall = false
         staged = nil
+        let lines = [log?.text, "Error: \(error.localizedDescription)"].compactMap { $0 }
+        diagnostics = lines.joined(separator: "\n")
         phase = .failed(error.localizedDescription)
     }
 }
