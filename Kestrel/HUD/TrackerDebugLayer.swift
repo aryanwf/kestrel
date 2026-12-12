@@ -22,7 +22,8 @@ struct DebugInfoView: View {
                     }
                 }
                 if tracker || perf {
-                    Text(PerfStats.shared.line(profile: Settings.perfProfile.title, mode: model.pipelineMode,
+                    Text(PerfStats.shared.line(profile: Settings.perfProfile.title,
+                                               mode: model.ar.isActive ? "AR \(model.ar.statusTag) \(model.pipelineMode)" : model.pipelineMode,
                                                fps: model.fps, thermal: ProcessInfo.processInfo.thermalState))
                 }
                 if model.nightVision.isActive {

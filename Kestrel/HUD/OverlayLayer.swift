@@ -75,6 +75,7 @@ struct OverlayLayer: View {
     var maskPlates = Settings.maskPlates
     var policy = DisplayPolicy.current
     var follow: FollowCamera?
+    var ar: ARModel?
 
     @State var cache = OverlayCache()
     @State var animator = HUDAnimator()
@@ -110,6 +111,16 @@ struct OverlayLayer: View {
             return follow?.apply(rect) ?? rect
         }
 
+        let anchoring = ar?.overlayContext(now: now)
+        func anchored(_ rect: CGRect, id: Int) -> CGRect {
+            guard let anchoring, anchoring.blend > 0.001,
+                  let placement = ar?.locator.placement(of: id, pose: anchoring.pose, now: now) else { return rect }
+            let k = CGFloat(anchoring.blend)
+            let target = placement.rect
+            return CGRect(x: rect.minX + (target.minX - rect.minX) * k, y: rect.minY + (target.minY - rect.minY) * k,
+                          width: rect.width + (target.width - rect.width) * k, height: rect.height + (target.height - rect.height) * k)
+        }
+
         cache.origin = origin
         cache.shown = shown
         pruneCache(now: now)
@@ -131,12 +142,14 @@ struct OverlayLayer: View {
 
         var lockView: CGRect?
         if let lock, lock.phase != .lost {
-            lockView = snapped(toView(animator.smoothedLockRect(lock, now: now)))
+            var lockRect = animator.smoothedLockRect(lock, now: now)
+            if let linked = lock.linkedTrackID { lockRect = anchored(lockRect, id: linked) }
+            lockView = snapped(toView(lockRect))
         }
 
         for d in displayTracks {
             let track = d.track
-            let base = snapped(toView(d.rect))
+            let base = snapped(toView(anchored(d.rect, id: track.id)))
             guard base.intersects(visible) else { continue }
             if track.id == lockedID, track.category != .veh { continue }
 
@@ -375,6 +388,9 @@ struct OverlayLayer: View {
         out.chip = out.second.flatMap { $0.isEmpty ? nil : $0 } ?? out.key
         if let range = t.rangeM, t.rangeStable {
             out.distance = Format.distance(range, metric: Settings.isMetric)
+        }
+        if let metres = ar?.locator.distance(of: t.id) {
+            out.distance = Format.distance(Double(metres), metric: Settings.isMetric)
         }
 
         cache.texts[t.id] = out

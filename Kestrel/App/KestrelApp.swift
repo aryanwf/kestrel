@@ -13,6 +13,7 @@ struct KestrelApp: App {
                 .environmentObject(model.context)
                 .environmentObject(model.intel)
                 .environmentObject(model.recorder)
+                .environmentObject(model.ar)
                 .environmentObject(updater)
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)

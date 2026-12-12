@@ -5,6 +5,7 @@ struct HUDRootView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var intel: IntelService
     @EnvironmentObject var updater: UpdateChecker
+    @EnvironmentObject var ar: ARModel
     @State private var showSettings = false
     @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
     @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
@@ -22,7 +23,9 @@ struct HUDRootView: View {
 
     private var tapTargets: [(id: String, rect: CGRect)] {
         let now = CACurrentMediaTime()
-        return model.tracks.filter { $0.isVisible(at: now) }.map { (id: String($0.id), rect: $0.predictedRect(at: now)) }
+        return model.tracks.filter { $0.isVisible(at: now) }.map {
+            (id: String($0.id), rect: ar.anchoredRect(of: $0.id, now: now) ?? $0.predictedRect(at: now))
+        }
     }
 
     var body: some View {
@@ -30,11 +33,16 @@ struct HUDRootView: View {
             Color.black.ignoresSafeArea()
             CameraPreview(camera: model.camera, follow: follow)
                 .ignoresSafeArea()
+            if ar.isActive {
+                ARRenderView(model: ar)
+                    .ignoresSafeArea()
+            }
             if !model.cameraSource.nightVision {
                 OverlayLayer(tracks: model.tracks, frameSize: model.frameSize,
                              intel: intel.vehicles, callouts: intel.callouts,
                              lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() },
-                             follow: follow)
+                             follow: ar.isActive ? nil : follow,
+                             ar: ar.isActive ? ar : nil)
                     .ignoresSafeArea()
             }
             if trackerDebug {
@@ -85,6 +93,10 @@ struct HUDRootView: View {
                     RateNotice(text: notice)
                         .transition(.opacity)
                 }
+                if ar.isActive, let hint = ar.status.hint {
+                    ARHint(text: hint)
+                        .transition(.opacity)
+                }
                 Spacer(minLength: 0)
                 bottomStack
             }
@@ -101,9 +113,17 @@ struct HUDRootView: View {
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(intel).environmentObject(updater) }
+        .animation(.easeInOut(duration: 0.25), value: ar.status)
         .onAppear {
             follow.lockSource = { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() }
             follow.frameSize = { [model] in model.frameSize }
+        }
+        .onChange(of: ar.isActive) { _, active in
+            if active {
+                follow.lockSource = nil
+            } else {
+                follow.lockSource = { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() }
+            }
         }
     }
 

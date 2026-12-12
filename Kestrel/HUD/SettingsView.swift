@@ -60,6 +60,7 @@ struct SettingsView: View {
                 detectionSection
                 displaySection
                 if NightVisionSupport.isAvailable { NightVisionSettingsSection() }
+                if ARSupport.isAvailable { ARSettingsSection() }
                 carIDSection
                 openRouterSection
                 if apiTier == APITier.free.rawValue, usesGemini { limitsSection }

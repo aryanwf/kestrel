@@ -150,6 +150,9 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             }
             if !session.isRunning { session.startRunning() }
             if let device = currentInput?.device, statsTimer == nil { startStatsTimer(device) }
+            if let device = currentInput?.device {
+                onFieldOfView?(currentPosition == .front ? 0 : Double(device.activeFormat.videoFieldOfView))
+            }
             if let info = lastInfo { onInfo?(info) }
         }
     }
