@@ -59,6 +59,21 @@ final class ARWorldState {
     private var blend = 0.0
     private var blendTime = 0.0
 
+    private var effectsValue = AREffects()
+
+    var effects: AREffects {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return effectsValue
+        }
+        set {
+            lock.lock()
+            effectsValue = newValue
+            lock.unlock()
+        }
+    }
+
     var orientation: UIInterfaceOrientation {
         lock.lock()
         defer { lock.unlock() }

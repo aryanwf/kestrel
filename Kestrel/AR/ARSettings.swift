@@ -5,10 +5,22 @@ import SwiftUI
 enum ARKey {
     static let enabled = "arMode"
     static let boxes3D = "arBoxes3D"
+    static let dustMap = "arDustMap"
+    static let dotsOnly = "arDotsOnly"
+    static let intensity = "arIntensity"
 }
 
 enum ARSupport {
     static let isAvailable = ARWorldTrackingConfiguration.isSupported
+}
+
+struct AREffects: Equatable {
+    var boxes3D = true
+    var dustMap = false
+    var dotsOnly = false
+    var intensity = 0.7
+
+    var needsPlanes: Bool { dustMap }
 }
 
 enum ARSettings {
@@ -23,7 +35,13 @@ enum ARSettings {
         set { defaults.set(newValue, forKey: ARKey.enabled) }
     }
 
-    static var boxes3D: Bool { bool(ARKey.boxes3D, default: true) }
+    static var effects: AREffects {
+        AREffects(
+            boxes3D: bool(ARKey.boxes3D, default: true),
+            dustMap: bool(ARKey.dustMap, default: false),
+            dotsOnly: bool(ARKey.dotsOnly, default: false),
+            intensity: defaults.object(forKey: ARKey.intensity) == nil ? 0.7 : min(max(defaults.double(forKey: ARKey.intensity), 0.2), 1))
+    }
 }
 
 enum ARStyle {
