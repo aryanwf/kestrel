@@ -38,6 +38,7 @@ final class NightVisionEngine {
     private var scanCapture = false
     private var scanInput: ScanInput?
     private var scanSequence = 0
+    private var clipSink: ((DepthFrame) -> Void)?
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice() else { return nil }
@@ -71,6 +72,12 @@ final class NightVisionEngine {
         lock.lock()
         scanCapture = enabled
         scanInput = nil
+        lock.unlock()
+    }
+
+    func setClipSink(_ sink: ((DepthFrame) -> Void)?) {
+        lock.lock()
+        clipSink = sink
         lock.unlock()
     }
 
@@ -137,7 +144,10 @@ final class NightVisionEngine {
         }
         let due = now - lastSummaryTime >= 0.15
         if due { lastSummaryTime = now }
+        let sink = clipSink
         lock.unlock()
+
+        sink?(frame)
 
         if due {
             onSummary?(DepthSummary(validFraction: analysis.validFraction, time: now))

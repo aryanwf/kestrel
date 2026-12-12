@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TopBar: View {
     let onSettings: () -> Void
+    @ObservedObject var clips: ClipRecorder
 
     @EnvironmentObject var context: ContextModel
     @EnvironmentObject var intel: IntelService
@@ -76,6 +77,8 @@ struct TopBar: View {
                 }
                 if recorder.isRecording, let start = recorder.startDate {
                     recordingTimer(since: start)
+                } else if clips.isRecording, let start = clips.startDate {
+                    recordingTimer(since: start)
                 }
 
                 if NightVisionSupport.isAvailable(at: CameraPosition(rawValue: cameraPosition) ?? .back, failures: failedSensors) {
@@ -115,14 +118,14 @@ struct TopBar: View {
                 .accessibilityLabel("Switch camera")
                 .opacity(hidden ? 0 : 1)
                 .allowsHitTesting(!hidden)
-                Button(action: { recorder.toggle() }) {
-                    Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
+                Button(action: toggleRecording) {
+                    Image(systemName: isRecordingAny ? "stop.fill" : "record.circle")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(recorder.isRecording ? HUDStyle.red : HUDStyle.fg)
+                        .foregroundColor(isRecordingAny ? HUDStyle.red : HUDStyle.fg)
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(.ultraThinMaterial))
                 }
-                .accessibilityLabel(recorder.isRecording ? "Stop recording" : "Record")
+                .accessibilityLabel(isRecordingAny ? "Stop recording" : (clips.isEnabled ? "Record a 3D clip" : "Record"))
                 .opacity(hidden ? 0 : 1)
                 Button(action: onSettings) {
                     Image(systemName: "gearshape.fill")
@@ -135,7 +138,7 @@ struct TopBar: View {
                 .opacity(hidden ? 0 : 1)
                 .allowsHitTesting(!hidden)
             }
-            if let message = recorder.message {
+            if let message = recorder.message ?? clips.message {
                 Text(message)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.white)
@@ -151,6 +154,12 @@ struct TopBar: View {
     private func toggleAR() {
         if !arMode { nightVision = false }
         arMode.toggle()
+    }
+
+    private var isRecordingAny: Bool { recorder.isRecording || clips.isRecording }
+
+    private func toggleRecording() {
+        if clips.isEnabled || clips.isRecording { clips.toggle() } else { recorder.toggle() }
     }
 
     private func flipCamera() {

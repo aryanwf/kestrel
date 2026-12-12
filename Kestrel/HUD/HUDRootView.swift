@@ -86,7 +86,7 @@ struct HUDRootView: View {
             NightVisionOverlay(night: model.nightVision, tracks: model.tracks, frameSize: model.frameSize)
 
             VStack(spacing: 0) {
-                TopBar(onSettings: { showSettings = true })
+                TopBar(onSettings: { showSettings = true }, clips: model.nightVision.clips)
                 UpdateBanner()
                     .animation(.easeInOut(duration: 0.2), value: updater.updateAvailable)
                 if let notice = model.rateNotice {

@@ -12,6 +12,7 @@ final class NightVisionModel: ObservableObject {
 
     let engine: NightVisionEngine?
     let scan: ScanSession
+    let clips: ClipRecorder
 
     private var darkSamples = 0
     private var suggestionDismissed = false
@@ -26,6 +27,7 @@ final class NightVisionModel: ObservableObject {
         let created = NightVisionEngine()
         engine = created
         scan = ScanSession(engine: created)
+        clips = ClipRecorder(engine: created)
         engine?.onSummary = { [weak self] summary in
             DispatchQueue.main.async { self?.receive(summary) }
         }
@@ -37,6 +39,7 @@ final class NightVisionModel: ObservableObject {
         let positionChanged = source.position != newSource.position
         source = newSource
         if !newSource.nightVision || positionChanged { scan.cancel() }
+        clips.setEnabled(newSource.nightVision)
         if newSource.nightVision { suggesting = false }
         if left || !newSource.nightVision {
             engine?.reset()
