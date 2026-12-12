@@ -29,6 +29,9 @@ struct DebugInfoView: View {
                 if model.nightVision.isActive {
                     Text(NightVisionDiagnostics.line)
                 }
+                if model.nightVision.isActive, !ScanDiagnostics.line.isEmpty {
+                    Text(ScanDiagnostics.line)
+                }
                 if let status = model.plateStatus {
                     Text("Plate model: \(status)")
                 }

@@ -83,6 +83,12 @@ final class AppModel: ObservableObject {
         nightVision.scan.onActiveChange = { [pipeline] active in
             pipeline.setScanActive(active)
         }
+        nightVision.scan.onCameraRelease = { [camera] released in
+            if released { camera.stop() } else { camera.resume() }
+        }
+        nightVision.scan.onCaptureLock = { [camera] locked in
+            camera.setScanLock(locked)
+        }
         camera.onDepth = { [nightVision] frame in
             nightVision.engine?.ingest(frame)
         }

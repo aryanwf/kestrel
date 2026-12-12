@@ -44,6 +44,26 @@ struct ScanPoseState {
     var position: SIMD3<Float> { SIMD3(camToWorld.columns.3.x, camToWorld.columns.3.y, camToWorld.columns.3.z) }
 }
 
+struct ScanMask {
+    var cameraToVolume: simd_float4x4
+    var centre: SIMD4<Float>
+    var radii: SIMD4<Float>
+    var limits: SIMD4<Float>
+
+    static let none = ScanMask(cameraToVolume: matrix_identity_float4x4, centre: .zero, radii: .zero, limits: .zero)
+
+    static func ellipsoid(cameraToVolume: simd_float4x4, centre: SIMD3<Float>, sideways: Float, up: Float, down: Float,
+                          depth: Float, farthest: Float) -> ScanMask {
+        ScanMask(cameraToVolume: cameraToVolume, centre: SIMD4(centre, 1), radii: SIMD4(sideways, up, depth, down),
+                 limits: SIMD4(farthest, 0, 0, 0))
+    }
+
+    static func box(cameraToVolume: simd_float4x4, centre: SIMD3<Float>, half: Float, followsCamera: Bool) -> ScanMask {
+        ScanMask(cameraToVolume: cameraToVolume, centre: SIMD4(centre, 2), radii: SIMD4(half, half, half, half),
+                 limits: SIMD4(0, followsCamera ? 1 : 0, 0, 0))
+    }
+}
+
 struct ScanDrawParams {
     var view: SIMD4<Float>
     var trig: SIMD4<Float>
@@ -67,6 +87,7 @@ struct ScanInput {
     var maxRange: Float
     let displayMirrored: Bool
     let sequence: Int
+    var head: HeadPose? = nil
 }
 
 struct ScanRawMesh {
@@ -87,12 +108,13 @@ struct ScanVolumeSetup {
 final class ScanFusion {
     static let levelCount = 3
     private static let iterations = [2, 3, 4]
+    private static let seededIterations = [1, 1, 2]
     private static let meshVertexCapacity = 1_500_000
     private static let meshTriangleCapacity = 3_000_000
     private static let rawRingSize = 3
 
     let device: MTLDevice
-    var onFrame: ((ScanPoseState) -> Void)?
+    var onFrame: ((ScanPoseState, Bool) -> Void)?
 
     private let queue: MTLCommandQueue
     private let bilateral: MTLComputePipelineState
@@ -100,6 +122,7 @@ final class ScanFusion {
     private let vertexMap: MTLComputePipelineState
     private let normalMap: MTLComputePipelineState
     private let icpInit: MTLComputePipelineState
+    private let poseSeed: MTLComputePipelineState
     private let icpReduce: MTLComputePipelineState
     private let icpSolve: MTLComputePipelineState
     private let icpFinalize: MTLComputePipelineState
@@ -153,6 +176,7 @@ final class ScanFusion {
               let vertexMap = make("scanVertexMap"),
               let normalMap = make("scanNormalMap"),
               let icpInit = make("scanIcpInit"),
+              let poseSeed = make("scanPoseSeed"),
               let icpReduce = make("scanIcpReduce"),
               let icpSolve = make("scanIcpSolve"),
               let icpFinalize = make("scanIcpFinalize"),
@@ -177,6 +201,7 @@ final class ScanFusion {
         self.vertexMap = vertexMap
         self.normalMap = normalMap
         self.icpInit = icpInit
+        self.poseSeed = poseSeed
         self.icpReduce = icpReduce
         self.icpSolve = icpSolve
         self.icpFinalize = icpFinalize
@@ -333,7 +358,7 @@ final class ScanFusion {
 
     @discardableResult
     func encode(_ input: ScanInput, guess: simd_float4x4, integrating: Bool, fillHoles: Bool,
-                into commands: MTLCommandBuffer) -> Bool {
+                mask: ScanMask = .none, seed: simd_float4x4? = nil, into commands: MTLCommandBuffer) -> Bool {
         guard isActive, let volume, let voxelColours else { return false }
         let type = CVPixelBufferGetPixelFormatType(input.depth)
         let isHalf = type == kCVPixelFormatType_DepthFloat16
@@ -368,7 +393,10 @@ final class ScanFusion {
         encoder.setComputePipelineState(bilateral)
         encoder.setTexture(raw, index: 0)
         encoder.setTexture(filtered, index: 1)
+        var maskParams = mask
         encoder.setBytes(&frame, length: MemoryLayout<ScanFrameParams>.stride, index: 0)
+        encoder.setBytes(&maskParams, length: MemoryLayout<ScanMask>.stride, index: 1)
+        encoder.setBuffer(stateBuffer, offset: 0, index: 2)
         dispatch(encoder, bilateral, width: width, height: height)
 
         for level in 0..<Self.levelCount {
@@ -396,13 +424,21 @@ final class ScanFusion {
         }
 
         var guessMatrix = frameIndex == 0 ? matrix_identity_float4x4 : guess
-        encoder.setComputePipelineState(icpInit)
-        encoder.setBuffer(stateBuffer, offset: 0, index: 0)
-        encoder.setBytes(&guessMatrix, length: MemoryLayout<simd_float4x4>.stride, index: 1)
+        var seedMatrix = seed ?? matrix_identity_float4x4
+        if seed != nil {
+            encoder.setComputePipelineState(poseSeed)
+            encoder.setBuffer(stateBuffer, offset: 0, index: 0)
+            encoder.setBytes(&seedMatrix, length: MemoryLayout<simd_float4x4>.stride, index: 1)
+        } else {
+            encoder.setComputePipelineState(icpInit)
+            encoder.setBuffer(stateBuffer, offset: 0, index: 0)
+            encoder.setBytes(&guessMatrix, length: MemoryLayout<simd_float4x4>.stride, index: 1)
+        }
         encoder.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
 
         if frameIndex > 0 {
-            let distance = max(0.02, setup.size * 0.07)
+            let distance = seed != nil ? 0.03 : max(0.02, setup.size * 0.07)
+            let passes = seed != nil ? Self.seededIterations : Self.iterations
             for level in stride(from: Self.levelCount - 1, through: 0, by: -1) {
                 let target = vertexLevels[level]
                 let groupsX = (target.width + 15) / 16
@@ -411,7 +447,7 @@ final class ScanFusion {
                                         size: SIMD4(UInt32(target.width), UInt32(target.height), UInt32(groupsX), UInt32(groupsY)),
                                         thresholds: SIMD4(distance, 0.8, 0, 0))
                 var groupCount = UInt32(groupsX * groupsY)
-                for _ in 0..<Self.iterations[level] {
+                for _ in 0..<passes[level] {
                     encoder.setComputePipelineState(icpReduce)
                     encoder.setTexture(vertexLevels[level], index: 0)
                     encoder.setTexture(normalLevels[level], index: 1)
@@ -435,10 +471,11 @@ final class ScanFusion {
         let finest = vertexLevels[0]
         let minimumInliers = max(60, Float(finest.width * finest.height) * 0.004)
         var finalize = ScanFinalizeParams(limits: SIMD4(minimumInliers, 0.012, 0.15, 0.5),
-                                          flags: SIMD4(frameIndex == 0 ? 1 : 0, 0, 0, 0))
+                                          flags: SIMD4(frameIndex == 0 ? 1 : 0, seed != nil ? 1 : 0, 0, 0))
         encoder.setComputePipelineState(icpFinalize)
         encoder.setBuffer(stateBuffer, offset: 0, index: 0)
         encoder.setBytes(&finalize, length: MemoryLayout<ScanFinalizeParams>.stride, index: 1)
+        encoder.setBytes(&seedMatrix, length: MemoryLayout<simd_float4x4>.stride, index: 2)
         encoder.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
 
         var volumeParams = ScanVolumeParams(
@@ -491,7 +528,7 @@ final class ScanFusion {
         commands.addCompletedHandler { [weak self] _ in
             _ = (colourHold, inputHold.depth)
             let state = buffer.contents().load(as: ScanPoseState.self)
-            self?.onFrame?(state)
+            self?.onFrame?(state, integrating)
             self?.pending.leave()
         }
         if frameIndex % 120 == 0, let cache = textureCache { CVMetalTextureCacheFlush(cache, 0) }

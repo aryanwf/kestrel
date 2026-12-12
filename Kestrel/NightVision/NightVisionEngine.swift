@@ -58,6 +58,12 @@ final class NightVisionEngine {
         return lastFrameTime
     }
 
+    var depthHz: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return 1 / max(smoothedInterval, 0.001)
+    }
+
     func snapshot() -> DepthSnapshot? {
         lock.lock()
         defer { lock.unlock() }
@@ -157,7 +163,7 @@ final class NightVisionEngine {
                                   geometryBasis: DepthOrientation(quarterTurns: frame.orientation.quarterTurns, mirrored: false).basis,
                                   imageBasis: frame.imageOrientation.basis,
                                   minRange: frame.sensor.minRangeMetres, maxRange: frame.sensor.maxRangeMetres,
-                                  displayMirrored: frame.orientation.mirrored, sequence: scanSequence)
+                                  displayMirrored: frame.orientation.mirrored, sequence: scanSequence, head: frame.head)
             if scanCapture { scanInput = input }
             if stabiliseCapture {
                 var limited = input

@@ -26,7 +26,7 @@ final class StabilisedView {
     init(engine: NightVisionEngine) {
         self.engine = engine
         fusion = ScanFusion(device: engine.device)
-        fusion?.onFrame = { [weak self] state in
+        fusion?.onFrame = { [weak self] state, _ in
             self?.lock.lock()
             self?.latest = state
             self?.lock.unlock()

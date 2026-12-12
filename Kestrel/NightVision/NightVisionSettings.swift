@@ -218,6 +218,7 @@ struct DepthFrame {
     let sensor: DepthSensor
     let time: Double
     var colour: CVPixelBuffer?
+    var head: HeadPose?
 
     var basis: SIMD4<Float> { orientation.basis }
 }
