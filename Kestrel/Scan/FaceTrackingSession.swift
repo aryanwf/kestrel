@@ -33,7 +33,6 @@ final class FaceTrackingSession: NSObject, ARSessionDelegate {
         let configuration = ARFaceTrackingConfiguration()
         configuration.maximumNumberOfTrackedFaces = 1
         configuration.isLightEstimationEnabled = false
-        configuration.isAutoFocusEnabled = true
         if let format = Self.preferredFormat() {
             configuration.videoFormat = format
             let size = format.imageResolution
