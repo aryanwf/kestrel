@@ -25,6 +25,9 @@ struct DebugInfoView: View {
                     Text(PerfStats.shared.line(profile: Settings.perfProfile.title, mode: model.pipelineMode,
                                                fps: model.fps, thermal: ProcessInfo.processInfo.thermalState))
                 }
+                if model.nightVision.isActive {
+                    Text(NightVisionDiagnostics.line)
+                }
                 if let status = model.plateStatus {
                     Text("Plate model: \(status)")
                 }

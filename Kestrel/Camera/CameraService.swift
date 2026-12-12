@@ -609,21 +609,23 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                                           matrix.columns.2.x * scaleX, matrix.columns.2.y * scaleY)
             }
         }
-        onDepth?(DepthFrame(buffer: map, intrinsics: intrinsics, orientation: depthOrientation(),
-                            sensor: DepthSensor(position: currentPosition), time: time))
+        let position = currentPosition
+        let shown = NightVisionSettings.orientation(for: position)
+        NightVisionDiagnostics.publish(position: position, shown: shown,
+                                       automatic: NightVisionSettings.automaticOrientation(for: position),
+                                       connectionAngle: alignVideoRotation(),
+                                       width: Int(width), height: Int(height))
+        onDepth?(DepthFrame(buffer: map, intrinsics: intrinsics, orientation: shown,
+                            imageOrientation: .videoFrame(position: position),
+                            sensor: DepthSensor(position: position), time: time))
     }
 
-    private func depthOrientation() -> DepthOrientation {
-        let wanted = MotionService.shared.captureAngle
-        var angle = wanted
-        if let connection = output.connection(with: .video) {
-            let target = CGFloat(wanted)
-            if connection.videoRotationAngle != target, connection.isVideoRotationAngleSupported(target) {
-                connection.videoRotationAngle = target
-            }
-            angle = Double(connection.videoRotationAngle)
+    private func alignVideoRotation() -> Double {
+        guard let connection = output.connection(with: .video) else { return 0 }
+        let target = CGFloat(MotionService.shared.captureAngle)
+        if connection.videoRotationAngle != target, connection.isVideoRotationAngleSupported(target) {
+            connection.videoRotationAngle = target
         }
-        let mirrored = currentPosition == .front && NightVisionSettings.mirrorFront
-        return DepthOrientation(rotationAngle: angle, mirrored: mirrored)
+        return Double(connection.videoRotationAngle)
     }
 }

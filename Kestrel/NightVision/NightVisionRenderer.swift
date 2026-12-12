@@ -84,7 +84,6 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
     private var parallaxPitch: Float = 0
     private var motionReference: CMAttitude?
     private var motionBaseline = SIMD2<Float>(0, 0)
-    private var quarterTurns = 1
     private var aspect: Float = 0.5
     private var observers: [NSObjectProtocol] = []
 
@@ -221,9 +220,8 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             return
         }
         attitude.multiply(byInverseOf: reference)
-        let tilt = DepthOrientation.tilt(roll: Float(attitude.roll), pitch: Float(attitude.pitch), quarterTurns: quarterTurns)
-        let horizontal = tilt.x
-        let vertical = tilt.y
+        let horizontal = Float(attitude.roll)
+        let vertical = Float(attitude.pitch)
         if abs(horizontal) > 0.8 || abs(vertical) > 0.8 {
             motionReference = nil
             motionBaseline = .zero
@@ -258,12 +256,6 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
         yaw += (userYaw + parallaxYaw - yaw) * blend
         pitch += (userPitch + parallaxPitch - pitch) * blend
         zoom += (userZoom - zoom) * blend
-        let turns = DepthOrientation(rotationAngle: MotionService.shared.captureAngle, mirrored: false).quarterTurns
-        if turns != quarterTurns {
-            quarterTurns = turns
-            motionReference = nil
-            motionBaseline = .zero
-        }
         let size = view.drawableSize
         aspect = size.height > 0 ? Float(size.width / size.height) : 0.5
 

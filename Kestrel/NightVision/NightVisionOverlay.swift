@@ -67,24 +67,38 @@ struct NightVisionOverlay: View {
     }
 
     private var status: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-            let lost = night.secondsSinceDepth > 1.5
-            VStack(spacing: 6) {
-                Text(statusText(lost: lost))
-                    .font(HUDStyle.font(13, .medium))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(Capsule().fill(.ultraThinMaterial))
-                if let hint = hintText(lost: lost) {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    Text(statusText(lost: night.secondsSinceDepth > 1.5))
+                        .font(HUDStyle.font(13, .medium))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(Capsule().fill(.ultraThinMaterial))
+                }
+                .allowsHitTesting(false)
+                Button {
+                    NightVisionSettings.rotateOneTurn(for: night.source.position)
+                } label: {
+                    Image(systemName: "rotate.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(NightVisionStyle.tint)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(.ultraThinMaterial))
+                }
+                .accessibilityLabel("Rotate night vision")
+            }
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                if let hint = hintText(lost: night.secondsSinceDepth > 1.5) {
                     Text(hint)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(HUDStyle.fgDim)
                         .shadow(color: .black.opacity(0.6), radius: 3)
                 }
             }
+            .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
     }
 
     private func statusText(lost: Bool) -> String {
@@ -153,11 +167,9 @@ struct NightVisionOverlay: View {
 
     private func label(for cluster: ProjectedCluster) -> String? {
         guard night.ambientLight > Self.labelLight, cluster.imageRect.width > 0, cluster.imageRect.height > 0 else { return nil }
-        let flipsTracks = night.source.position == .front && !NightVisionSettings.mirrorFront
         var best: (track: Track, overlap: CGFloat)?
         for track in tracks where track.misses == 0 && track.confidence >= Self.labelConfidence {
-            var trackRect = track.rect
-            if flipsTracks { trackRect.origin.x = 1 - trackRect.maxX }
+            let trackRect = track.rect
             let intersection = cluster.imageRect.intersection(trackRect)
             guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { continue }
             let shared = intersection.width * intersection.height
@@ -194,11 +206,42 @@ struct NightVisionSettingsSection: View {
             if NightVisionSupport.installed.contains(.trueDepth) {
                 Toggle("Mirror front camera", isOn: $mirrorFront)
             }
+            ForEach(NightVisionSupport.installed, id: \.rawValue) { sensor in
+                NightVisionOrientationRows(position: sensor == .trueDepth ? .front : .back)
+            }
             Toggle("Suggest it when the scene is very dark", isOn: $autoSuggest)
         } header: {
             Text("Night vision")
         } footer: {
             Text("Tap the moon to start. It appears on the front camera, and on the rear camera of phones with a LiDAR scanner. Night vision draws the depth from the TrueDepth or LiDAR sensor, which sees with infrared and works in total darkness. Clean dots shows one crisp dot per depth sample. Magic dust is the glowing particle look. TrueDepth reaches about 3 m and LiDAR about 5 m. Lower density runs cooler and is used automatically when the phone heats up. Mirror front camera shows the front view like a mirror; the rear camera is never mirrored. Detection pauses in the dark and runs slowly when there is light.")
         }
+    }
+}
+
+private struct NightVisionOrientationRows: View {
+    let position: CameraPosition
+    @AppStorage private var turns: Int
+    @AppStorage private var flipped: Bool
+
+    init(position: CameraPosition) {
+        self.position = position
+        _turns = AppStorage(wrappedValue: 0, NightVisionKey.extraRotation(position))
+        _flipped = AppStorage(wrappedValue: false, NightVisionKey.extraFlip(position))
+    }
+
+    private var name: String { position == .front ? "Front" : "Rear" }
+
+    var body: some View {
+        Button {
+            turns = (turns + 1) % 4
+        } label: {
+            LabeledContent("Orientation \u{2013} \(name) \u{2013} Rotate", value: "\(turns * 90)\u{00B0}")
+        }
+        .foregroundColor(.primary)
+        Toggle("Orientation \u{2013} \(name) \u{2013} Flip horizontally", isOn: $flipped)
+        Button("Orientation \u{2013} \(name) \u{2013} Reset") {
+            NightVisionSettings.resetOrientation(for: position)
+        }
+        .disabled(turns == 0 && !flipped)
     }
 }
