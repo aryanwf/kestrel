@@ -67,7 +67,7 @@ kernel void scanTextureRaster(const device packed_float3 *positions [[buffer(0)]
             float b0 = 1.0 - b1 - b2;
             if (b0 < -0.0001 || b1 < -0.0001 || b2 < -0.0001) continue;
             float depth = b0 * depths[0] + b1 * depths[1] + b2 * depths[2];
-            atomic_min_explicit(&depthMap[uint(y) * width + uint(x)], as_type<uint>(depth), memory_order_relaxed);
+            atomic_fetch_min_explicit(&depthMap[uint(y) * width + uint(x)], as_type<uint>(depth), memory_order_relaxed);
         }
     }
 }
