@@ -5,15 +5,21 @@ struct DepthOrientation: Equatable {
     let quarterTurns: Int
     let mirrored: Bool
 
-    static let portrait = DepthOrientation(quarterTurns: 1, mirrored: false)
-
     init(quarterTurns: Int, mirrored: Bool) {
         self.quarterTurns = ((quarterTurns % 4) + 4) % 4
         self.mirrored = mirrored
     }
 
-    init(rotationAngle: Double, mirrored: Bool) {
-        self.init(quarterTurns: Int((rotationAngle / 90).rounded()), mirrored: mirrored)
+    static func automatic(position: CameraPosition, mirrorFront: Bool) -> DepthOrientation {
+        DepthOrientation(quarterTurns: 1, mirrored: position == .front && mirrorFront)
+    }
+
+    static func videoFrame(position: CameraPosition) -> DepthOrientation {
+        DepthOrientation(quarterTurns: 1, mirrored: position == .front)
+    }
+
+    func adjusted(extraTurns: Int, flipped: Bool) -> DepthOrientation {
+        DepthOrientation(quarterTurns: quarterTurns + extraTurns, mirrored: mirrored != flipped)
     }
 
     var basis: SIMD4<Float> {
@@ -45,13 +51,24 @@ struct DepthOrientation: Equatable {
         let b = mapNormalised(SIMD2(rect.z, rect.w))
         return SIMD4(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))
     }
+}
 
-    static func tilt(roll: Float, pitch: Float, quarterTurns: Int) -> SIMD2<Float> {
-        switch ((quarterTurns % 4) + 4) % 4 {
-        case 0: return SIMD2(pitch, -roll)
-        case 2: return SIMD2(-pitch, roll)
-        case 3: return SIMD2(-roll, -pitch)
-        default: return SIMD2(roll, pitch)
-        }
+enum NightVisionDiagnostics {
+    private static let lock = NSLock()
+    private static var current = ""
+
+    static var line: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
+    }
+
+    static func publish(position: CameraPosition, shown: DepthOrientation, automatic: DepthOrientation,
+                        connectionAngle: Double, width: Int, height: Int) {
+        let text = "NV \(position.rawValue) rot \(shown.quarterTurns * 90) mir \(shown.mirrored ? 1 : 0) "
+            + "auto \(automatic.quarterTurns * 90) conn \(Int(connectionAngle.rounded())) depth \(width)x\(height)"
+        lock.lock()
+        current = text
+        lock.unlock()
     }
 }

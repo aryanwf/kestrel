@@ -11,6 +11,9 @@ enum NightVisionKey {
     static let nightMirrorFront = "nightMirrorFront"
     static let nightAutoSuggest = "nightAutoSuggest"
     static let failedSensors = "nightVisionFailedSensors"
+
+    static func extraRotation(_ position: CameraPosition) -> String { "nightExtraRotation_\(position.rawValue)" }
+    static func extraFlip(_ position: CameraPosition) -> String { "nightExtraFlip_\(position.rawValue)" }
 }
 
 enum NightStyle: String, CaseIterable {
@@ -87,6 +90,32 @@ enum NightVisionSettings {
 
     static var mirrorFront: Bool {
         defaults.object(forKey: NightVisionKey.nightMirrorFront) == nil ? true : defaults.bool(forKey: NightVisionKey.nightMirrorFront)
+    }
+
+    static func extraTurns(for position: CameraPosition) -> Int {
+        ((defaults.integer(forKey: NightVisionKey.extraRotation(position)) % 4) + 4) % 4
+    }
+
+    static func extraFlip(for position: CameraPosition) -> Bool {
+        defaults.bool(forKey: NightVisionKey.extraFlip(position))
+    }
+
+    static func rotateOneTurn(for position: CameraPosition) {
+        defaults.set((extraTurns(for: position) + 1) % 4, forKey: NightVisionKey.extraRotation(position))
+    }
+
+    static func resetOrientation(for position: CameraPosition) {
+        defaults.removeObject(forKey: NightVisionKey.extraRotation(position))
+        defaults.removeObject(forKey: NightVisionKey.extraFlip(position))
+    }
+
+    static func automaticOrientation(for position: CameraPosition) -> DepthOrientation {
+        DepthOrientation.automatic(position: position, mirrorFront: mirrorFront)
+    }
+
+    static func orientation(for position: CameraPosition) -> DepthOrientation {
+        automaticOrientation(for: position)
+            .adjusted(extraTurns: extraTurns(for: position), flipped: extraFlip(for: position))
     }
 
     static var style: NightStyle {
@@ -179,6 +208,7 @@ struct DepthFrame {
     let buffer: CVPixelBuffer
     let intrinsics: SIMD4<Float>
     let orientation: DepthOrientation
+    let imageOrientation: DepthOrientation
     let sensor: DepthSensor
     let time: Double
 

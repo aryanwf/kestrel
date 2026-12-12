@@ -293,7 +293,7 @@ final class DepthClusterer {
             let sensorRect = SIMD4(Float(minX) / Float(columns), Float(minY) / Float(rows),
                                    Float(maxX + 1) / Float(columns), Float(maxY + 1) / Float(rows))
             candidates.append(Candidate(area: area, depth: nearDepth, bounds: bounds,
-                                        imageRect: frame.orientation.mapNormalisedRect(sensorRect)))
+                                        imageRect: frame.imageOrientation.mapNormalisedRect(sensorRect)))
         }
         candidates.sort { $0.area > $1.area }
         if candidates.count > Self.maximumCandidates { candidates.removeLast(candidates.count - Self.maximumCandidates) }
