@@ -29,7 +29,9 @@ struct ScanControls: View {
         if let failure = scan.failure {
             note(failure, colour: HUDStyle.amber)
         } else if scan.phase == .scanning {
-            if let hint = scan.startHint {
+            if let loop = scan.loopClosed {
+                note(loop, colour: NightVisionStyle.tint)
+            } else if let hint = scan.startHint {
                 note(hint, colour: HUDStyle.fgDim)
             } else if let notice = scan.notice {
                 note(notice, colour: HUDStyle.fgDim)
@@ -41,7 +43,7 @@ struct ScanControls: View {
         } else if scan.phase == .finishing {
             HStack(spacing: 8) {
                 ProgressView().tint(.white)
-                Text(scan.textureProgress.map { "Building texture\u{2026} \(Int(($0 * 100).rounded()))%" } ?? "Building the model")
+                Text(scan.textureProgress.map { "Building texture\u{2026} \(Int(($0 * 100).rounded()))%" } ?? scan.finishingNote ?? "Building the model")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.white)
             }

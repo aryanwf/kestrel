@@ -13,6 +13,7 @@ struct ScanKeyframe {
     var depthSize: SIMD2<Float>
     var imageSize: SIMD2<Float>
     var sharpness: Float
+    var serial = -1
 
     var cameraPosition: SIMD3<Float> {
         let inverse = volumeToCamera.inverse
@@ -108,9 +109,24 @@ final class ScanKeyframeRecorder {
     private static let referenceDecay: Float = 0.985
     private static let minimumInlierFraction: Float = 0.3
     private static let jpegQuality = 0.85
+    private static let archiveInterval = 0.3
+    private static let archiveCapacity = 150
+    private static let reducedArchiveCapacity = 90
+    private static let archiveMotionMetres: Float = 0.006
+    private static let archiveMotionRadians: Float = 0.02
+    private static let loopMinimumGap = 12
+    private static let loopMinimumSpacing = 8
+    private static let loopMaximumDistance: Float = 0.12
+    private static let loopMaximumRadians: Float = 0.35
+    private static let loopMinimumInliers: Float = 0.4
+    private static let loopMaximumRms: Float = 0.003
+    private static let loopAttemptLimit = 40
 
     private struct Candidate {
         let colour: CVPixelBuffer
+        let depth: CVPixelBuffer
+        let cameraToVolume: simd_float4x4
+        let time: Double
         let volumeToCamera: simd_float4x4
         let intrinsics: SIMD4<Float>
         let basis: SIMD4<Float>
@@ -131,6 +147,25 @@ final class ScanKeyframeRecorder {
     private var keyframes: [ScanKeyframe] = []
     private var directions: [SIMD3<Float>] = []
     private var storedBytes = 0
+    private var archive: [ScanDepthFrame] = []
+    private var archiveInterval = ScanKeyframeRecorder.archiveInterval
+    private var archiveLimit = ScanKeyframeRecorder.archiveCapacity
+    private var lastArchiveTime = 0.0
+    private var lastArchivedPose = matrix_identity_float4x4
+    private var serial = 0
+    private var detectsLoops = false
+    private var loopAttempts = 0
+    private var lastLoopArchiveIndex = -1000
+    private var loopTotal = 0
+    private var lastDrift: Float = 0
+
+    var onLoopClosed: ((Float, Float) -> Void)?
+
+    var loopSummary: (count: Int, driftMetres: Float) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (loopTotal, lastDrift)
+    }
 
     var count: Int {
         lock.lock()
@@ -138,7 +173,7 @@ final class ScanKeyframeRecorder {
         return keyframes.count
     }
 
-    func begin(centre: SIMD3<Float>, capacity: Int) {
+    func begin(centre: SIMD3<Float>, capacity: Int, detectsLoops: Bool) {
         queue.sync {}
         lock.lock()
         self.centre = centre
@@ -150,6 +185,17 @@ final class ScanKeyframeRecorder {
         keyframes = []
         directions = []
         storedBytes = 0
+        archive = []
+        archiveInterval = Self.archiveInterval
+        archiveLimit = capacity < Self.normalCapacity ? Self.reducedArchiveCapacity : Self.archiveCapacity
+        lastArchiveTime = 0
+        lastArchivedPose = matrix_identity_float4x4
+        serial = 0
+        self.detectsLoops = detectsLoops
+        loopAttempts = 0
+        lastLoopArchiveIndex = -1000
+        loopTotal = 0
+        lastDrift = 0
         lock.unlock()
     }
 
@@ -162,6 +208,8 @@ final class ScanKeyframeRecorder {
                 keyframes.remove(at: weakest)
                 directions.remove(at: weakest)
             }
+            archiveLimit = min(archiveLimit, Self.reducedArchiveCapacity)
+            while archive.count > archiveLimit { thinArchive() }
             lock.unlock()
         }
     }
@@ -176,6 +224,13 @@ final class ScanKeyframeRecorder {
         return keyframes
     }
 
+    func archivedFrames() -> [ScanDepthFrame] {
+        queue.sync {}
+        lock.lock()
+        defer { lock.unlock() }
+        return archive
+    }
+
     func discard() {
         lock.lock()
         enabled = false
@@ -184,6 +239,7 @@ final class ScanKeyframeRecorder {
         lock.lock()
         keyframes = []
         directions = []
+        archive = []
         storedBytes = 0
         lock.unlock()
     }
@@ -206,7 +262,8 @@ final class ScanKeyframeRecorder {
             release()
             return
         }
-        let candidate = Candidate(colour: colour, volumeToCamera: state.worldToCam, intrinsics: input.intrinsics,
+        let candidate = Candidate(colour: colour, depth: input.depth, cameraToVolume: state.camToWorld, time: now,
+                                  volumeToCamera: state.worldToCam, intrinsics: input.intrinsics,
                                   basis: input.geometryBasis, imageBasis: input.imageBasis,
                                   depthSize: SIMD2(Float(CVPixelBufferGetWidth(input.depth)), Float(CVPixelBufferGetHeight(input.depth))),
                                   direction: offset / length)
@@ -223,6 +280,15 @@ final class ScanKeyframeRecorder {
     }
 
     private func evaluate(_ candidate: Candidate) {
+        lock.lock()
+        let frameSerial = serial
+        serial += 1
+        lock.unlock()
+        let storedKeyframe = storeKeyframe(candidate, serial: frameSerial)
+        archiveFrame(candidate, serial: frameSerial, forced: storedKeyframe)
+    }
+
+    private func storeKeyframe(_ candidate: Candidate, serial frameSerial: Int) -> Bool {
         let sharpness = Self.sharpness(of: candidate.colour)
         lock.lock()
         sharpnessReference = max(sharpnessReference * Self.referenceDecay, sharpness)
@@ -241,18 +307,19 @@ final class ScanKeyframeRecorder {
         let replaces = !isNewView && nearest.map { sharpness > keyframes[$0].sharpness * Self.replaceRatio } == true
         let hasRoom = keyframes.count < capacity
         lock.unlock()
-        guard sharpness >= reference * Self.blurRatio, (isNewView && hasRoom) || replaces else { return }
-        guard let jpeg = jpeg(of: candidate.colour) else { return }
+        guard sharpness >= reference * Self.blurRatio, (isNewView && hasRoom) || replaces else { return false }
+        guard let jpeg = jpeg(of: candidate.colour) else { return false }
 
         lock.lock()
         defer { lock.unlock() }
         let freed = replaces ? (nearest.map { keyframes[$0].jpeg.count } ?? 0) : 0
-        guard storedBytes - freed + jpeg.count <= ScanKeyframeSet.storageLimit else { return }
-        let frame = ScanKeyframe(
+        guard storedBytes - freed + jpeg.count <= ScanKeyframeSet.storageLimit else { return false }
+        var frame = ScanKeyframe(
             jpeg: jpeg, volumeToCamera: candidate.volumeToCamera, intrinsics: candidate.intrinsics, basis: candidate.basis,
             imageBasis: candidate.imageBasis, depthSize: candidate.depthSize,
             imageSize: SIMD2(Float(CVPixelBufferGetWidth(candidate.colour)), Float(CVPixelBufferGetHeight(candidate.colour))),
             sharpness: sharpness)
+        frame.serial = frameSerial
         if replaces, let nearest {
             storedBytes -= keyframes[nearest].jpeg.count
             keyframes[nearest] = frame
@@ -262,8 +329,85 @@ final class ScanKeyframeRecorder {
             directions.append(candidate.direction)
         }
         storedBytes += jpeg.count
+        return true
     }
 
+    private func archiveFrame(_ candidate: Candidate, serial frameSerial: Int, forced: Bool) {
+        lock.lock()
+        let waited = candidate.time - lastArchiveTime >= archiveInterval
+        let reference = lastArchivedPose
+        lock.unlock()
+        let relative = reference.inverse * candidate.cameraToVolume
+        let moved = simd_length(SIMD3(relative.columns.3.x, relative.columns.3.y, relative.columns.3.z)) > Self.archiveMotionMetres
+            || acos(min(1, max(-1, (relative.columns.0.x + relative.columns.1.y + relative.columns.2.z - 1) / 2))) > Self.archiveMotionRadians
+        guard forced || (waited && moved), let packed = ScanDepthCodec.compress(candidate.depth) else { return }
+        let frame = ScanDepthFrame(serial: frameSerial, cameraToVolume: candidate.cameraToVolume, intrinsics: candidate.intrinsics,
+                                   basis: candidate.basis, imageBasis: candidate.imageBasis, width: packed.width,
+                                   height: packed.height, depth: packed.data)
+        lock.lock()
+        archive.append(frame)
+        lastArchiveTime = candidate.time
+        lastArchivedPose = candidate.cameraToVolume
+        if archive.count > archiveLimit { thinArchive() }
+        let index = archive.count - 1
+        let search = detectsLoops
+        lock.unlock()
+        if search { detectLoop(at: index) }
+    }
+
+    private func thinArchive() {
+        let protected = Set(keyframes.map(\.serial))
+        var kept: [ScanDepthFrame] = []
+        for (index, frame) in archive.enumerated() where index % 2 == 0 || protected.contains(frame.serial) {
+            kept.append(frame)
+        }
+        archive = kept
+        archiveInterval *= 1.6
+        lastLoopArchiveIndex = -1000
+    }
+
+    private func detectLoop(at index: Int) {
+        lock.lock()
+        let frames = archive
+        let attempts = loopAttempts
+        lock.unlock()
+        guard index < frames.count, index >= Self.loopMinimumGap, index - lastLoopArchiveIndex >= Self.loopMinimumSpacing,
+              attempts < Self.loopAttemptLimit else { return }
+        let current = ScanPose(frames[index].cameraToVolume)
+        var best: Int?
+        var bestCost = Double.greatestFiniteMagnitude
+        for j in 0...(index - Self.loopMinimumGap) {
+            let relative = ScanPose(frames[j].cameraToVolume).inverse * current
+            let distance = simd_length(relative.translation)
+            let angle = simd_length(ScanRotation.log(relative.rotation))
+            guard distance < Double(Self.loopMaximumDistance), angle < Double(Self.loopMaximumRadians) else { continue }
+            let cost = distance + angle * 0.2
+            if cost < bestCost {
+                bestCost = cost
+                best = j
+            }
+        }
+        guard let partner = best else { return }
+        lock.lock()
+        loopAttempts += 1
+        lock.unlock()
+        let predicted = ScanPose(frames[partner].cameraToVolume).inverse * current
+        guard let source = ScanDepthCodec.cloud(frames[index]), let target = ScanDepthCodec.cloud(frames[partner]),
+              let result = ScanICP.align(source: source, target: target, initial: predicted),
+              result.inlierFraction >= Self.loopMinimumInliers, result.rms <= Self.loopMaximumRms else { return }
+        let jump = predicted.inverse * result.transform
+        let drift = Float(simd_length(jump.translation))
+        let turn = Float(simd_length(ScanRotation.log(jump.rotation))) * 180 / .pi
+        guard drift < 0.08 else { return }
+        lastLoopArchiveIndex = index
+        lock.lock()
+        loopTotal += 1
+        lastDrift = drift
+        lock.unlock()
+        ScanLog.shared.add(String(format: "loop closed frame %d to %d drift %.1fcm %.1fdeg inl %.0f%% rms %.1fmm", index, partner,
+                                  drift * 100, turn, result.inlierFraction * 100, result.rms * 1000))
+        DispatchQueue.main.async { [weak self] in self?.onLoopClosed?(drift, turn) }
+    }
     private func jpeg(of buffer: CVPixelBuffer) -> Data? {
         let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): Self.jpegQuality]
         return Imaging.context.jpegRepresentation(of: CIImage(cvPixelBuffer: buffer), colorSpace: colourSpace, options: options)
