@@ -5,6 +5,7 @@ struct ScanLibraryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var renaming: ScanRecord?
     @State private var draftName = ""
+    @StateObject private var html = ScanHTMLController()
 
     var body: some View {
         NavigationStack {
@@ -27,6 +28,7 @@ struct ScanLibraryView: View {
                         ForEach(store.records) { record in
                             NavigationLink(value: record) { row(record) }
                                 .contextMenu {
+                                    htmlMenu(record)
                                     Button("Rename", systemImage: "pencil") {
                                         draftName = record.name
                                         renaming = record
@@ -63,6 +65,24 @@ struct ScanLibraryView: View {
             }
         }
         .environment(\.colorScheme, .dark)
+        .scanHTMLPresentation(html)
+    }
+
+    @ViewBuilder
+    private func htmlMenu(_ record: ScanRecord) -> some View {
+        Menu("Export as HTML", systemImage: "globe") {
+            if record.kind == .model {
+                ForEach(ScanHTMLDetail.allCases) { detail in
+                    Button(detail.title) { html.exportModel(record, detail: detail, outcome: .share) }
+                }
+                Divider()
+                Button("Preview", systemImage: "safari") { html.exportModel(record, detail: .standard, outcome: .preview) }
+            } else {
+                Button("Share animated viewer") { html.exportClip(record, outcome: .share) }
+                Divider()
+                Button("Preview", systemImage: "safari") { html.exportClip(record, outcome: .preview) }
+            }
+        }
     }
 
     private func row(_ record: ScanRecord) -> some View {
