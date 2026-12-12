@@ -4,6 +4,7 @@ import UIKit
 import simd
 
 enum ScanShading: String, CaseIterable, Identifiable {
+    case textured
     case colour
     case clay
     case wireframe
@@ -13,6 +14,7 @@ enum ScanShading: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .textured: return "Textured"
         case .colour: return "Colour"
         case .clay: return "Clay"
         case .wireframe: return "Wireframe"
@@ -27,7 +29,64 @@ final class ScanSceneBundle {
     let centre: SCNVector3
     private let nodes: [ScanShading: SCNNode]
 
-    init(mesh: ScanMesh) {
+    var hasTexture: Bool { nodes[.textured] != nil }
+
+    var shadings: [ScanShading] { ScanShading.allCases.filter { nodes[$0] != nil } }
+
+    private static func texturedNode(_ model: ScanTexturedModel) -> SCNNode? {
+        guard let image = UIImage(data: model.jpeg) else { return nil }
+        let mesh = model.mesh
+        let count = mesh.vertexCount
+        var positionData = Data(count: count * 12)
+        var normalData = Data(count: count * 12)
+        var uvData = Data(count: count * 8)
+        positionData.withUnsafeMutableBytes { raw in
+            let floats = raw.bindMemory(to: Float.self)
+            for i in 0..<count {
+                floats[i * 3] = mesh.positions[i].x
+                floats[i * 3 + 1] = mesh.positions[i].y
+                floats[i * 3 + 2] = mesh.positions[i].z
+            }
+        }
+        normalData.withUnsafeMutableBytes { raw in
+            let floats = raw.bindMemory(to: Float.self)
+            for i in 0..<count {
+                floats[i * 3] = mesh.normals[i].x
+                floats[i * 3 + 1] = mesh.normals[i].y
+                floats[i * 3 + 2] = mesh.normals[i].z
+            }
+        }
+        uvData.withUnsafeMutableBytes { raw in
+            let floats = raw.bindMemory(to: Float.self)
+            for i in 0..<count {
+                floats[i * 2] = mesh.uvs[i].x
+                floats[i * 2 + 1] = mesh.uvs[i].y
+            }
+        }
+        let sources = [
+            SCNGeometrySource(data: positionData, semantic: .vertex, vectorCount: count, usesFloatComponents: true,
+                              componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12),
+            SCNGeometrySource(data: normalData, semantic: .normal, vectorCount: count, usesFloatComponents: true,
+                              componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12),
+            SCNGeometrySource(data: uvData, semantic: .texcoord, vectorCount: count, usesFloatComponents: true,
+                              componentsPerVector: 2, bytesPerComponent: 4, dataOffset: 0, dataStride: 8)
+        ]
+        let element = SCNGeometryElement(data: mesh.indices.withUnsafeBytes { Data($0) }, primitiveType: .triangles,
+                                         primitiveCount: mesh.triangleCount, bytesPerIndex: 4)
+        let geometry = SCNGeometry(sources: sources, elements: [element])
+        let material = SCNMaterial()
+        material.isDoubleSided = true
+        material.lightingModel = .constant
+        material.diffuse.contents = image
+        material.diffuse.minificationFilter = .linear
+        material.diffuse.magnificationFilter = .linear
+        material.diffuse.mipFilter = .linear
+        material.diffuse.maxAnisotropy = 8
+        geometry.materials = [material]
+        return SCNNode(geometry: geometry)
+    }
+
+    init(mesh: ScanMesh, texture: ScanTexturedModel? = nil) {
         let count = mesh.vertexCount
         var positionData = Data(count: count * 12)
         var normalData = Data(count: count * 12)
@@ -100,7 +159,9 @@ final class ScanSceneBundle {
         let clayNode = SCNNode(geometry: clayGeometry)
         let wireNode = SCNNode(geometry: wireGeometry)
         let dotNode = SCNNode(geometry: dotGeometry)
-        nodes = [.colour: colourNode, .clay: clayNode, .wireframe: wireNode, .dots: dotNode]
+        var shadingNodes: [ScanShading: SCNNode] = [.colour: colourNode, .clay: clayNode, .wireframe: wireNode, .dots: dotNode]
+        if let texture, let texturedNode = Self.texturedNode(texture) { shadingNodes[.textured] = texturedNode }
+        nodes = shadingNodes
         let box = mesh.bounds
         let middle = (box.low + box.high) / 2
         let extent = max(simd_length(box.high - box.low), 0.05)
@@ -140,7 +201,7 @@ final class ScanSceneBundle {
         fill.eulerAngles = SCNVector3(0.3, -0.9, 0)
         camera.addChildNode(fill)
 
-        apply(.colour)
+        apply(nodes[.textured] != nil ? .textured : .colour)
     }
 
     func apply(_ shading: ScanShading) {

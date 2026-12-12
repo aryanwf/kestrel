@@ -81,6 +81,9 @@ struct ScanViewerView: View {
     @ObservedObject private var store = ScanStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var mesh: ScanMesh?
+    @State private var textured: ScanTexturedModel?
+    @State private var texturing = false
+    @State private var textureProgress = 0.0
     @State private var bundle: ScanSceneBundle?
     @State private var shading = ScanShading.colour
     @State private var exporting = false
@@ -117,9 +120,17 @@ struct ScanViewerView: View {
         .environment(\.colorScheme, .dark)
         .toolbar(.hidden, for: .navigationBar)
         .task {
-            let loaded = await Task.detached(priority: .userInitiated) { ScanStore.shared.mesh(for: record) }.value
-            mesh = loaded
-            if let loaded { bundle = ScanSceneBundle(mesh: loaded) } else { failed = true }
+            let loaded = await Task.detached(priority: .userInitiated) { () -> (ScanMesh, ScanTexturedModel?)? in
+                guard let mesh = ScanStore.shared.mesh(for: record) else { return nil }
+                return (mesh, ScanStore.shared.texturedModel(for: record))
+            }.value
+            guard let loaded else {
+                failed = true
+                return
+            }
+            mesh = loaded.0
+            textured = loaded.1
+            show(ScanSceneBundle(mesh: loaded.0, texture: loaded.1))
         }
         .sheet(item: $shared) { ScanShareSheet(urls: $0.urls) }
         .scanHTMLPresentation(html)
@@ -182,7 +193,7 @@ struct ScanViewerView: View {
     private var bottomBar: some View {
         VStack(spacing: 12) {
             HStack(spacing: 6) {
-                ForEach(ScanShading.allCases) { option in
+                ForEach(bundle?.shadings ?? [.colour]) { option in
                     Button { shading = option } label: {
                         Text(option.title)
                             .font(.system(size: 13, weight: .medium))
@@ -195,6 +206,9 @@ struct ScanViewerView: View {
             }
             HStack(spacing: 10) {
                 actionButton("arkit", "View in AR") { prepare(.usdz) { arFile = ARFile(url: $0[0]) } }
+                if store.hasKeyframes(current) {
+                    actionButton("photo", "Re-texture") { retexture() }
+                }
                 Menu {
                     ForEach(ScanExportFormat.allCases) { format in
                         Button(format.title) { prepare(format) { shared = ExportedFiles(urls: $0) } }
@@ -215,9 +229,13 @@ struct ScanViewerView: View {
                         .background(Capsule().fill(.ultraThinMaterial))
                 }
             }
-            .opacity(exporting || html.busy ? 0.4 : 1)
-            .disabled(exporting || html.busy || mesh == nil)
-            if exporting {
+            .opacity(exporting || texturing || html.busy ? 0.4 : 1)
+            .disabled(exporting || texturing || html.busy || mesh == nil)
+            if texturing {
+                Text("Building texture\u{2026} \(Int((textureProgress * 100).rounded()))%")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(HUDStyle.fgDim)
+            } else if exporting {
                 Text("Preparing the file")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(HUDStyle.fgDim)
@@ -248,15 +266,48 @@ struct ScanViewerView: View {
     }
 
     private func prepare(_ format: ScanExportFormat, then finish: @escaping ([URL]) -> Void) {
-        guard let mesh, !exporting else { return }
+        guard let mesh, !exporting, !texturing else { return }
         exporting = true
         let name = current.name
+        let texture = textured
         Task {
             let urls = try? await Task.detached(priority: .userInitiated) {
-                try ScanExporter.export(mesh, name: name, format: format)
+                try ScanExporter.export(mesh, textured: texture, name: name, format: format)
             }.value
             exporting = false
             if let urls, !urls.isEmpty { finish(urls) } else { exportFailed = true }
+        }
+    }
+
+    private func show(_ loaded: ScanSceneBundle) {
+        bundle = loaded
+        shading = loaded.hasTexture ? .textured : .colour
+    }
+
+    private func retexture() {
+        guard let mesh, !exporting, !texturing else { return }
+        texturing = true
+        textureProgress = 0
+        let record = current
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> ScanTexturedModel? in
+                guard let set = ScanStore.shared.keyframes(for: record) else { return nil }
+                return ScanTexturing.build(mesh: mesh, set: set) { value in
+                    DispatchQueue.main.async { textureProgress = value }
+                }
+            }.value
+            texturing = false
+            guard let result else {
+                exportFailed = true
+                return
+            }
+            textured = result
+            ScanStore.shared.replaceTexture(result, for: record)
+            let rebuilt = ScanSceneBundle(mesh: mesh, texture: result)
+            if let thumbnail = rebuilt.snapshot(size: CGSize(width: 512, height: 512)) {
+                ScanStore.shared.saveThumbnail(thumbnail, for: record.id)
+            }
+            show(rebuilt)
         }
     }
 }

@@ -115,6 +115,7 @@ final class ScanFusion {
 
     let device: MTLDevice
     var onFrame: ((ScanPoseState, Bool) -> Void)?
+    var onInput: ((ScanPoseState, ScanInput, Bool) -> Void)?
 
     private let queue: MTLCommandQueue
     private let bilateral: MTLComputePipelineState
@@ -528,6 +529,7 @@ final class ScanFusion {
         commands.addCompletedHandler { [weak self] _ in
             _ = (colourHold, inputHold.depth)
             let state = buffer.contents().load(as: ScanPoseState.self)
+            self?.onInput?(state, inputHold, integrating)
             self?.onFrame?(state, integrating)
             self?.pending.leave()
         }

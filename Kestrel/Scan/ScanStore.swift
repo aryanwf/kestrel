@@ -17,10 +17,15 @@ struct ScanRecord: Codable, Identifiable, Hashable {
     var dimensions: [Float]
     var duration: Double
     var frameCount: Int
+    var textured: Bool?
+    var keyframeCount: Int?
 }
 
 final class ScanStore: ObservableObject {
     static let shared = ScanStore()
+    private static let texturedMeshFile = "textured.bin"
+    private static let textureFile = "texture.jpg"
+    private static let keyframeFile = "keyframes.bin"
 
     @Published private(set) var records: [ScanRecord] = []
 
@@ -61,7 +66,8 @@ final class ScanStore: ObservableObject {
         return (kind == .model ? "Scan " : "3D clip ") + formatter.string(from: date)
     }
 
-    func saveModel(_ mesh: ScanMesh, thumbnail: UIImage?, sensor: DepthSensor) throws -> ScanRecord {
+    func saveModel(_ mesh: ScanMesh, texture: ScanTexturedModel?, keyframes: ScanKeyframeSet?, thumbnail: UIImage?,
+                   sensor: DepthSensor) throws -> ScanRecord {
         let id = UUID()
         let date = Date()
         let directory = folder(for: id)
@@ -71,14 +77,64 @@ final class ScanStore: ObservableObject {
         if let jpeg = thumbnail?.jpegData(compressionQuality: 0.8) {
             try jpeg.write(to: directory.appendingPathComponent("thumb.jpg"))
         }
+        var bytes = data.count
+        if let texture { bytes += try writeTexture(texture, in: directory) }
+        if let keyframes {
+            let encoded = keyframes.encoded()
+            try encoded.write(to: directory.appendingPathComponent(Self.keyframeFile))
+            bytes += encoded.count
+        }
         let size = mesh.dimensions
-        let record = ScanRecord(id: id, name: defaultName(kind: .model, date: date), date: date, kind: .model,
-                                sensor: sensor.title, bytes: data.count, vertexCount: mesh.vertexCount,
+        var record = ScanRecord(id: id, name: defaultName(kind: .model, date: date), date: date, kind: .model,
+                                sensor: sensor.title, bytes: bytes, vertexCount: mesh.vertexCount,
                                 triangleCount: mesh.triangleCount, dimensions: [size.x, size.y, size.z],
                                 duration: 0, frameCount: 0)
+        record.textured = texture != nil
+        record.keyframeCount = keyframes?.keyframes.count
         try write(record)
         DispatchQueue.main.async { self.records.insert(record, at: 0) }
         return record
+    }
+
+    private func writeTexture(_ texture: ScanTexturedModel, in directory: URL) throws -> Int {
+        let encoded = texture.mesh.encoded()
+        try encoded.write(to: directory.appendingPathComponent(Self.texturedMeshFile))
+        try texture.jpeg.write(to: directory.appendingPathComponent(Self.textureFile))
+        return encoded.count + texture.jpeg.count
+    }
+
+    func replaceTexture(_ texture: ScanTexturedModel, for record: ScanRecord) {
+        let directory = folder(for: record.id)
+        guard (try? writeTexture(texture, in: directory)) != nil else { return }
+        let total = folderBytes(directory)
+        DispatchQueue.main.async {
+            guard let index = self.records.firstIndex(where: { $0.id == record.id }) else { return }
+            self.records[index].textured = true
+            self.records[index].bytes = total
+            try? self.write(self.records[index])
+        }
+    }
+
+    private func folderBytes(_ directory: URL) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
+    func texturedModel(for record: ScanRecord) -> ScanTexturedModel? {
+        let directory = folder(for: record.id)
+        guard let meshData = try? Data(contentsOf: directory.appendingPathComponent(Self.texturedMeshFile)),
+              let mesh = ScanMesh(data: meshData), mesh.uvs.count == mesh.vertexCount,
+              let jpeg = try? Data(contentsOf: directory.appendingPathComponent(Self.textureFile)) else { return nil }
+        return ScanTexturedModel(mesh: mesh, jpeg: jpeg)
+    }
+
+    func keyframes(for record: ScanRecord) -> ScanKeyframeSet? {
+        guard let data = try? Data(contentsOf: folder(for: record.id).appendingPathComponent(Self.keyframeFile)) else { return nil }
+        return ScanKeyframeSet(data: data)
+    }
+
+    func hasKeyframes(_ record: ScanRecord) -> Bool {
+        FileManager.default.fileExists(atPath: folder(for: record.id).appendingPathComponent(Self.keyframeFile).path)
     }
 
     func addClip(_ record: ScanRecord) {

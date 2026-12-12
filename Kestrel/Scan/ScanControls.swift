@@ -41,7 +41,7 @@ struct ScanControls: View {
         } else if scan.phase == .finishing {
             HStack(spacing: 8) {
                 ProgressView().tint(.white)
-                Text("Building the model")
+                Text(scan.textureProgress.map { "Building texture\u{2026} \(Int(($0 * 100).rounded()))%" } ?? "Building the model")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.white)
             }

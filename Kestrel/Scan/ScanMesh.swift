@@ -6,6 +6,7 @@ struct ScanMesh {
     var normals: [SIMD3<Float>]
     var colours: [SIMD4<UInt8>]
     var indices: [UInt32]
+    var uvs: [SIMD2<Float>] = []
 
     var vertexCount: Int { positions.count }
     var triangleCount: Int { indices.count / 3 }
@@ -31,7 +32,7 @@ extension ScanMesh {
 
     func encoded() -> Data {
         var data = Data()
-        var header: [UInt32] = [Self.magic, 1, UInt32(vertexCount), UInt32(indices.count)]
+        var header: [UInt32] = [Self.magic, uvs.isEmpty ? 1 : 2, UInt32(vertexCount), UInt32(indices.count)]
         data.append(Data(bytes: &header, count: 16))
         var floats = [Float](repeating: 0, count: vertexCount * 6)
         for i in 0..<vertexCount {
@@ -52,6 +53,14 @@ extension ScanMesh {
         }
         data.append(contentsOf: bytes)
         indices.withUnsafeBytes { data.append(contentsOf: $0) }
+        if !uvs.isEmpty {
+            var coordinates = [Float](repeating: 0, count: vertexCount * 2)
+            for i in 0..<vertexCount {
+                coordinates[i * 2] = uvs[i].x
+                coordinates[i * 2 + 1] = uvs[i].y
+            }
+            coordinates.withUnsafeBytes { data.append(contentsOf: $0) }
+        }
         return data
     }
 
@@ -63,7 +72,8 @@ extension ScanMesh {
         let vertexCount = Int(header[2])
         let indexCount = Int(header[3])
         let floatBytes = vertexCount * 6 * 4
-        guard data.count >= 16 + floatBytes + vertexCount * 4 + indexCount * 4 else { return nil }
+        let hasUVs = header[1] == 2
+        guard data.count >= 16 + floatBytes + vertexCount * 4 + indexCount * 4 + (hasUVs ? vertexCount * 8 : 0) else { return nil }
         var floats = [Float](repeating: 0, count: vertexCount * 6)
         floats.withUnsafeMutableBytes { data.copyBytes(to: $0, from: 16..<(16 + floatBytes)) }
         var bytes = [UInt8](repeating: 0, count: vertexCount * 4)
@@ -78,7 +88,18 @@ extension ScanMesh {
         }
         colours = (0..<vertexCount).map { SIMD4(bytes[$0 * 4], bytes[$0 * 4 + 1], bytes[$0 * 4 + 2], bytes[$0 * 4 + 3]) }
         self.indices = indices
+        if hasUVs {
+            var coordinates = [Float](repeating: 0, count: vertexCount * 2)
+            let uvStart = indexStart + indexCount * 4
+            coordinates.withUnsafeMutableBytes { data.copyBytes(to: $0, from: uvStart..<(uvStart + vertexCount * 8)) }
+            uvs = (0..<vertexCount).map { SIMD2(coordinates[$0 * 2], coordinates[$0 * 2 + 1]) }
+        }
     }
+}
+
+struct ScanProcessedMesh {
+    let mesh: ScanMesh
+    let volumeToModel: simd_float4x4
 }
 
 enum ScanMeshProcessor {
@@ -87,7 +108,7 @@ enum ScanMeshProcessor {
     private static let shrinkFactor: Float = 0.5
     private static let inflateFactor: Float = -0.53
 
-    static func process(_ raw: ScanRawMesh, gravityDown: SIMD3<Float>?, voxelSize: Float, headSpace: Bool = false) -> ScanMesh? {
+    static func process(_ raw: ScanRawMesh, gravityDown: SIMD3<Float>?, voxelSize: Float, headSpace: Bool = false) -> ScanProcessedMesh? {
         let count = raw.positions.count / 3
         guard count > 0, raw.indices.count >= 3 else { return nil }
         var mesh = ScanMesh(
@@ -107,12 +128,8 @@ enum ScanMeshProcessor {
         }
         guard mesh.triangleCount > 0 else { return nil }
         recomputeNormals(&mesh)
-        if headSpace {
-            centreOnFloor(&mesh)
-        } else {
-            orient(&mesh, gravityDown: gravityDown)
-        }
-        return mesh
+        let transform = headSpace ? centreOnFloor(&mesh) : orient(&mesh, gravityDown: gravityDown)
+        return ScanProcessedMesh(mesh: mesh, volumeToModel: transform)
     }
 
     private static func largestComponent(_ mesh: ScanMesh) -> ScanMesh {
@@ -314,7 +331,7 @@ enum ScanMeshProcessor {
         mesh.normals = normals
     }
 
-    private static func orient(_ mesh: inout ScanMesh, gravityDown: SIMD3<Float>?) {
+    private static func orient(_ mesh: inout ScanMesh, gravityDown: SIMD3<Float>?) -> simd_float4x4 {
         let down = gravityDown.map { simd_normalize($0) } ?? SIMD3<Float>(0, 1, 0)
         let align = simd_quatf(from: down, to: SIMD3(0, 1, 0))
         func transform(_ v: SIMD3<Float>) -> SIMD3<Float> {
@@ -325,12 +342,14 @@ enum ScanMeshProcessor {
             mesh.positions[i] = transform(mesh.positions[i])
             mesh.normals[i] = transform(mesh.normals[i])
         }
-        centreOnFloor(&mesh)
+        let flip = simd_float4x4(diagonal: SIMD4(1, -1, -1, 1))
+        return centreOnFloor(&mesh) * flip * simd_matrix4x4(align)
     }
 
-    private static func centreOnFloor(_ mesh: inout ScanMesh) {
+    private static func centreOnFloor(_ mesh: inout ScanMesh) -> simd_float4x4 {
         let box = mesh.bounds
         let shift = SIMD3((box.low.x + box.high.x) / 2, box.low.y, (box.low.z + box.high.z) / 2)
         for i in 0..<mesh.vertexCount { mesh.positions[i] -= shift }
+        return simd_float4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(-shift.x, -shift.y, -shift.z, 1)))
     }
 }

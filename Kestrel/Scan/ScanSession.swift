@@ -123,6 +123,7 @@ final class ScanSession: ObservableObject {
     @Published private(set) var failure: String?
     @Published private(set) var reducedDetail = false
     @Published private(set) var logCount = 0
+    @Published private(set) var textureProgress: Double?
     @Published var preset: ScanPreset = .face
     @Published var mode: ScanMode = .head
     @Published var finished: ScanRecord?
@@ -137,6 +138,7 @@ final class ScanSession: ObservableObject {
     private let engine: NightVisionEngine?
     private let fusion: ScanFusion?
     private let motion = ScanMotion()
+    private let keyframes = ScanKeyframeRecorder()
     private lazy var faceSession = FaceTrackingSession()
     private var preview: ScanPreview?
     private var position = CameraPosition.front
@@ -163,6 +165,9 @@ final class ScanSession: ObservableObject {
         fusion = engine.flatMap { ScanFusion(device: $0.device) }
         fusion?.onFrame = { [weak self] state, integrated in
             DispatchQueue.main.async { self?.receive(state, integrated: integrated) }
+        }
+        fusion?.onInput = { [weak self] state, input, integrated in
+            self?.keyframes.consider(state, input, integrated: integrated)
         }
     }
 
@@ -227,6 +232,7 @@ final class ScanSession: ObservableObject {
         ScanLog.shared.reset(header: "scan start \(chosen.logName) \(preset.rawValue) \(Int(preset.size * 100))cm "
             + "\(setup.resolution)^3 thermal \(thermal.rawValue)")
         gravityDown = nil
+        keyframes.begin(centre: fusion.volumeCentre, capacity: reduced ? ScanKeyframeRecorder.reducedCapacity : ScanKeyframeRecorder.normalCapacity)
         segments = [Bool](repeating: false, count: Self.segmentCount)
         coverageModel = HeadCoverage()
         bins = coverageModel.filled
@@ -347,7 +353,10 @@ final class ScanSession: ObservableObject {
             stop()
         } else if state == .serious, !reducedDetail {
             reducedDetail = fusion?.halveResolution() ?? false
-            if reducedDetail { notice = "Reduced detail to keep the phone cool" }
+            if reducedDetail {
+                notice = "Reduced detail to keep the phone cool"
+                keyframes.limit(to: ScanKeyframeRecorder.reducedCapacity)
+            }
         }
     }
 
@@ -525,6 +534,7 @@ final class ScanSession: ObservableObject {
     func cancel() {
         guard phase != .idle else { return }
         ScanLog.shared.add("scan cancelled")
+        keyframes.discard()
         teardown()
         fusion?.release()
         phase = .idle
@@ -541,16 +551,33 @@ final class ScanSession: ObservableObject {
         let frames = encodedFrames
         let sensor = DepthSensor(position: position)
         let headSpace = activeMode == .head
+        let capturedKeyframes = keyframes.finish()
+        ScanLog.shared.add("keyframes \(capturedKeyframes.count)")
+        textureProgress = nil
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             guard frames >= 8, let raw = fusion.extractMesh(),
-                  let mesh = ScanMeshProcessor.process(raw, gravityDown: gravity, voxelSize: voxel, headSpace: headSpace) else {
+                  let processed = ScanMeshProcessor.process(raw, gravityDown: gravity, voxelSize: voxel, headSpace: headSpace) else {
                 DispatchQueue.main.async { self?.finish(record: nil, message: "Not enough surface captured. Try again and move more slowly") }
                 return
             }
+            let mesh = processed.mesh
+            var texture: ScanTexturedModel?
+            var keyframeSet: ScanKeyframeSet?
+            if capturedKeyframes.count >= ScanTexturing.minimumKeyframes {
+                let set = ScanKeyframeSet(keyframes: capturedKeyframes, volumeToModel: processed.volumeToModel)
+                keyframeSet = set
+                DispatchQueue.main.async { self?.textureProgress = 0 }
+                texture = ScanTexturing.build(mesh: mesh, set: set) { value in
+                    DispatchQueue.main.async { self?.textureProgress = value }
+                }
+            }
+            let builtTexture = texture
+            let storedKeyframes = keyframeSet
             DispatchQueue.main.async {
-                let thumbnail = ScanSceneBundle(mesh: mesh).snapshot(size: CGSize(width: 512, height: 512))
+                let thumbnail = ScanSceneBundle(mesh: mesh, texture: builtTexture).snapshot(size: CGSize(width: 512, height: 512))
                 DispatchQueue.global(qos: .userInteractive).async {
-                    let record = try? ScanStore.shared.saveModel(mesh, thumbnail: thumbnail, sensor: sensor)
+                    let record = try? ScanStore.shared.saveModel(mesh, texture: builtTexture, keyframes: storedKeyframes,
+                                                                 thumbnail: thumbnail, sensor: sensor)
                     DispatchQueue.main.async { self?.finish(record: record, message: "The scan could not be saved") }
                 }
             }
@@ -560,6 +587,7 @@ final class ScanSession: ObservableObject {
     private func finish(record: ScanRecord?, message: String) {
         fusion?.release()
         phase = .idle
+        textureProgress = nil
         onActiveChange?(false)
         ScanLog.shared.add(record == nil ? "scan failed: \(message)" : "scan saved")
         logCount = ScanLog.shared.count
