@@ -80,6 +80,9 @@ final class AppModel: ObservableObject {
             self?.serviceSceneRequest(buffer)
             pipeline.process(buffer, captureTime: self?.camera.lastCaptureTime ?? 0)
         }
+        nightVision.scan.onActiveChange = { [pipeline] active in
+            pipeline.setScanActive(active)
+        }
         camera.onDepth = { [nightVision] frame in
             nightVision.engine?.ingest(frame)
         }

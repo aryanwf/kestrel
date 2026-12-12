@@ -65,6 +65,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private var currentNight = false
     private let depthOutput = AVCaptureDepthDataOutput()
     private var synchronizer: AVCaptureDataOutputSynchronizer?
+    private var synchronizedVideo: CVPixelBuffer?
 
     private var requestedFPS = PerfProfile.current.cameraFPS
 
@@ -346,7 +347,8 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 let videoArea = Int(videoDims.width) * Int(videoDims.height)
                 let half = subtype == kCVPixelFormatType_DepthFloat16 ? 1 : 0
                 let fullHD = prefersFullHD && videoDims.width == 1920 && videoDims.height == 1080
-                let score = (fullHD ? 100_000_000_000_000 : 0) + depthArea * 20_000_000 + videoArea * 2 + half
+                let aligned = abs(Double(videoDims.width) / Double(videoDims.height) - Double(depthDims.width) / Double(depthDims.height)) < 0.02
+                let score = (fullHD ? 100_000_000_000_000 : 0) + depthArea * 20_000_000 + (aligned ? 100_000_000 : 0) + videoArea * 2 + half
                 if best == nil || score > best!.score { best = (video, depth, score) }
             }
         }
@@ -564,9 +566,11 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     func dataOutputSynchronizer(_ synchronizer: AVCaptureDataOutputSynchronizer,
                                 didOutput collection: AVCaptureSynchronizedDataCollection) {
+        synchronizedVideo = nil
         if let video = collection.synchronizedData(for: output) as? AVCaptureSynchronizedSampleBufferData,
            !video.sampleBufferWasDropped,
            let buffer = CMSampleBufferGetImageBuffer(video.sampleBuffer) {
+            synchronizedVideo = buffer
             deliver(buffer, sampleBuffer: video.sampleBuffer)
         }
         if let depth = collection.synchronizedData(for: depthOutput) as? AVCaptureSynchronizedDepthData,
@@ -620,7 +624,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                                        width: Int(width), height: Int(height))
         onDepth?(DepthFrame(buffer: map, intrinsics: intrinsics, orientation: shown,
                             imageOrientation: .videoFrame(position: position),
-                            sensor: DepthSensor(position: position), time: time))
+                            sensor: DepthSensor(position: position), time: time, colour: synchronizedVideo))
     }
 
     private func alignVideoRotation() -> Double {

@@ -51,6 +51,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
     private static let fieldOfView: Float = 66 * .pi / 180
 
     var onProjected: (([ProjectedCluster]) -> Void)?
+    var scan: ScanSession?
 
     private let engine: NightVisionEngine
     private weak var view: MTKView?
@@ -269,6 +270,9 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
         let grid = effectiveDensity.grid
         let particleCount = min(grid.width * grid.height, Self.maxParticles)
 
+        scan?.encodeFrame(into: commands)
+        let scanning = scan?.isScanning ?? false
+
         if activeStyle == .dust {
             simulate(commands, snapshot: usable, sensor: sensor, grid: grid, count: particleCount, dt: dt)
         }
@@ -277,12 +281,14 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             switch activeStyle {
             case .clean:
                 if let usable {
-                    drawDots(encoder, snapshot: usable, size: size, focal: focal, stops: stops, scale: scale, now: now)
+                    drawDots(encoder, snapshot: usable, size: size, focal: focal, stops: stops, scale: scale, now: now,
+                             brightness: scanning ? 0.3 : 1)
                 }
             case .dust:
                 drawDust(encoder, sensor: sensor, grid: grid, count: particleCount, size: size, focal: focal,
                          stops: stops, scale: scale)
             }
+            scan?.drawPreview(encoder, size: size, focal: focal, scale: scale, yaw: yaw, pitch: pitch)
             encoder.endEncoding()
         }
         commands.present(drawable)
@@ -332,7 +338,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
     }
 
     private func drawDots(_ encoder: MTLRenderCommandEncoder, snapshot: DepthSnapshot, size: CGSize, focal: Float,
-                          stops: [SIMD4<Float>], scale: Float, now: Double) {
+                          stops: [SIMD4<Float>], scale: Float, now: Double, brightness: Float) {
         let stride = effectiveDensity.dotStride
         let columns = (DepthFilter.width + stride - 1) / stride
         let rows = (DepthFilter.height + stride - 1) / stride
@@ -348,7 +354,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
                          snapshot.sensor.minRangeMetres, snapshot.sensor.maxRangeMetres),
             view: SIMD4(Float(size.width), Float(size.height), focal, scale),
             trig: SIMD4(cos(yaw), sin(yaw), cos(pitch), sin(pitch)),
-            pivot: SIMD4(Self.pivotMetres, 0, 0, 0),
+            pivot: SIMD4(Self.pivotMetres, brightness, 0, 0),
             palette0: stops[0], palette1: stops[1], palette2: stops[2], palette3: stops[3])
         encoder.setRenderPipelineState(dotPipeline)
         encoder.setDepthStencilState(dotDepthState)

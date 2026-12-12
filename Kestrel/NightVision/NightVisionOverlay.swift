@@ -6,8 +6,16 @@ enum NightVisionStyle {
 
 struct NightVisionOverlay: View {
     @ObservedObject var night: NightVisionModel
+    @ObservedObject private var scan: ScanSession
     let tracks: [Track]
     let frameSize: CGSize
+
+    init(night: NightVisionModel, tracks: [Track], frameSize: CGSize) {
+        self.night = night
+        self.tracks = tracks
+        self.frameSize = frameSize
+        _scan = ObservedObject(wrappedValue: night.scan)
+    }
 
     private static let labelLight: Float = 0.15
     private static let labelConfidence: Float = 0.6
@@ -15,13 +23,13 @@ struct NightVisionOverlay: View {
     private static let maximumChips = 3
     private static let chipHeight: CGFloat = 24
     private static let topBarClearance: CGFloat = 125
-    private static let statusClearance: CGFloat = 110
+    private static let statusClearance: CGFloat = 200
 
     var body: some View {
         ZStack {
             GeometryReader { geo in
                 ZStack {
-                    if night.isActive {
+                    if night.isActive, scan.phase == .idle {
                         ForEach(chips(in: geo.size, insets: geo.safeAreaInsets)) { chip in
                             chipView(chip)
                         }
@@ -32,10 +40,20 @@ struct NightVisionOverlay: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            VStack(spacing: 8) {
+            if scan.phase == .scanning {
+                ScanRing(scan: scan)
+                    .ignoresSafeArea()
+            }
+
+            VStack(spacing: 12) {
                 Spacer(minLength: 0)
                 if night.suggesting { suggestion }
-                if night.isActive { status }
+                if night.isActive, scan.isSupported {
+                    ScanControls(scan: scan, position: night.source.position)
+                }
+                if night.isActive {
+                    if scan.phase == .scanning { ScanStatusPill(scan: scan) } else { status }
+                }
             }
             .padding(.bottom, 30)
         }

@@ -24,6 +24,7 @@ Open Settings (gear, top right):
 - Performance profiles: FAST, BALANCED, MAX
 - Screen recording
 - Front camera with TrueDepth night vision
+- 3D scans of faces and objects with TrueDepth or LiDAR, saved to a Scans library
 
 ## Models and licences
 

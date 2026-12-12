@@ -55,6 +55,7 @@ final class VisionPipeline {
     private var nightActive = false
     private var nightLit = true
     private var arActive = false
+    private var scanActive = false
     private var pending = 0
     private var profile = Settings.perfProfile
     private var adaptive = AdaptiveRate(fps: Settings.perfProfile.cameraFPS)
@@ -155,6 +156,12 @@ final class VisionPipeline {
         lock.unlock()
     }
 
+    func setScanActive(_ active: Bool) {
+        lock.lock()
+        scanActive = active
+        lock.unlock()
+    }
+
     func setSceneLight(_ value: Float) {
         lock.lock()
         if value > Self.nightLitThreshold {
@@ -207,7 +214,7 @@ final class VisionPipeline {
         var runDetector = false
         if detCredit >= 1 {
             detCredit -= 1
-            runDetector = !nightPaused
+            runDetector = !nightPaused && !scanActive
         }
         lock.unlock()
 
