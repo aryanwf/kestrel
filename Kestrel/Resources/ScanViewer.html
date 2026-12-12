@@ -167,9 +167,9 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 
     </div>
     <div class="glass modes" id="modes">
       <button data-mode="textured" hidden>Textured</button>
-      <button data-mode="colour" class="active">Colour</button>
+      <button data-mode="colour">Colour</button>
       <button data-mode="clay">Clay</button>
-      <button data-mode="wireframe">Wireframe</button>
+      <button data-mode="wireframe" class="active">Wireframe</button>
       <button data-mode="dots">Dots</button>
     </div>
   </footer>
@@ -353,7 +353,7 @@ const scan = {
 };
 
 const state = {
-  mode: meta.texture ? "textured" : "colour",
+  mode: "wireframe",
   lightAngle: 35,
   dotScale: 1,
   playing: true,
@@ -1369,8 +1369,8 @@ function bindControls() {
   }
   if (meta.texture) {
     elements.modes.querySelector('[data-mode="textured"]').hidden = false;
-    setMode(state.mode);
   }
+  setMode(state.mode);
   updateSliderLabel();
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener("resize", resizeCanvas);
