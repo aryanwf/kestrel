@@ -11,6 +11,7 @@ struct TopBar: View {
     @AppStorage(NightVisionKey.cameraPosition) private var cameraPosition = CameraPosition.back.rawValue
     @AppStorage(NightVisionKey.nightVision) private var nightVision = false
     @AppStorage(NightVisionKey.failedSensors) private var failedSensors = ""
+    @AppStorage(ARKey.enabled) private var arMode = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -78,7 +79,10 @@ struct TopBar: View {
                 }
 
                 if NightVisionSupport.isAvailable(at: CameraPosition(rawValue: cameraPosition) ?? .back, failures: failedSensors) {
-                    Button(action: { nightVision.toggle() }) {
+                    Button(action: {
+                        if !nightVision { arMode = false }
+                        nightVision.toggle()
+                    }) {
                         Image(systemName: nightVision ? "moon.stars.fill" : "moon.stars")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(nightVision ? NightVisionStyle.tint : HUDStyle.fg)
@@ -86,6 +90,18 @@ struct TopBar: View {
                             .background(Circle().fill(.ultraThinMaterial))
                     }
                     .accessibilityLabel(nightVision ? "Turn off night vision" : "Turn on night vision")
+                    .opacity(hidden ? 0 : 1)
+                    .allowsHitTesting(!hidden)
+                }
+                if ARSupport.isAvailable, cameraPosition == CameraPosition.back.rawValue {
+                    Button(action: toggleAR) {
+                        Image(systemName: arMode ? "cube.transparent.fill" : "cube.transparent")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(arMode ? ARStyle.tint : HUDStyle.fg)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(.ultraThinMaterial))
+                    }
+                    .accessibilityLabel(arMode ? "Turn off AR mode" : "Turn on AR mode")
                     .opacity(hidden ? 0 : 1)
                     .allowsHitTesting(!hidden)
                 }
@@ -130,6 +146,11 @@ struct TopBar: View {
             }
         }
         .environment(\.colorScheme, .dark)
+    }
+
+    private func toggleAR() {
+        if !arMode { nightVision = false }
+        arMode.toggle()
     }
 
     private func flipCamera() {

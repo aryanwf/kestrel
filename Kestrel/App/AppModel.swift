@@ -46,6 +46,7 @@ final class AppModel: ObservableObject {
     let pipeline = VisionPipeline()
     let recorder = ScreenRecorder()
     let nightVision = NightVisionModel()
+    let ar = ARModel()
 
     private var started = false
     private var modelError: String?
@@ -111,8 +112,41 @@ final class AppModel: ObservableObject {
         pipeline.onSnapshot = { [weak self] snapshot in
             DispatchQueue.main.async { self?.handle(snapshot) }
         }
+        ar.controller.onFrame = { [pipeline, weak self] buffer, captureTime in
+            self?.serviceSceneRequest(buffer)
+            pipeline.process(buffer, captureTime: captureTime)
+        }
+        ar.controller.onFieldOfView = { [pipeline] degrees in
+            pipeline.setFieldOfView(degrees)
+        }
+        ar.controller.onFPS = { [weak self] value in
+            DispatchQueue.main.async { self?.fps = value }
+        }
+        ar.controller.onInfo = { [weak self] text in
+            DispatchQueue.main.async { self?.cameraInfo = text }
+        }
+        ar.onActiveChange = { [weak self] active in
+            self?.applyAR(active)
+        }
+        ar.onFailure = { [weak self] text in
+            self?.statusMessage = text
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                if self?.statusMessage == text { self?.statusMessage = nil }
+            }
+        }
         context.start(camera: camera)
         camera.start()
+        ar.start()
+    }
+
+    private func applyAR(_ active: Bool) {
+        pipeline.setARMode(active)
+        unlock()
+        if active {
+            camera.stop()
+        } else {
+            camera.resume()
+        }
     }
 
     private func applySource(_ source: CameraSource) {
@@ -128,11 +162,16 @@ final class AppModel: ObservableObject {
 
     func pause() {
         camera.stop()
+        ar.pause()
     }
 
     func resume() {
         guard started else { return }
-        camera.resume()
+        if ar.isActive {
+            ar.resume()
+        } else {
+            camera.resume()
+        }
     }
 
     private func handle(_ snapshot: PipelineSnapshot) {
@@ -147,6 +186,7 @@ final class AppModel: ObservableObject {
         if !debugTracks.isEmpty || !snapshot.debugTracks.isEmpty { debugTracks = snapshot.debugTracks }
         frameSize = snapshot.frameSize
         inferenceMs = snapshot.inferenceMs
+        if ar.isActive { ar.locator.update(tracks: snapshot.tracks) }
         feedIntel(snapshot)
         SessionLog.shared.record(snapshot.tracks, intel: { [intel] in intel.vehicles[$0] })
 

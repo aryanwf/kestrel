@@ -45,10 +45,16 @@ final class VisionPipeline {
 
     private static let seriousGrace = 15.0
     private static let nightHz = 10
+
+    private static func arMaxHz(thermal: ProcessInfo.ThermalState) -> Int {
+        thermal == .nominal ? 45 : 30
+    }
+
     private static let nightLitThreshold: Float = 0.12
     private static let nightDarkThreshold: Float = 0.08
     private var nightActive = false
     private var nightLit = true
+    private var arActive = false
     private var pending = 0
     private var profile = Settings.perfProfile
     private var adaptive = AdaptiveRate(fps: Settings.perfProfile.cameraFPS)
@@ -142,6 +148,13 @@ final class VisionPipeline {
         refreshConfig()
     }
 
+    func setARMode(_ active: Bool) {
+        lock.lock()
+        arActive = active
+        detCredit = 1
+        lock.unlock()
+    }
+
     func setSceneLight(_ value: Float) {
         lock.lock()
         if value > Self.nightLitThreshold {
@@ -187,7 +200,8 @@ final class VisionPipeline {
 
         let night = nightActive
         let nightPaused = night && !nightLit
-        let hz = night ? Self.nightHz : current.detectHz(thermal: state, adaptiveHalved: halved)
+        let profileHz = current.detectHz(thermal: state, adaptiveHalved: halved)
+        let hz = night ? Self.nightHz : (arActive ? min(profileHz, Self.arMaxHz(thermal: state)) : profileHz)
         let cameraHz = inputInterval > 0 ? min(Double(current.cameraFPS), 1 / inputInterval) : Double(current.cameraFPS)
         detCredit = min(detCredit + Double(hz) / max(cameraHz, 1), 2)
         var runDetector = false
@@ -402,7 +416,11 @@ final class VisionPipeline {
 
         targetLock.fuse(tracks: tracker.confirmedTracks, detections: result.detections, time: time)
 
-        let hz = profile.detectHz(thermal: thermal, adaptiveHalved: reduced)
+        lock.lock()
+        let capped = arActive
+        lock.unlock()
+        let profileHz = profile.detectHz(thermal: thermal, adaptiveHalved: reduced)
+        let hz = capped ? min(profileHz, Self.arMaxHz(thermal: thermal)) : profileHz
         var mode = "DET \(model.letter) \(hz)HZ"
         if let night = nightStatus {
             mode = night
