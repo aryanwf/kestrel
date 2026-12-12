@@ -13,6 +13,7 @@ final class ARModel: ObservableObject {
     let world: ARWorldState
     let controller: ARSessionController
     let locator: ARTrackLocator
+    let scene = ARScene()
 
     var onActiveChange: ((Bool) -> Void)?
     var onFailure: ((String) -> Void)?
@@ -27,6 +28,7 @@ final class ARModel: ObservableObject {
         self.world = world
         self.controller = controller
         locator = ARTrackLocator(session: controller.session, world: world)
+        controller.scene = scene
         controller.onStatus = { [weak self] status in
             DispatchQueue.main.async { self?.status = status }
         }
@@ -72,7 +74,9 @@ final class ARModel: ObservableObject {
     }
 
     private func refresh() {
-        boxesEnabled = ARSettings.boxes3D
+        let effects = ARSettings.effects
+        boxesEnabled = effects.boxes3D
+        world.effects = effects
         guard ARSupport.isAvailable else { return }
         if ARSettings.enabled, NightVisionSettings.enabled || CameraPosition.stored == .front {
             ARSettings.enabled = false
@@ -82,6 +86,7 @@ final class ARModel: ObservableObject {
         guard wanted != isActive else { return }
         world.reset()
         locator.reset()
+        scene?.reset()
         if wanted {
             world.setOrientation(Self.interfaceOrientation())
             status = .starting

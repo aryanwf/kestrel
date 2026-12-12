@@ -12,6 +12,8 @@ final class ARSessionController: NSObject, ARSessionDelegate {
     var onInfo: ((String) -> Void)?
     var onFailure: ((String) -> Void)?
 
+    var scene: ARScene?
+
     private let world: ARWorldState
     private let queue = DispatchQueue(label: "kestrel.ar.frames", qos: .userInteractive)
     private let converter = ARFrameConverter()
@@ -76,6 +78,9 @@ final class ARSessionController: NSObject, ARSessionDelegate {
         report(frame.camera.trackingState)
         reportFieldOfView(frame)
         countFrame(received)
+        if let scene, world.effects.dustMap, let cloud = frame.rawFeaturePoints {
+            scene.dust.ingest(cloud, now: received)
+        }
 
         let cameraFPS = Double(PerfProfile.current.cameraFPS)
         convertCredit = min(convertCredit + min(cameraFPS, formatFPS) / formatFPS, 2)
@@ -94,6 +99,18 @@ final class ARSessionController: NSObject, ARSessionDelegate {
         } else {
             onFailure?("AR could not start")
         }
+    }
+
+    func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
+        scene?.planes.add(anchors, now: CACurrentMediaTime())
+    }
+
+    func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
+        scene?.planes.update(anchors, now: CACurrentMediaTime())
+    }
+
+    func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
+        scene?.planes.remove(anchors)
     }
 
     func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool {
