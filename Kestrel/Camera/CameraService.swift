@@ -335,7 +335,13 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         func supportsThirty(_ format: AVCaptureDevice.Format) -> Bool {
             format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && 30 <= $0.maxFrameRate }
         }
-        var best: (video: AVCaptureDevice.Format, depth: AVCaptureDevice.Format, score: Int)?
+        func topRate(_ format: AVCaptureDevice.Format) -> Int {
+            Int(format.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0)
+        }
+        func supports(_ format: AVCaptureDevice.Format, _ rate: Int) -> Bool {
+            format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(rate) && Double(rate) <= $0.maxFrameRate }
+        }
+        var best: (video: AVCaptureDevice.Format, depth: AVCaptureDevice.Format, score: Int, rate: Int)?
         for video in device.formats {
             let videoDims = CMVideoFormatDescriptionGetDimensions(video.formatDescription)
             guard videoDims.width <= 1920, supportsThirty(video) else { continue }
@@ -348,8 +354,11 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                 let half = subtype == kCVPixelFormatType_DepthFloat16 ? 1 : 0
                 let fullHD = prefersFullHD && videoDims.width == 1920 && videoDims.height == 1080
                 let aligned = abs(Double(videoDims.width) / Double(videoDims.height) - Double(depthDims.width) / Double(depthDims.height)) < 0.02
-                let score = (fullHD ? 100_000_000_000_000 : 0) + depthArea * 20_000_000 + (aligned ? 100_000_000 : 0) + videoArea * 2 + half
-                if best == nil || score > best!.score { best = (video, depth, score) }
+                let rate = min(60, topRate(video), topRate(depth))
+                guard rate >= 30, supports(video, rate), supports(depth, rate) else { continue }
+                let formatScore = depthArea * 20_000_000 + rate * 1_000_000_000 + (aligned ? 100_000_000 : 0) + videoArea * 2 + half
+                let score = (fullHD ? 100_000_000_000_000 : 0) + formatScore
+                if best == nil || score > best!.score { best = (video, depth, score, rate) }
             }
         }
         guard let best else { return nil }
@@ -358,13 +367,13 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             defer { device.unlockForConfiguration() }
             device.activeFormat = best.video
             device.activeDepthDataFormat = best.depth
-            let duration = CMTime(value: 1, timescale: 30)
+            let duration = CMTime(value: 1, timescale: CMTimeScale(best.rate))
             device.activeVideoMinFrameDuration = duration
             device.activeVideoMaxFrameDuration = duration
         } catch {
             return nil
         }
-        return 30
+        return best.rate
     }
 
     private func applyStoredLens() {

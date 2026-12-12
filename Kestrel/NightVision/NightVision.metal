@@ -284,7 +284,7 @@ vertex DotOut dotVertex(uint vertexID [[vertex_id]],
     uint gy = min((instanceID / columns) * stride + stride / 2, u.grid.y - 1);
     uint index = gy * u.grid.x + gx;
     float depth = current[index];
-    if (depth <= 0.0) return hiddenDot();
+    if (depth <= 0.0 || depth < u.pivot.z) return hiddenDot();
     float before = previous[index];
     if (before > 0.0 && abs(before - depth) < 0.04 + 0.05 * depth) depth = mix(before, depth, u.depthSize.z);
 

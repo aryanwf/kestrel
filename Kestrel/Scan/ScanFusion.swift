@@ -50,6 +50,11 @@ struct ScanDrawParams {
     var pivot: SIMD4<Float>
     var look: SIMD4<Float>
     var tint: SIMD4<Float>
+    var range: SIMD4<Float>
+    var palette0: SIMD4<Float>
+    var palette1: SIMD4<Float>
+    var palette2: SIMD4<Float>
+    var palette3: SIMD4<Float>
 }
 
 struct ScanInput {
@@ -59,7 +64,7 @@ struct ScanInput {
     let geometryBasis: SIMD4<Float>
     let imageBasis: SIMD4<Float>
     let minRange: Float
-    let maxRange: Float
+    var maxRange: Float
     let displayMirrored: Bool
     let sequence: Int
 }

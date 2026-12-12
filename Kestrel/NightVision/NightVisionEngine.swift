@@ -38,6 +38,8 @@ final class NightVisionEngine {
     private var scanCapture = false
     private var scanInput: ScanInput?
     private var scanSequence = 0
+    private var stabiliseCapture = false
+    private var stabiliseInput: ScanInput?
     private var clipSink: ((DepthFrame) -> Void)?
 
     init?() {
@@ -73,6 +75,21 @@ final class NightVisionEngine {
         scanCapture = enabled
         scanInput = nil
         lock.unlock()
+    }
+
+    func setStabiliseCapture(_ enabled: Bool) {
+        lock.lock()
+        stabiliseCapture = enabled
+        stabiliseInput = nil
+        lock.unlock()
+    }
+
+    func takeStabiliseInput() -> ScanInput? {
+        lock.lock()
+        defer { lock.unlock() }
+        let input = stabiliseInput
+        stabiliseInput = nil
+        return input
     }
 
     func setClipSink(_ sink: ((DepthFrame) -> Void)?) {
@@ -134,13 +151,19 @@ final class NightVisionEngine {
                                sensor: frame.sensor)
         latestClusters = analysis.clusters
         lastFrameTime = now
-        if scanCapture {
+        if scanCapture || stabiliseCapture {
             scanSequence += 1
-            scanInput = ScanInput(depth: buffer, colour: frame.colour, intrinsics: frame.intrinsics,
+            let input = ScanInput(depth: buffer, colour: frame.colour, intrinsics: frame.intrinsics,
                                   geometryBasis: DepthOrientation(quarterTurns: frame.orientation.quarterTurns, mirrored: false).basis,
                                   imageBasis: frame.imageOrientation.basis,
                                   minRange: frame.sensor.minRangeMetres, maxRange: frame.sensor.maxRangeMetres,
                                   displayMirrored: frame.orientation.mirrored, sequence: scanSequence)
+            if scanCapture { scanInput = input }
+            if stabiliseCapture {
+                var limited = input
+                limited.maxRange = min(input.maxRange, StabilisedView.farMetres)
+                stabiliseInput = limited
+            }
         }
         let due = now - lastSummaryTime >= 0.15
         if due { lastSummaryTime = now }

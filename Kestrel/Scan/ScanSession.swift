@@ -179,7 +179,7 @@ final class ScanSession: ObservableObject {
         guard phase == .scanning, let fusion, let engine else { return }
         if preview == nil { preview = ScanPreview(device: engine.device, colourFormat: .bgra8Unorm) }
         preview?.draw(encoder, fusion: fusion, size: size, focal: focal, scale: scale, yaw: yaw, pitch: pitch,
-                      mirrored: fusion.lastDisplayMirrored, tint: SIMD4(0.36, 0.86, 1.0, 1))
+                      mirrored: fusion.lastDisplayMirrored, tint: SIMD4(0.36, 0.86, 1.0, 0))
     }
 
     private func receive(_ state: ScanPoseState) {

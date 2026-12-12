@@ -52,6 +52,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
 
     var onProjected: (([ProjectedCluster]) -> Void)?
     var scan: ScanSession?
+    var stabiliser: StabilisedView?
 
     private let engine: NightVisionEngine
     private weak var view: MTKView?
@@ -73,6 +74,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
     private var density = NightVisionSettings.density
     private var style = NightVisionSettings.style
     private var palette = NightVisionSettings.palette
+    private var stabilised = NightVisionSettings.stabilised
     private var thermal = ProcessInfo.processInfo.thermalState
 
     private var userYaw: Float = 0
@@ -165,6 +167,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             self?.density = NightVisionSettings.density
             self?.style = NightVisionSettings.style
             self?.palette = NightVisionSettings.palette
+            self?.stabilised = NightVisionSettings.stabilised
         })
         startMotion()
     }
@@ -272,6 +275,9 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
 
         scan?.encodeFrame(into: commands)
         let scanning = scan?.isScanning ?? false
+        stabiliser?.update(enabled: stabilised && activeStyle == .clean && !scanning, rearCamera: sensor == .lidar)
+        stabiliser?.encodeFrame(into: commands)
+        let stabilising = stabiliser?.isRunning ?? false
 
         if activeStyle == .dust {
             simulate(commands, snapshot: usable, sensor: sensor, grid: grid, count: particleCount, dt: dt)
@@ -282,13 +288,17 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             case .clean:
                 if let usable {
                     drawDots(encoder, snapshot: usable, size: size, focal: focal, stops: stops, scale: scale, now: now,
-                             brightness: scanning ? 0.3 : 1)
+                             brightness: scanning ? 0.3 : 1, hideCloserThan: stabilising ? StabilisedView.hideLiveBelow : 0)
                 }
             case .dust:
                 drawDust(encoder, sensor: sensor, grid: grid, count: particleCount, size: size, focal: focal,
                          stops: stops, scale: scale)
             }
             scan?.drawPreview(encoder, size: size, focal: focal, scale: scale, yaw: yaw, pitch: pitch)
+            if stabilising {
+                stabiliser?.draw(encoder, size: size, focal: focal, scale: scale, yaw: yaw, pitch: pitch, stops: stops,
+                                 colourRange: sensor.colourRangeMetres, pivot: Self.pivotMetres)
+            }
             encoder.endEncoding()
         }
         commands.present(drawable)
@@ -338,7 +348,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
     }
 
     private func drawDots(_ encoder: MTLRenderCommandEncoder, snapshot: DepthSnapshot, size: CGSize, focal: Float,
-                          stops: [SIMD4<Float>], scale: Float, now: Double, brightness: Float) {
+                          stops: [SIMD4<Float>], scale: Float, now: Double, brightness: Float, hideCloserThan: Float) {
         let stride = effectiveDensity.dotStride
         let columns = (DepthFilter.width + stride - 1) / stride
         let rows = (DepthFilter.height + stride - 1) / stride
@@ -354,7 +364,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
                          snapshot.sensor.minRangeMetres, snapshot.sensor.maxRangeMetres),
             view: SIMD4(Float(size.width), Float(size.height), focal, scale),
             trig: SIMD4(cos(yaw), sin(yaw), cos(pitch), sin(pitch)),
-            pivot: SIMD4(Self.pivotMetres, brightness, 0, 0),
+            pivot: SIMD4(Self.pivotMetres, brightness, hideCloserThan, 0),
             palette0: stops[0], palette1: stops[1], palette2: stops[2], palette3: stops[3])
         encoder.setRenderPipelineState(dotPipeline)
         encoder.setDepthStencilState(dotDepthState)

@@ -10,6 +10,7 @@ enum NightVisionKey {
     static let nightStyle = "nightStyle"
     static let nightMirrorFront = "nightMirrorFront"
     static let nightAutoSuggest = "nightAutoSuggest"
+    static let nightStabilised = "nightStabilised"
     static let failedSensors = "nightVisionFailedSensors"
 
     static func extraRotation(_ position: CameraPosition) -> String { "nightExtraRotation_\(position.rawValue)" }
@@ -124,6 +125,11 @@ enum NightVisionSettings {
 
     static var palette: NightPalette {
         NightPalette(rawValue: defaults.string(forKey: NightVisionKey.nightPalette) ?? "") ?? .aurora
+    }
+
+    static var stabilised: Bool {
+        get { defaults.bool(forKey: NightVisionKey.nightStabilised) }
+        set { defaults.set(newValue, forKey: NightVisionKey.nightStabilised) }
     }
 
     static var autoSuggest: Bool {

@@ -14,6 +14,7 @@ struct NightVisionView: UIViewRepresentable {
         if let engine = model.engine, let renderer = NightVisionRenderer(view: view, engine: engine) {
             renderer.onProjected = { [weak model] clusters in model?.setProjected(clusters) }
             renderer.scan = model.scan
+            renderer.stabiliser = StabilisedView(engine: engine)
             context.coordinator.renderer = renderer
         } else {
             DispatchQueue.main.async { model.markRendererFailed() }

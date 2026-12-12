@@ -7,6 +7,7 @@ enum NightVisionStyle {
 struct NightVisionOverlay: View {
     @ObservedObject var night: NightVisionModel
     @ObservedObject private var scan: ScanSession
+    @AppStorage(NightVisionKey.nightStabilised) private var stabilised = false
     let tracks: [Track]
     let frameSize: CGSize
 
@@ -106,6 +107,14 @@ struct NightVisionOverlay: View {
                         .background(Circle().fill(.ultraThinMaterial))
                 }
                 .accessibilityLabel("Rotate night vision")
+                Button { stabilised.toggle() } label: {
+                    Image(systemName: stabilised ? "sparkles" : "sparkle")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(stabilised ? NightVisionStyle.tint : HUDStyle.fg)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(.ultraThinMaterial))
+                }
+                .accessibilityLabel(stabilised ? "Turn off stabilised view" : "Turn on stabilised view")
             }
             TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                 if let hint = hintText(lost: night.secondsSinceDepth > 1.5) {
@@ -206,6 +215,7 @@ struct NightVisionSettingsSection: View {
     @AppStorage(NightVisionKey.nightDensity) private var density = NightDensity.medium.rawValue
     @AppStorage(NightVisionKey.nightPalette) private var palette = NightPalette.aurora.rawValue
     @AppStorage(NightVisionKey.nightAutoSuggest) private var autoSuggest = true
+    @AppStorage(NightVisionKey.nightStabilised) private var stabilised = false
 
     var body: some View {
         Section {
@@ -227,11 +237,12 @@ struct NightVisionSettingsSection: View {
             ForEach(NightVisionSupport.installed, id: \.rawValue) { sensor in
                 NightVisionOrientationRows(position: sensor == .trueDepth ? .front : .back)
             }
+            Toggle("Stabilised view", isOn: $stabilised)
             Toggle("Suggest it when the scene is very dark", isOn: $autoSuggest)
         } header: {
             Text("Night vision")
         } footer: {
-            Text("Tap the moon to start. It appears on the front camera, and on the rear camera of phones with a LiDAR scanner. Night vision draws the depth from the TrueDepth or LiDAR sensor, which sees with infrared and works in total darkness. Clean dots shows one crisp dot per depth sample. Magic dust is the glowing particle look. TrueDepth reaches about 3 m and LiDAR about 5 m. Lower density runs cooler and is used automatically when the phone heats up. Mirror front camera shows the front view like a mirror; the rear camera is never mirrored. Detection pauses in the dark and runs slowly when there is light.")
+            Text("Tap the moon to start. It appears on the front camera, and on the rear camera of phones with a LiDAR scanner. Night vision draws the depth from the TrueDepth or LiDAR sensor, which sees with infrared and works in total darkness. Clean dots shows one crisp dot per depth sample. Magic dust is the glowing particle look. TrueDepth reaches about 3 m and LiDAR about 5 m. Lower density runs cooler and is used automatically when the phone heats up. Mirror front camera shows the front view like a mirror; the rear camera is never mirrored. Stabilised view blends depth over time so still surfaces look smoother and denser; it covers the first 1.5 m on Clean dots. Detection pauses in the dark and runs slowly when there is light.")
         }
     }
 }

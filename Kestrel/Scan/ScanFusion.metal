@@ -41,6 +41,11 @@ struct ScanDrawParams {
     float4 pivot;
     float4 look;
     float4 tint;
+    float4 range;
+    float4 palette0;
+    float4 palette1;
+    float4 palette2;
+    float4 palette3;
 };
 
 static inline float3 scanPoint(float4x4 m, float3 p) {
@@ -780,6 +785,13 @@ vertex ScanDotOut scanDotVertex(uint vertexID [[vertex_id]],
     float confidence = mix(0.45, 1.0, normal.w);
     float3 real = colours.read(pixel).rgb;
     float3 base = mix(u.tint.rgb, real, u.look.y);
+    if (u.tint.w > 0.5) {
+        float t = saturate((camera.z - u.range.x) / (u.range.y - u.range.x));
+        float s = t * t * (3.0 - 2.0 * t) * 3.0;
+        float3 stop = s < 1.0 ? mix(u.palette0.xyz, u.palette1.xyz, s)
+            : (s < 2.0 ? mix(u.palette1.xyz, u.palette2.xyz, s - 1.0) : mix(u.palette2.xyz, u.palette3.xyz, s - 2.0));
+        base = stop * 0.92;
+    }
     float3 colour = min(base * light * confidence + float3(0.12) * normal.w * normal.w, float3(1.0));
 
     float radius = u.look.z * u.view.w * 0.5;
