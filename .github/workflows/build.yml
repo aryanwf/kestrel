@@ -140,6 +140,10 @@ jobs:
             MARKETING_VERSION="${{ steps.version.outputs.version }}" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" KESTREL_COMMIT="$GITHUB_SHA" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="$FLAGS" build | tee build.log | tail -n 80
 
+      - name: Show compiler errors
+        if: failure()
+        run: grep -E "error:" build.log | sort -u | head -n 60 || true
+
       - name: Package IPA
         run: |
           rm -rf Payload Kestrel.ipa

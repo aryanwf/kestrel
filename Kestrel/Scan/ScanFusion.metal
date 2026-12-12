@@ -35,6 +35,13 @@ struct ScanPoseState {
     float4 last;
 };
 
+struct ScanMaskParams {
+    float4x4 cameraToVolume;
+    float4 centre;
+    float4 radii;
+    float4 limits;
+};
+
 struct ScanDrawParams {
     float4 view;
     float4 trig;
@@ -68,9 +75,29 @@ static inline bool scanValidDepth(float d, float lowest, float highest) {
     return isfinite(d) && d > lowest && d < highest;
 }
 
+static inline float scanMasked(float depth, uint2 gid, constant ScanFrameParams &p,
+                               constant ScanMaskParams &mask, const device ScanPoseState &state) {
+    if (depth <= 0.0 || mask.centre.w < 0.5) return depth;
+    if (mask.limits.x > 0.0 && depth > mask.limits.x) return 0.0;
+    float x = (float(gid.x) + 0.5 - p.intrinsics.z) / p.intrinsics.x * depth;
+    float y = (float(gid.y) + 0.5 - p.intrinsics.w) / p.intrinsics.y * depth;
+    float3 camera = float3(p.basis.x * x + p.basis.y * y, p.basis.z * x + p.basis.w * y, depth);
+    float4x4 transform = mask.limits.y > 0.5 ? state.camToWorld : mask.cameraToVolume;
+    float3 offset = scanPoint(transform, camera) - mask.centre.xyz;
+    if (mask.centre.w < 1.5) {
+        float down = offset.y >= 0.0 ? mask.radii.y : mask.radii.w;
+        float3 scaled = float3(offset.x / mask.radii.x, offset.y / down, offset.z / mask.radii.z);
+        return dot(scaled, scaled) <= 1.0 ? depth : 0.0;
+    }
+    bool inside = abs(offset.x) <= mask.radii.x && abs(offset.y) <= mask.radii.y && abs(offset.z) <= mask.radii.z;
+    return inside ? depth : 0.0;
+}
+
 kernel void scanBilateral(texture2d<float, access::read> raw [[texture(0)]],
                           texture2d<float, access::write> filtered [[texture(1)]],
                           constant ScanFrameParams &p [[buffer(0)]],
+                          constant ScanMaskParams &mask [[buffer(1)]],
+                          const device ScanPoseState &state [[buffer(2)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= p.size.x || gid.y >= p.size.y) return;
     int width = int(p.size.x);
@@ -101,7 +128,8 @@ kernel void scanBilateral(texture2d<float, access::read> raw [[texture(0)]],
         }
         float mean = count > 0 ? sum / float(count) : 0.0;
         bool fill = count >= 12 && (largest - smallest) < 0.02 + 0.03 * mean;
-        filtered.write(float4(fill ? mean : 0.0, 0.0, 0.0, 0.0), gid);
+        float filled = fill ? scanMasked(mean, gid, p, mask, state) : 0.0;
+        filtered.write(float4(filled, 0.0, 0.0, 0.0), gid);
         return;
     }
 
@@ -125,7 +153,7 @@ kernel void scanBilateral(texture2d<float, access::read> raw [[texture(0)]],
         }
     }
     float result = (!edge && weightSum > 0.0) ? sum / weightSum : 0.0;
-    filtered.write(float4(result, 0.0, 0.0, 0.0), gid);
+    filtered.write(float4(scanMasked(result, gid, p, mask, state), 0.0, 0.0, 0.0), gid);
 }
 
 kernel void scanDownsampleDepth(texture2d<float, access::read> source [[texture(0)]],
@@ -211,6 +239,14 @@ kernel void scanIcpInit(device ScanPoseState &state [[buffer(0)]],
     state.candidate = state.camToWorld * guess;
 }
 
+kernel void scanPoseSeed(device ScanPoseState &state [[buffer(0)]],
+                         constant float4x4 &seed [[buffer(1)]],
+                         uint tid [[thread_position_in_grid]]) {
+    if (tid != 0) return;
+    state.candidate = seed;
+    state.last.w = 0.0;
+}
+
 kernel void scanIcpReduce(texture2d<float, access::read> liveVertices [[texture(0)]],
                           texture2d<float, access::read> liveNormals [[texture(1)]],
                           texture2d<float, access::read> modelVertices [[texture(2)]],
@@ -232,6 +268,7 @@ kernel void scanIcpReduce(texture2d<float, access::read> liveVertices [[texture(
         float4 live = liveVertices.read(gid);
         float4 normal = liveNormals.read(gid);
         if (live.w > 0.5 && normal.w > 0.5) {
+            terms[29] = 1.0;
             float3 point = scanPoint(state.candidate, live.xyz);
             float3 liveNormal = scanDirection(state.candidate, normal.xyz);
             float3 local = scanPoint(state.modelWorldToCam, point);
@@ -268,12 +305,12 @@ kernel void scanIcpReduce(texture2d<float, access::read> liveVertices [[texture(
     }
 
     threadgroup float reduction[32 * 32];
-    for (uint k = 0; k < 29; k++) {
+    for (uint k = 0; k < 30; k++) {
         float total = simd_sum(terms[k]);
         if (lane == 0) reduction[simdIndex * 32 + k] = total;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (tindex < 29) {
+    if (tindex < 30) {
         float total = 0.0;
         for (uint s = 0; s < simdCount; s++) total += reduction[s * 32 + tindex];
         partials[(group.y * groups.x + group.x) * 32 + tindex] = total;
@@ -290,7 +327,7 @@ kernel void scanIcpSolve(const device float *partials [[buffer(0)]],
                          uint tid [[thread_index_in_threadgroup]]) {
     threadgroup float accumulated[32];
     float total = 0.0;
-    if (tid < 29) {
+    if (tid < 30) {
         for (uint g = 0; g < groupCount; g++) total += partials[g * 32 + tid];
     }
     accumulated[tid] = total;
@@ -300,6 +337,7 @@ kernel void scanIcpSolve(const device float *partials [[buffer(0)]],
     float count = accumulated[28];
     state.last.x = count;
     state.last.y = count > 0.0 ? sqrt(accumulated[27] / count) : 1.0;
+    state.last.w = accumulated[29] > 0.0 ? count / accumulated[29] : 0.0;
     if (count < 12.0) return;
 
     float a[6][6];
@@ -362,8 +400,14 @@ kernel void scanIcpSolve(const device float *partials [[buffer(0)]],
                                float4(moved, 1.0));
 }
 
+static inline float scanAngleBetween(float4x4 a, float4x4 b) {
+    float trace = dot(a[0].xyz, b[0].xyz) + dot(a[1].xyz, b[1].xyz) + dot(a[2].xyz, b[2].xyz);
+    return acos(clamp((trace - 1.0) * 0.5, -1.0, 1.0));
+}
+
 kernel void scanIcpFinalize(device ScanPoseState &state [[buffer(0)]],
                             constant ScanFinalizeParams &p [[buffer(1)]],
+                            constant float4x4 &seed [[buffer(2)]],
                             uint tid [[thread_position_in_grid]]) {
     if (tid != 0) return;
     float4x4 candidate = state.candidate;
@@ -373,10 +417,15 @@ kernel void scanIcpFinalize(device ScanPoseState &state [[buffer(0)]],
     float4x4 next = float4x4(float4(xAxis, 0.0), float4(yAxis, 0.0), float4(zAxis, 0.0), float4(candidate[3].xyz, 1.0));
     float4x4 current = state.camToWorld;
     float travelled = length(next[3].xyz - current[3].xyz);
-    float trace = dot(current[0].xyz, next[0].xyz) + dot(current[1].xyz, next[1].xyz) + dot(current[2].xyz, next[2].xyz);
-    float turned = acos(clamp((trace - 1.0) * 0.5, -1.0, 1.0));
+    float turned = scanAngleBetween(current, next);
     bool accepted = p.flags.x != 0
         || (state.last.x >= p.limits.x && state.last.y < p.limits.y && travelled < p.limits.z && turned < p.limits.w);
+    if (p.flags.y != 0) {
+        bool refined = p.flags.x == 0 && state.last.x >= p.limits.x && state.last.y < p.limits.y
+            && length(next[3].xyz - seed[3].xyz) < 0.03 && scanAngleBetween(seed, next) < 0.12;
+        if (!refined) next = seed;
+        accepted = true;
+    }
     state.last.z += 1.0;
     if (accepted) {
         state.camToWorld = next;

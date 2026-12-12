@@ -528,6 +528,29 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 
+    func setScanLock(_ locked: Bool) {
+        sessionQueue.async { [self] in
+            guard let device = currentInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                if locked {
+                    if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
+                    if device.isWhiteBalanceModeSupported(.locked) { device.whiteBalanceMode = .locked }
+                    if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+                } else {
+                    if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+                    if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                        device.whiteBalanceMode = .continuousAutoWhiteBalance
+                    }
+                }
+                ScanLog.shared.add(locked ? "exposure and white balance locked" : "exposure and white balance released")
+            } catch {
+                ScanLog.shared.add("exposure lock failed")
+            }
+        }
+    }
+
     func attach(previewLayer layer: AVCaptureVideoPreviewLayer) {
         previewLayer = layer
         layer.session = session

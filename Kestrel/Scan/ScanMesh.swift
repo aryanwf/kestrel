@@ -87,7 +87,7 @@ enum ScanMeshProcessor {
     private static let shrinkFactor: Float = 0.5
     private static let inflateFactor: Float = -0.53
 
-    static func process(_ raw: ScanRawMesh, gravityDown: SIMD3<Float>?, voxelSize: Float) -> ScanMesh? {
+    static func process(_ raw: ScanRawMesh, gravityDown: SIMD3<Float>?, voxelSize: Float, headSpace: Bool = false) -> ScanMesh? {
         let count = raw.positions.count / 3
         guard count > 0, raw.indices.count >= 3 else { return nil }
         var mesh = ScanMesh(
@@ -107,7 +107,11 @@ enum ScanMeshProcessor {
         }
         guard mesh.triangleCount > 0 else { return nil }
         recomputeNormals(&mesh)
-        orient(&mesh, gravityDown: gravityDown)
+        if headSpace {
+            centreOnFloor(&mesh)
+        } else {
+            orient(&mesh, gravityDown: gravityDown)
+        }
         return mesh
     }
 
@@ -276,6 +280,10 @@ enum ScanMeshProcessor {
             mesh.positions[i] = transform(mesh.positions[i])
             mesh.normals[i] = transform(mesh.normals[i])
         }
+        centreOnFloor(&mesh)
+    }
+
+    private static func centreOnFloor(_ mesh: inout ScanMesh) {
         let box = mesh.bounds
         let shift = SIMD3((box.low.x + box.high.x) / 2, box.low.y, (box.low.z + box.high.z) / 2)
         for i in 0..<mesh.vertexCount { mesh.positions[i] -= shift }

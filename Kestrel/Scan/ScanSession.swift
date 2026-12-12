@@ -33,6 +33,64 @@ enum ScanPreset: String, CaseIterable, Identifiable {
         case .large: return .face
         }
     }
+
+    var headRegion: HeadRegion {
+        switch self {
+        case .face:
+            return HeadRegion(centre: SIMD3(0, -0.04, 0.04), sideways: 0.17, up: 0.22, down: 0.32, depth: 0.2, depthMargin: 0.06)
+        case .bust, .large:
+            return HeadRegion(centre: SIMD3(0, -0.22, 0.02), sideways: 0.4, up: 0.4, down: 0.45, depth: 0.35, depthMargin: 0.3)
+        }
+    }
+}
+
+struct HeadRegion {
+    let centre: SIMD3<Float>
+    let sideways: Float
+    let up: Float
+    let down: Float
+    let depth: Float
+    let depthMargin: Float
+}
+
+enum ScanMode: String, CaseIterable, Identifiable {
+    case head
+    case orbit
+    case turntable
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .head: return "Head turns, phone stays"
+        case .orbit: return "Phone moves around"
+        case .turntable: return "Object turns, phone stays"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .head: return "Head"
+        case .orbit: return "Orbit"
+        case .turntable: return "Turntable"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .head: return "face.smiling"
+        case .orbit: return "arrow.triangle.2.circlepath"
+        case .turntable: return "rotate.3d"
+        }
+    }
+
+    var logName: String {
+        switch self {
+        case .head: return "face"
+        case .orbit: return "orbit"
+        case .turntable: return "turntable"
+        }
+    }
 }
 
 final class ScanSession: ObservableObject {
@@ -43,28 +101,46 @@ final class ScanSession: ObservableObject {
     }
 
     static let segmentCount = 16
+    private static let baselineFrames = 8
+    private static let warmupFrames = 8
+    private static let healthyInlierFraction: Float = 0.3
+    private static let summaryInterval = 2.0
+    private static let diagnosticsInterval = 0.25
+    private static let cameraHandoverDelay = 0.35
+    private static let cameraReturnDelay = 0.25
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var segments = [Bool](repeating: false, count: ScanSession.segmentCount)
+    @Published private(set) var bins = [Bool](repeating: false, count: HeadCoverage.binCount)
+    @Published private(set) var target: HeadCoverage.Target?
     @Published private(set) var coverage = 0
     @Published private(set) var distance: Float?
     @Published private(set) var tracking = true
+    @Published private(set) var faceVisible = true
+    @Published private(set) var suggestFinish = false
     @Published private(set) var startHint: String?
     @Published private(set) var notice: String?
     @Published private(set) var failure: String?
     @Published private(set) var reducedDetail = false
+    @Published private(set) var logCount = 0
     @Published var preset: ScanPreset = .face
+    @Published var mode: ScanMode = .head
     @Published var finished: ScanRecord?
 
     var onActiveChange: ((Bool) -> Void)?
+    var onCameraRelease: ((Bool) -> Void)?
+    var onCaptureLock: ((Bool) -> Void)?
     var isScanning: Bool { phase == .scanning }
-    var selfScan: Bool { position == .front }
+    var isHeadScan: Bool { phase == .scanning && activeMode == .head }
+    var previewMirrored: Bool { NightVisionSettings.orientation(for: position).mirrored }
 
     private let engine: NightVisionEngine?
     private let fusion: ScanFusion?
     private let motion = ScanMotion()
+    private lazy var faceSession = FaceTrackingSession()
     private var preview: ScanPreview?
     private var position = CameraPosition.front
+    private var activeMode = ScanMode.head
     private var gravityDown: SIMD3<Float>?
     private var azimuthReference = SIMD3<Float>(0, 0, -1)
     private var frameCount = 0
@@ -72,54 +148,98 @@ final class ScanSession: ObservableObject {
     private var startTime = 0.0
     private var thermalObserver: NSObjectProtocol?
     private var hintToken = 0
+    private var headDistance: Float = 0.4
+    private var coverageModel = HeadCoverage()
+    private var baselineYaw: Float = 0
+    private var baselinePitch: Float = 0
+    private var baselineCount = 0
+    private var integratedFrames = 0
+    private var matching = true
+    private var lastSummary = 0.0
+    private var lastDiagnostics = 0.0
 
     init(engine: NightVisionEngine?) {
         self.engine = engine
         fusion = engine.flatMap { ScanFusion(device: $0.device) }
-        fusion?.onFrame = { [weak self] state in
-            DispatchQueue.main.async { self?.receive(state) }
+        fusion?.onFrame = { [weak self] state, integrated in
+            DispatchQueue.main.async { self?.receive(state, integrated: integrated) }
         }
     }
 
     var isSupported: Bool { fusion != nil }
 
     var guidance: String {
+        if activeMode == .head, phase == .scanning {
+            if !faceVisible { return "Face the camera to continue" }
+            if suggestFinish { return "Nearly done. Tap stop to finish" }
+            if !matching { return "Hold still, matching your face" }
+            return coverageModel.guidance()
+        }
         if !tracking { return "Tracking lost: move back slowly" }
-        return selfScan ? "Turn your head slowly" : "Move around the object slowly"
+        switch activeMode {
+        case .turntable: return "Turn the object slowly"
+        default: return position == .front ? "Turn your head slowly" : "Move around the object slowly"
+        }
+    }
+
+    var needsAttention: Bool {
+        activeMode == .head && phase == .scanning ? !(faceVisible && matching) : !tracking
     }
 
     var elapsed: Double { startTime > 0 ? CACurrentMediaTime() - startTime : 0 }
 
+    func availableModes(for position: CameraPosition) -> [ScanMode] {
+        position == .front && FaceTrackingSession.isSupported ? [.head, .orbit, .turntable] : [.orbit, .turntable]
+    }
+
+    func effectiveMode(for position: CameraPosition) -> ScanMode {
+        let modes = availableModes(for: position)
+        return modes.contains(mode) ? mode : modes[0]
+    }
+
+    func cycleMode(for position: CameraPosition) {
+        let modes = availableModes(for: position)
+        let current = effectiveMode(for: position)
+        guard let index = modes.firstIndex(of: current) else { return }
+        mode = modes[(index + 1) % modes.count]
+    }
+
+    func copyLog() {
+        UIPasteboard.general.string = ScanLog.shared.text()
+    }
+
     func start(position: CameraPosition) {
         guard phase == .idle, let engine, let fusion else { return }
-        guard engine.snapshot() != nil else {
+        let chosen = effectiveMode(for: position)
+        if chosen != .head, engine.snapshot() == nil {
             show(failure: "Depth is not ready yet")
             return
         }
         self.position = position
-        let size = preset.size
-        let shown = NightVisionSettings.orientation(for: position)
-        var centre = SIMD3<Float>(0, 0, 0.5)
-        if let nearest = engine.clusters().min(by: { $0.depth < $1.depth }) {
-            let x = (nearest.bounds.x + nearest.bounds.z) / 2
-            let y = (nearest.bounds.y + nearest.bounds.w) / 2
-            centre = SIMD3(shown.mirrored ? -x : x, y, nearest.depth + min(0.12, size * 0.2))
-        } else if position == .back {
-            centre.z = 1.0
-        }
+        activeMode = chosen
         let thermal = ProcessInfo.processInfo.thermalState
         let reduced = thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let setup = ScanVolumeSetup(origin: centre - SIMD3(repeating: size / 2), size: size,
-                                    resolution: reduced ? 128 : 256, maxWeight: 64, truncationVoxels: 5)
+        let setup = chosen == .head ? headSetup(reduced: reduced) : objectSetup(engine, reduced: reduced)
         guard fusion.begin(setup) else {
             show(failure: "Scanning could not start")
             return
         }
-        motion.start()
+        ScanLog.shared.reset(header: "scan start \(chosen.logName) \(preset.rawValue) \(Int(preset.size * 100))cm "
+            + "\(setup.resolution)^3 thermal \(thermal.rawValue)")
         gravityDown = nil
-        let horizontal = -centre
-        azimuthReference = simd_length(SIMD2(horizontal.x, horizontal.z)) > 0.01 ? simd_normalize(horizontal) : SIMD3(0, 0, -1)
         segments = [Bool](repeating: false, count: Self.segmentCount)
+        coverageModel = HeadCoverage()
+        bins = coverageModel.filled
+        target = coverageModel.target
+        baselineYaw = 0
+        baselinePitch = 0
+        baselineCount = 0
+        integratedFrames = 0
+        matching = true
+        suggestFinish = false
+        faceVisible = true
+        lastSummary = 0
+        lastDiagnostics = 0
         coverage = 0
         distance = nil
         tracking = true
@@ -132,16 +252,82 @@ final class ScanSession: ObservableObject {
         engine.setScanCapture(true)
         phase = .scanning
         onActiveChange?(true)
+        if chosen == .head {
+            beginFaceTracking(engine)
+        } else {
+            motion.start()
+            onCaptureLock?(true)
+        }
+        logCount = ScanLog.shared.count
         showStartHint()
         observeThermal()
+    }
+
+    private func headSetup(reduced: Bool) -> ScanVolumeSetup {
+        let size = preset.size
+        let centre = preset.headRegion.centre
+        return ScanVolumeSetup(origin: centre - SIMD3(repeating: size / 2), size: size,
+                               resolution: reduced ? 128 : 256, maxWeight: 64, truncationVoxels: 5)
+    }
+
+    private func objectSetup(_ engine: NightVisionEngine, reduced: Bool) -> ScanVolumeSetup {
+        let size = preset.size
+        let shown = NightVisionSettings.orientation(for: position)
+        var centre = SIMD3<Float>(0, 0, 0.5)
+        if let nearest = engine.clusters().min(by: { $0.depth < $1.depth }) {
+            let x = (nearest.bounds.x + nearest.bounds.z) / 2
+            let y = (nearest.bounds.y + nearest.bounds.w) / 2
+            centre = SIMD3(shown.mirrored ? -x : x, y, nearest.depth + min(0.12, size * 0.2))
+        } else if position == .back {
+            centre.z = 1.0
+        }
+        let horizontal = -centre
+        azimuthReference = simd_length(SIMD2(horizontal.x, horizontal.z)) > 0.01 ? simd_normalize(horizontal) : SIMD3(0, 0, -1)
+        return ScanVolumeSetup(origin: centre - SIMD3(repeating: size / 2), size: size,
+                               resolution: reduced ? 128 : 256, maxWeight: 64, truncationVoxels: 5)
+    }
+
+    private func beginFaceTracking(_ engine: NightVisionEngine) {
+        onCameraRelease?(true)
+        faceSession.onFrame = { [weak engine] frame in engine?.ingest(frame) }
+        faceSession.onFaceVisible = { [weak self] visible in
+            DispatchQueue.main.async { self?.faceChanged(visible) }
+        }
+        faceSession.onFailure = { [weak self] message in
+            DispatchQueue.main.async { self?.abort(message) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.cameraHandoverDelay) { [weak self] in
+            guard let self, self.phase == .scanning, self.activeMode == .head else { return }
+            self.faceSession.start()
+        }
+    }
+
+    private func faceChanged(_ visible: Bool) {
+        guard phase == .scanning, activeMode == .head, faceVisible != visible else { return }
+        faceVisible = visible
+        ScanLog.shared.add(visible ? "face found" : "face lost, integration paused")
+        logCount = ScanLog.shared.count
+    }
+
+    private func abort(_ message: String) {
+        guard phase == .scanning else { return }
+        cancel()
+        show(failure: message)
     }
 
     private func showStartHint() {
         hintToken += 1
         let token = hintToken
-        startHint = position == .front
-            ? "Works best 0.2 to 1 m away. Great for faces, hands, shoes and small objects."
-            : "Works best 0.3 to 3 m away. Move around the object slowly."
+        switch activeMode {
+        case .head:
+            startHint = "Look at the camera, then turn your head slowly. Keep your shoulders still."
+        case .turntable:
+            startHint = "Keep the phone still and turn the object slowly. Works best 0.2 to 1 m away."
+        case .orbit:
+            startHint = position == .front
+                ? "Works best 0.2 to 1 m away. Move the phone slowly around the object."
+                : "Works best 0.3 to 3 m away. Move around the object slowly."
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.hintToken == token else { return }
             self.startHint = nil
@@ -167,26 +353,111 @@ final class ScanSession: ObservableObject {
 
     func encodeFrame(into commands: MTLCommandBuffer) {
         guard phase == .scanning, let fusion, let engine, let input = engine.takeScanInput() else { return }
-        let guess = motion.rotationGuess(rearCamera: position == .back)
         frameCount += 1
         let integrating = !reducedDetail || frameCount % 2 == 0
-        if fusion.encode(input, guess: guess, integrating: integrating, fillHoles: true, into: commands) {
-            encodedFrames += 1
+        let encoded: Bool
+        switch activeMode {
+        case .head:
+            encoded = encodeHead(input, fusion: fusion, integrating: integrating, into: commands)
+        case .orbit, .turntable:
+            encoded = encodeObject(input, fusion: fusion, integrating: integrating, into: commands)
         }
+        if encoded { encodedFrames += 1 }
+    }
+
+    private func encodeHead(_ input: ScanInput, fusion: ScanFusion, integrating: Bool, into commands: MTLCommandBuffer) -> Bool {
+        guard let head = input.head, head.tracked else { return false }
+        let cameraToHead = head.headToCamera.inverse
+        headDistance = head.originDepth
+        let region = preset.headRegion
+        let mask = ScanMask.ellipsoid(cameraToVolume: cameraToHead, centre: region.centre, sideways: region.sideways,
+                                      up: region.up, down: region.down, depth: region.depth,
+                                      farthest: head.originDepth + region.depthMargin)
+        return fusion.encode(input, guess: matrix_identity_float4x4, integrating: integrating, fillHoles: true,
+                             mask: mask, seed: cameraToHead, into: commands)
+    }
+
+    private func encodeObject(_ input: ScanInput, fusion: ScanFusion, integrating: Bool, into commands: MTLCommandBuffer) -> Bool {
+        let moving = activeMode == .orbit
+        let guess = moving ? motion.rotationGuess(rearCamera: position == .back) : matrix_identity_float4x4
+        let half = fusion.volumeSize / 2
+        let mask = ScanMask.box(cameraToVolume: matrix_identity_float4x4, centre: fusion.volumeCentre,
+                                half: moving ? half + 0.03 : half, followsCamera: moving)
+        return fusion.encode(input, guess: guess, integrating: integrating, fillHoles: true, mask: mask, into: commands)
     }
 
     func drawPreview(_ encoder: MTLRenderCommandEncoder, size: CGSize, focal: Float, scale: Float, yaw: Float, pitch: Float) {
         guard phase == .scanning, let fusion, let engine else { return }
         if preview == nil { preview = ScanPreview(device: engine.device, colourFormat: .bgra8Unorm) }
         preview?.draw(encoder, fusion: fusion, size: size, focal: focal, scale: scale, yaw: yaw, pitch: pitch,
-                      mirrored: fusion.lastDisplayMirrored, tint: SIMD4(0.36, 0.86, 1.0, 0))
+                      mirrored: fusion.lastDisplayMirrored, tint: SIMD4(0.36, 0.86, 1.0, 0),
+                      pivot: activeMode == .head ? headDistance : nil)
     }
 
-    private func receive(_ state: ScanPoseState) {
+    private func receive(_ state: ScanPoseState, integrated: Bool) {
         guard phase == .scanning, let fusion else { return }
+        publishDiagnostics(state)
+        if activeMode == .head {
+            receiveHead(state, integrated: integrated)
+        } else {
+            receiveObject(state, fusion: fusion)
+        }
+        logCount = ScanLog.shared.count
+    }
+
+    private func receiveHead(_ state: ScanPoseState, integrated: Bool) {
+        let metres = simd_length(state.position)
+        if distance == nil || abs((distance ?? 0) - metres) > 0.01 { distance = metres }
+        guard faceVisible, integrated else { return }
+        integratedFrames += 1
+        let agrees = integratedFrames <= Self.warmupFrames || state.last.w >= Self.healthyInlierFraction
+        if matching != agrees {
+            matching = agrees
+            ScanLog.shared.add(String(format: agrees ? "icp agrees inl %.0f%% rms %.1fmm" : "icp disagrees inl %.0f%% rms %.1fmm",
+                                      state.last.w * 100, state.last.y * 1000))
+        }
+        let tracked = agrees && state.isTracking
+        if tracking != tracked { tracking = tracked }
+        guard agrees else { return }
+
+        let position = state.position
+        let horizontal = simd_length(SIMD2(position.x, position.z))
+        guard horizontal > 0.05 else { return }
+        let yaw = atan2(position.x, position.z) * 180 / .pi
+        let pitch = atan2(position.y, horizontal) * 180 / .pi
+        if baselineCount < Self.baselineFrames {
+            baselineYaw += yaw
+            baselinePitch += pitch
+            baselineCount += 1
+            if baselineCount == Self.baselineFrames {
+                baselineYaw /= Float(Self.baselineFrames)
+                baselinePitch /= Float(Self.baselineFrames)
+                ScanLog.shared.add(String(format: "baseline yaw %.1f pitch %.1f", baselineYaw, baselinePitch))
+            }
+            return
+        }
+        let relativeYaw = yaw - baselineYaw
+        let relativePitch = pitch - baselinePitch
+        guard coverageModel.record(yaw: relativeYaw, pitch: relativePitch) else { return }
+        bins = coverageModel.filled
+        target = coverageModel.target
+        coverage = coverageModel.percent
+        ScanLog.shared.add(String(format: "bin yaw %.0f pitch %.0f now %d/%d", relativeYaw, relativePitch,
+                                  coverageModel.filledCount, HeadCoverage.binCount))
+        if coverage >= HeadCoverage.finishPercent, !suggestFinish {
+            suggestFinish = true
+            ScanLog.shared.add("coverage \(coverage)% finish suggested")
+        }
+    }
+
+    private func receiveObject(_ state: ScanPoseState, fusion: ScanFusion) {
         if gravityDown == nil { gravityDown = motion.downDirection(rearCamera: position == .back) }
         let isTracking = state.isTracking || state.lostFrames < 3
-        if tracking != isTracking { tracking = isTracking }
+        if tracking != isTracking {
+            tracking = isTracking
+            ScanLog.shared.add(String(format: isTracking ? "tracking regained inl %.0f rms %.1fmm" : "tracking lost inl %.0f rms %.1fmm",
+                                      state.last.x, state.last.y * 1000))
+        }
         let offset = state.position - fusion.volumeCentre
         let metres = simd_length(offset)
         if distance == nil || abs((distance ?? 0) - metres) > 0.01 { distance = metres }
@@ -203,6 +474,25 @@ final class ScanSession: ObservableObject {
         if !segments[index] {
             segments[index] = true
             coverage = segments.filter { $0 }.count * 100 / Self.segmentCount
+            ScanLog.shared.add("segment \(index) now \(segments.filter { $0 }.count)/\(Self.segmentCount)")
+        }
+    }
+
+    private func publishDiagnostics(_ state: ScanPoseState) {
+        let now = CACurrentMediaTime()
+        guard now - lastDiagnostics >= Self.diagnosticsInterval else { return }
+        lastDiagnostics = now
+        let head = activeMode == .head
+        let poseOK = head ? faceVisible : (state.isTracking || state.lostFrames < 3)
+        let filled = head ? coverageModel.filledCount : segments.filter { $0 }.count
+        let total = head ? HeadCoverage.binCount : Self.segmentCount
+        let rate = Int((engine?.depthHz ?? 0).rounded())
+        let line = String(format: "SCAN %@ pose %@ icp %.1fmm inl %d%% bins %d/%d depth %dHz", activeMode.logName,
+                          poseOK ? "ok" : "lost", state.last.y * 1000, Int((state.last.w * 100).rounded()), filled, total, rate)
+        ScanDiagnostics.publish(line)
+        if now - lastSummary >= Self.summaryInterval {
+            lastSummary = now
+            ScanLog.shared.add(line)
         }
     }
 
@@ -221,10 +511,20 @@ final class ScanSession: ObservableObject {
         fusion?.end()
         startHint = nil
         notice = nil
+        ScanDiagnostics.clear()
+        if activeMode == .head {
+            faceSession.stop()
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.cameraReturnDelay) { [weak self] in
+                self?.onCameraRelease?(false)
+            }
+        } else {
+            onCaptureLock?(false)
+        }
     }
 
     func cancel() {
         guard phase != .idle else { return }
+        ScanLog.shared.add("scan cancelled")
         teardown()
         fusion?.release()
         phase = .idle
@@ -233,21 +533,23 @@ final class ScanSession: ObservableObject {
 
     func stop() {
         guard phase == .scanning, let fusion else { return }
+        ScanLog.shared.add("scan stop frames \(encodedFrames) coverage \(coverage)%")
         phase = .finishing
         teardown()
         let gravity = gravityDown
         let voxel = fusion.voxelSize
         let frames = encodedFrames
         let sensor = DepthSensor(position: position)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let headSpace = activeMode == .head
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             guard frames >= 8, let raw = fusion.extractMesh(),
-                  let mesh = ScanMeshProcessor.process(raw, gravityDown: gravity, voxelSize: voxel) else {
+                  let mesh = ScanMeshProcessor.process(raw, gravityDown: gravity, voxelSize: voxel, headSpace: headSpace) else {
                 DispatchQueue.main.async { self?.finish(record: nil, message: "Not enough surface captured. Try again and move more slowly") }
                 return
             }
             DispatchQueue.main.async {
                 let thumbnail = ScanSceneBundle(mesh: mesh).snapshot(size: CGSize(width: 512, height: 512))
-                DispatchQueue.global(qos: .userInitiated).async {
+                DispatchQueue.global(qos: .userInteractive).async {
                     let record = try? ScanStore.shared.saveModel(mesh, thumbnail: thumbnail, sensor: sensor)
                     DispatchQueue.main.async { self?.finish(record: record, message: "The scan could not be saved") }
                 }
@@ -259,6 +561,8 @@ final class ScanSession: ObservableObject {
         fusion?.release()
         phase = .idle
         onActiveChange?(false)
+        ScanLog.shared.add(record == nil ? "scan failed: \(message)" : "scan saved")
+        logCount = ScanLog.shared.count
         if let record {
             finished = record
         } else {

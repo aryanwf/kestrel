@@ -4,11 +4,13 @@ struct ScanControls: View {
     @ObservedObject var scan: ScanSession
     let position: CameraPosition
     @State private var showLibrary = false
+    @State private var copiedLog = false
     @ObservedObject private var store = ScanStore.shared
 
     var body: some View {
         VStack(spacing: 10) {
             messages
+            utilityRow
             HStack(spacing: 28) {
                 libraryButton
                 scanButton
@@ -34,7 +36,7 @@ struct ScanControls: View {
             }
             Text(scan.guidance)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundColor(scan.tracking ? .white : HUDStyle.amber)
+                .foregroundColor(scan.needsAttention ? HUDStyle.amber : .white)
                 .shadow(color: .black.opacity(0.6), radius: 3)
         } else if scan.phase == .finishing {
             HStack(spacing: 8) {
@@ -47,6 +49,53 @@ struct ScanControls: View {
             .frame(height: 32)
             .background(Capsule().fill(.ultraThinMaterial))
         }
+    }
+
+    @ViewBuilder
+    private var utilityRow: some View {
+        if scan.phase != .finishing {
+            HStack(spacing: 8) {
+                if scan.phase == .idle { modeButton }
+                if scan.logCount > 0 { copyLogButton }
+            }
+        }
+    }
+
+    private var modeButton: some View {
+        let mode = scan.effectiveMode(for: position)
+        return Button { scan.cycleMode(for: position) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: mode.symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(mode.title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundColor(HUDStyle.fg)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(Capsule().fill(.ultraThinMaterial))
+        }
+        .accessibilityLabel("Scan mode, \(mode.title)")
+    }
+
+    private var copyLogButton: some View {
+        Button {
+            scan.copyLog()
+            copiedLog = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedLog = false }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: copiedLog ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(copiedLog ? "Copied" : "Copy scan log")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundColor(HUDStyle.fg)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(Capsule().fill(.ultraThinMaterial))
+        }
+        .accessibilityLabel("Copy scan log")
     }
 
     private func note(_ text: String, colour: Color) -> some View {
@@ -158,6 +207,80 @@ struct ScanStatusPill: View {
 }
 
 struct ScanRing: View {
+    @ObservedObject var scan: ScanSession
+
+    var body: some View {
+        if scan.isHeadScan {
+            HeadCoverageRing(scan: scan)
+        } else {
+            SegmentRing(scan: scan)
+        }
+    }
+}
+
+struct HeadCoverageRing: View {
+    @ObservedObject var scan: ScanSession
+
+    private static let rowScale: [CGFloat] = [0.88, 0.94, 0.82]
+    private static let arrowGap: CGFloat = 16
+
+    var body: some View {
+        GeometryReader { geo in
+            let base = min(geo.size.width, geo.size.height)
+            let centre = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            let mirrored = scan.previewMirrored
+            ZStack {
+                ForEach(0..<HeadCoverage.rows, id: \.self) { row in
+                    ForEach(0..<HeadCoverage.columns, id: \.self) { column in
+                        let screen = screenIndex(column, mirrored: mirrored)
+                        let filled = scan.bins[row * HeadCoverage.columns + column]
+                        Circle()
+                            .trim(from: arc(screen, 0.12), to: arc(screen, 0.88))
+                            .stroke(filled ? NightVisionStyle.tint : Color.white.opacity(0.16),
+                                    style: StrokeStyle(lineWidth: row == 1 ? 5 : 3, lineCap: .round))
+                            .frame(width: base * Self.rowScale[row], height: base * Self.rowScale[row])
+                            .position(centre)
+                    }
+                }
+                if let target = scan.target, scan.faceVisible {
+                    arrow(for: target, base: base, centre: centre, mirrored: mirrored)
+                }
+            }
+            .animation(.easeOut(duration: 0.25), value: scan.bins)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func screenIndex(_ column: Int, mirrored: Bool) -> Int {
+        mirrored ? column : HeadCoverage.columns - 1 - column
+    }
+
+    private func arc(_ screen: Int, _ fraction: Double) -> CGFloat {
+        CGFloat(0.5 + (Double(screen) + fraction) / Double(HeadCoverage.columns * 2))
+    }
+
+    private func arrow(for target: HeadCoverage.Target, base: CGFloat, centre: CGPoint, mirrored: Bool) -> some View {
+        let row = target.bin / HeadCoverage.columns
+        let column = target.bin % HeadCoverage.columns
+        let screen = screenIndex(column, mirrored: mirrored)
+        let angle = Double(arc(screen, 0.5)) * 2 * .pi
+        let radius = base * Self.rowScale[row] / 2 + Self.arrowGap
+        let symbol: String
+        switch target.direction {
+        case .left: symbol = mirrored ? "arrow.left" : "arrow.right"
+        case .right: symbol = mirrored ? "arrow.right" : "arrow.left"
+        case .up: symbol = "arrow.up"
+        case .down: symbol = "arrow.down"
+        }
+        return Image(systemName: symbol)
+            .font(.system(size: 18, weight: .bold))
+            .foregroundColor(HUDStyle.amber)
+            .shadow(color: .black.opacity(0.6), radius: 3)
+            .position(x: centre.x + radius * CGFloat(cos(angle)), y: centre.y + radius * CGFloat(sin(angle)))
+    }
+}
+
+struct SegmentRing: View {
     @ObservedObject var scan: ScanSession
 
     var body: some View {
