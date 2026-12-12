@@ -98,7 +98,7 @@ struct ScanControls: View {
                         .fill(NightVisionStyle.tint)
                         .frame(width: 52, height: 52)
                         .overlay(
-                            Image(systemName: "cube.transparent")
+                            Image(systemName: "viewfinder")
                                 .font(.system(size: 20, weight: .semibold))
                                 .foregroundColor(.black.opacity(0.75))
                         )

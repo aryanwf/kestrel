@@ -16,7 +16,7 @@ struct ScanLibraryView: View {
                             .foregroundColor(NightVisionStyle.tint)
                         Text("No scans yet")
                             .font(.system(size: 16, weight: .semibold))
-                        Text("Turn on night vision and tap Scan to capture a 3D model or a 3D clip.")
+                        Text("Turn on night vision. Tap Scan for a 3D model, or Record for a 3D clip.")
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
@@ -44,7 +44,11 @@ struct ScanLibraryView: View {
             .navigationTitle("Scans")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: ScanRecord.self) { record in
-                ScanViewerView(record: record)
+                if record.kind == .clip {
+                    ClipPlayerView(record: record)
+                } else {
+                    ScanViewerView(record: record)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
