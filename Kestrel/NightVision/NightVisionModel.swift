@@ -10,7 +10,8 @@ final class NightVisionModel: ObservableObject {
     @Published private(set) var suggesting = false
     @Published private(set) var rendererFailed = false
 
-    let engine = NightVisionEngine()
+    let engine: NightVisionEngine?
+    let scan: ScanSession
 
     private var darkSamples = 0
     private var suggestionDismissed = false
@@ -22,6 +23,9 @@ final class NightVisionModel: ObservableObject {
     var isActive: Bool { source.nightVision }
 
     init() {
+        let created = NightVisionEngine()
+        engine = created
+        scan = ScanSession(engine: created)
         engine?.onSummary = { [weak self] summary in
             DispatchQueue.main.async { self?.receive(summary) }
         }
@@ -32,6 +36,7 @@ final class NightVisionModel: ObservableObject {
         let left = source.nightVision && !newSource.nightVision
         let positionChanged = source.position != newSource.position
         source = newSource
+        if !newSource.nightVision || positionChanged { scan.cancel() }
         if newSource.nightVision { suggesting = false }
         if left || !newSource.nightVision {
             engine?.reset()

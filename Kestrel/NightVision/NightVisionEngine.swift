@@ -35,6 +35,9 @@ final class NightVisionEngine {
     private var lastFrameTime = 0.0
     private var lastSummaryTime = 0.0
     private var smoothedInterval = 1.0 / 30
+    private var scanCapture = false
+    private var scanInput: ScanInput?
+    private var scanSequence = 0
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice() else { return nil }
@@ -62,6 +65,21 @@ final class NightVisionEngine {
         lock.lock()
         defer { lock.unlock() }
         return latestClusters
+    }
+
+    func setScanCapture(_ enabled: Bool) {
+        lock.lock()
+        scanCapture = enabled
+        scanInput = nil
+        lock.unlock()
+    }
+
+    func takeScanInput() -> ScanInput? {
+        lock.lock()
+        defer { lock.unlock() }
+        let input = scanInput
+        scanInput = nil
+        return input
     }
 
     func reset() {
@@ -109,6 +127,14 @@ final class NightVisionEngine {
                                sensor: frame.sensor)
         latestClusters = analysis.clusters
         lastFrameTime = now
+        if scanCapture {
+            scanSequence += 1
+            scanInput = ScanInput(depth: buffer, colour: frame.colour, intrinsics: frame.intrinsics,
+                                  geometryBasis: DepthOrientation(quarterTurns: frame.orientation.quarterTurns, mirrored: false).basis,
+                                  imageBasis: frame.imageOrientation.basis,
+                                  minRange: frame.sensor.minRangeMetres, maxRange: frame.sensor.maxRangeMetres,
+                                  displayMirrored: frame.orientation.mirrored, sequence: scanSequence)
+        }
         let due = now - lastSummaryTime >= 0.15
         if due { lastSummaryTime = now }
         lock.unlock()

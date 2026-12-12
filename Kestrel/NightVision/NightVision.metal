@@ -306,7 +306,7 @@ vertex DotOut dotVertex(uint vertexID [[vertex_id]],
 
     float t = saturate((depth - u.range.x) / (u.range.y - u.range.x));
     float eased = t * t * (3.0 - 2.0 * t);
-    float3 colour = gradient(eased, u.palette0.xyz, u.palette1.xyz, u.palette2.xyz, u.palette3.xyz) * 0.92;
+    float3 colour = gradient(eased, u.palette0.xyz, u.palette1.xyz, u.palette2.xyz, u.palette3.xyz) * 0.92 * u.pivot.y;
     colour = mix(colour, float3(1.0), 0.22 * edge);
     float alpha = mix(1.0, 0.3, smoothstep(0.35, 1.0, t));
 
