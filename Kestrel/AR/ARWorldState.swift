@@ -60,6 +60,21 @@ final class ARWorldState {
     private var blendTime = 0.0
 
     private var effectsValue = AREffects()
+    private var pulseRequested = false
+
+    func requestPulse() {
+        lock.lock()
+        pulseRequested = true
+        lock.unlock()
+    }
+
+    func takePulse() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let requested = pulseRequested
+        pulseRequested = false
+        return requested
+    }
 
     var effects: AREffects {
         get {

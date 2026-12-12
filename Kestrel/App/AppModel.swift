@@ -225,9 +225,18 @@ final class AppModel: ObservableObject {
     }
 
     private var identRequested: Set<Int> = []
+    private var pulsedLockID = -1
 
     private func applyLock(_ state: TargetLockState?) {
         lock = state
+        if let state, state.phase == .locked {
+            if state.id != pulsedLockID {
+                pulsedLockID = state.id
+                ar.requestPulse()
+            }
+        } else if state == nil {
+            pulsedLockID = -1
+        }
         guard let state, state.phase == .locked, let crop = state.referenceCrop,
               !identRequested.contains(state.id), CACurrentMediaTime() - state.startedAt > 0.5,
               max(crop.width, crop.height) >= 48 else { return }

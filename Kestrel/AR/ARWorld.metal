@@ -196,6 +196,23 @@ fragment float4 arPlaneFragment(ARPlaneOut in [[stage_in]],
         dotMask *= saturate(1.0 - (pixel - 0.15) * 5.0);
         alpha += dotMask * (0.30 + wave * 0.6);
     }
+    if ((flags & 2u) != 0u) {
+        float2 fine = in.local / 0.5;
+        float2 coarse = in.local / 2.0;
+        float fineDensity = max(fwidth(fine.x), fwidth(fine.y));
+        float coarseDensity = max(fwidth(coarse.x), fwidth(coarse.y));
+        float2 fineDistance = abs(fract(fine - 0.5) - 0.5) / max(fwidth(fine), float2(1e-5));
+        float2 coarseDistance = abs(fract(coarse - 0.5) - 0.5) / max(fwidth(coarse), float2(1e-5));
+        float fineLine = (1.0 - saturate(min(fineDistance.x, fineDistance.y) - 0.1)) * saturate(1.0 - (fineDensity - 0.25) * 4.0);
+        float coarseLine = (1.0 - saturate(min(coarseDistance.x, coarseDistance.y) * 0.8 - 0.1)) * saturate(1.0 - (coarseDensity - 0.25) * 4.0);
+        float front = exp(-pow((age * 2.4 - fromCentre) / 0.4, 2.0));
+        float scan = 1.0 + 2.6 * exp(-age * 1.1) + front * 2.0;
+        float lines = fineLine * 0.10 + coarseLine * 0.20;
+        alpha += lines * scan * (1.0 + wave * 3.0);
+
+        float edgeDistance = (1.0 - in.edge) * in.height;
+        alpha += exp(-edgeDistance * 9.0) * (0.22 + 0.5 * exp(-age * 1.1)) * (1.0 + wave * 1.5);
+    }
     alpha *= reveal * cameraFade * u.view.w;
     if (alpha < 0.01) discard_fragment();
     return float4(colour, saturate(alpha));

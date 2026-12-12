@@ -8,6 +8,9 @@ enum ARKey {
     static let dustMap = "arDustMap"
     static let dotsOnly = "arDotsOnly"
     static let intensity = "arIntensity"
+    static let grid = "arGrid"
+    static let autoPulse = "arAutoPulse"
+    static let pulseInterval = "arPulseInterval"
 }
 
 enum ARSupport {
@@ -19,8 +22,9 @@ struct AREffects: Equatable {
     var dustMap = false
     var dotsOnly = false
     var intensity = 0.7
-
-    var needsPlanes: Bool { dustMap }
+    var grid = true
+    var autoPulse = false
+    var pulseInterval = 10.0
 }
 
 enum ARSettings {
@@ -40,7 +44,10 @@ enum ARSettings {
             boxes3D: bool(ARKey.boxes3D, default: true),
             dustMap: bool(ARKey.dustMap, default: false),
             dotsOnly: bool(ARKey.dotsOnly, default: false),
-            intensity: defaults.object(forKey: ARKey.intensity) == nil ? 0.7 : min(max(defaults.double(forKey: ARKey.intensity), 0.2), 1))
+            intensity: defaults.object(forKey: ARKey.intensity) == nil ? 0.7 : min(max(defaults.double(forKey: ARKey.intensity), 0.2), 1),
+            grid: bool(ARKey.grid, default: true),
+            autoPulse: bool(ARKey.autoPulse, default: false),
+            pulseInterval: defaults.object(forKey: ARKey.pulseInterval) == nil ? 10 : max(defaults.double(forKey: ARKey.pulseInterval), 3))
     }
 }
 

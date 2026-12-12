@@ -158,6 +158,7 @@ struct HUDRootView: View {
 
         if now - lastTapTime < Self.doubleTap, hypot(start.x - lastTapPoint.x, start.y - lastTapPoint.y) < 50 {
             lastTapTime = 0
+            ar.requestPulse()
             model.unlock()
             return
         }

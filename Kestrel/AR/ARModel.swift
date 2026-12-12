@@ -63,6 +63,11 @@ final class ARModel: ObservableObject {
         controller.run(reset: false)
     }
 
+    func requestPulse() {
+        guard isActive else { return }
+        world.requestPulse()
+    }
+
     func overlayContext(now: Double) -> AROverlayContext? {
         guard isActive, boxesEnabled, let pose = world.latest() else { return nil }
         return AROverlayContext(pose: pose, blend: world.worldBlend(now: now))
