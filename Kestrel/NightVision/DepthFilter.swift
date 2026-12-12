@@ -13,6 +13,7 @@ final class DepthFilter {
     private static let holdFrames: UInt8 = 2
     private static let minimumAge: UInt8 = 2
     private static let minimumNeighbours = 2
+    private static let holeNeighbours = 6
 
     init() {
         reset()
@@ -69,6 +70,33 @@ final class DepthFilter {
         }
     }
 
+    private func holeValue(gx: Int, gy: Int) -> Float {
+        let gw = Self.width
+        let gh = Self.height
+        var sum: Float = 0
+        var smallest = Float.greatestFiniteMagnitude
+        var largest: Float = 0
+        var count = 0
+        for dy in -1...1 {
+            let ny = gy + dy
+            guard ny >= 0, ny < gh else { continue }
+            for dx in -1...1 where dx != 0 || dy != 0 {
+                let nx = gx + dx
+                guard nx >= 0, nx < gw else { continue }
+                let neighbour = ny * gw + nx
+                let value = filtered[neighbour]
+                guard value > 0, ages[neighbour] >= Self.minimumAge else { continue }
+                sum += value
+                smallest = min(smallest, value)
+                largest = max(largest, value)
+                count += 1
+            }
+        }
+        guard count >= Self.holeNeighbours else { return 0 }
+        let mean = sum / Float(count)
+        return largest - smallest < 0.015 + 0.03 * mean ? mean : 0
+    }
+
     func emit(into target: UnsafeMutablePointer<Float>) {
         let gw = Self.width
         let gh = Self.height
@@ -76,7 +104,11 @@ final class DepthFilter {
             for gx in 0..<gw {
                 let index = gy * gw + gx
                 let depth = filtered[index]
-                if depth <= 0 || ages[index] < Self.minimumAge {
+                if depth <= 0 {
+                    target[index] = holeValue(gx: gx, gy: gy)
+                    continue
+                }
+                if ages[index] < Self.minimumAge {
                     target[index] = 0
                     continue
                 }

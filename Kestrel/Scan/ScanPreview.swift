@@ -32,7 +32,8 @@ final class ScanPreview {
     }
 
     func draw(_ encoder: MTLRenderCommandEncoder, fusion: ScanFusion, size: CGSize, focal: Float, scale: Float,
-              yaw: Float, pitch: Float, mirrored: Bool, tint: SIMD4<Float>) {
+              yaw: Float, pitch: Float, mirrored: Bool, tint: SIMD4<Float>,
+              palette: (stops: [SIMD4<Float>], range: SIMD2<Float>)? = nil, pivot: Float? = nil) {
         guard let vertices = fusion.previewVertices, let normals = fusion.previewNormals,
               let colours = fusion.previewColours, fusion.lastIntrinsics.x > 0 else { return }
         let spacing = 2 / fusion.lastIntrinsics.x * focal * Float(size.height) / 2
@@ -40,9 +41,12 @@ final class ScanPreview {
         var uniforms = ScanDrawParams(
             view: SIMD4(Float(size.width), Float(size.height), focal, scale),
             trig: SIMD4(cos(yaw), sin(yaw), cos(pitch), sin(pitch)),
-            pivot: SIMD4(fusion.volumeCentre.z, 0, 0, 0),
-            look: SIMD4(mirrored ? 1 : 0, 0.55, points, 0),
-            tint: tint)
+            pivot: SIMD4(pivot ?? fusion.volumeCentre.z, 0, 0, 0),
+            look: SIMD4(mirrored ? 1 : 0, palette == nil ? 0.55 : 0, points, 0),
+            tint: SIMD4(tint.x, tint.y, tint.z, palette == nil ? 0 : 1),
+            range: SIMD4(palette?.range.x ?? 0, palette?.range.y ?? 1, 0, 0),
+            palette0: palette?.stops[0] ?? .zero, palette1: palette?.stops[1] ?? .zero,
+            palette2: palette?.stops[2] ?? .zero, palette3: palette?.stops[3] ?? .zero)
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setVertexTexture(vertices, index: 0)
