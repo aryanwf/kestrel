@@ -21,6 +21,7 @@ struct ARPlaneUniforms {
 
 enum AREffectFlag {
     static let planeDots: Float = 1
+    static let grid: Float = 2
     static let decimate: Float = 4
 }
 

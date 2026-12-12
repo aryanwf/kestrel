@@ -19,6 +19,11 @@ final class ARRenderer: NSObject, MTKViewDelegate {
     private var thermal = ProcessInfo.processInfo.thermalState
     private var draws: [ARPlaneDraw] = []
     private var observer: NSObjectProtocol?
+    private var pulseStart = -100.0
+    private var pulseOrigin = SIMD3<Float>(0, 0, 0)
+
+    private static let pulseSeconds = 1.5
+    private static let pulseReach: Float = 12
 
     init?(view: MTKView, model: ARModel) {
         guard let scene = model.scene,
@@ -119,11 +124,12 @@ final class ARRenderer: NSObject, MTKViewDelegate {
                 drawBackground(encoder, frame: frame, luma: luma.1, chroma: chroma.1, orientation: orientation, size: size)
             }
             let strength = Float(effects.intensity) * Float(world.worldBlend(now: now)) * thermalScale
-            if effects.dustMap, strength > 0.01 {
+            if (effects.dustMap || effects.grid), strength > 0.01 {
+                updatePulse(effects, now: now, camera: frame.camera.transform.columns.3)
                 var uniforms = makeUniforms(frame: frame, orientation: orientation, size: size, drawable: view.drawableSize,
-                                            now: now, strength: strength, view: view)
+                                            now: now, strength: strength, view: view, effects: effects)
                 drawPlanes(encoder, uniforms: &uniforms)
-                drawDust(encoder, uniforms: &uniforms)
+                if effects.dustMap { drawDust(encoder, uniforms: &uniforms) }
             }
             encoder.endEncoding()
         }
@@ -142,20 +148,40 @@ final class ARRenderer: NSObject, MTKViewDelegate {
         }
     }
 
+    private func updatePulse(_ effects: AREffects, now: Double, camera: SIMD4<Float>) {
+        let requested = world.takePulse()
+        let due = effects.autoPulse && now - pulseStart > effects.pulseInterval
+        guard requested || due else { return }
+        pulseStart = now
+        pulseOrigin = SIMD3(camera.x, camera.y, camera.z)
+    }
+
+    private func pulseValues(now: Double) -> (origin: SIMD3<Float>, radius: Float, strength: Float) {
+        let progress = Float((now - pulseStart) / Self.pulseSeconds)
+        guard progress >= 0, progress < 1 else { return (pulseOrigin, 0, 0) }
+        let eased = 1 - pow(1 - progress, 2.2)
+        return (pulseOrigin, Self.pulseReach * eased, pow(1 - progress, 1.4) * 0.9)
+    }
+
     private func makeUniforms(frame: ARFrame, orientation: UIInterfaceOrientation, size: CGSize, drawable: CGSize,
-                              now: Double, strength: Float, view: MTKView) -> ARUniforms {
+                              now: Double, strength: Float, view: MTKView, effects: AREffects) -> ARUniforms {
         let camera = frame.camera
         let projection = camera.projectionMatrix(for: orientation, viewportSize: size, zNear: 0.05, zFar: 200)
         let position = camera.transform.columns.3
         var flags: Float = 0
-        if thermal != .nominal && thermal != .fair { flags += AREffectFlag.decimate }
-        if thermal == .nominal || thermal == .fair { flags += AREffectFlag.planeDots }
+        let cool = thermal == .nominal || thermal == .fair
+        if !cool { flags += AREffectFlag.decimate }
+        if cool, effects.dustMap { flags += AREffectFlag.planeDots }
+        if effects.grid { flags += AREffectFlag.grid }
+        let pulse = pulseValues(now: now)
 
         var uniforms = ARUniforms()
         uniforms.viewProjection = projection * camera.viewMatrix(for: orientation)
         uniforms.camera = SIMD4(position.x, position.y, position.z, scene.dust.time(at: now))
         uniforms.view = SIMD4(Float(drawable.width), Float(drawable.height), Float(view.contentScaleFactor), strength)
         uniforms.range = SIMD4(0.4, 6, 2.4, flags)
+        uniforms.pulse = SIMD4(pulse.origin.x, pulse.origin.y, pulse.origin.z, pulse.radius)
+        uniforms.pulseShape = SIMD4(0.9, pulse.strength, 0, 0)
         uniforms.palette0 = palette[0]
         uniforms.palette1 = palette[1]
         uniforms.palette2 = palette[2]
