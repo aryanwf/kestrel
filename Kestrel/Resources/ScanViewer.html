@@ -94,7 +94,7 @@ footer > * { pointer-events: auto; }
 }
 .row label { white-space: nowrap; font-weight: 550; }
 .row output { font: 500 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; min-width: 5.2em; text-align: right; color: var(--text); }
-.row[hidden], .modes[hidden] { display: none; }
+.row[hidden], .modes[hidden], .modes button[hidden] { display: none; }
 .play {
   width: 32px; height: 32px; border-radius: 50%; border: 0; flex: none;
   background: var(--tint); color: #04131a; display: grid; place-items: center; padding: 0;
@@ -166,6 +166,7 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 
       <output id="slider-value"></output>
     </div>
     <div class="glass modes" id="modes">
+      <button data-mode="textured" hidden>Textured</button>
       <button data-mode="colour" class="active">Colour</button>
       <button data-mode="clay">Clay</button>
       <button data-mode="wireframe">Wireframe</button>
@@ -176,29 +177,33 @@ input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 
 </div>
 <script id="scan-meta" type="application/json">__KESTREL_META__</script>
 <script id="scan-data" type="application/octet-stream">__KESTREL_DATA__</script>
+<script id="scan-texture" type="application/octet-stream">__KESTREL_TEXTURE__</script>
 <script>
 "use strict";
 
 const TINT = [0.36, 0.86, 1.0];
 const FIELD_OF_VIEW = 40 * Math.PI / 180;
-const MODE_IDS = { colour: 0, clay: 1, wireFill: 2, wireLine: 3, dots: 4 };
+const MODE_IDS = { colour: 0, clay: 1, wireFill: 2, wireLine: 3, dots: 4, textured: 5 };
 
 const VERTEX_SOURCE = `
 attribute vec3 aPosition;
 attribute vec3 aNormal;
 attribute vec3 aColour;
+attribute vec2 aUV;
 uniform mat4 uView;
 uniform mat4 uProjection;
 uniform mat3 uNormalMatrix;
 uniform float uPointSize;
 varying vec3 vNormal;
 varying vec3 vColour;
+varying vec2 vUV;
 varying vec3 vViewPosition;
 void main() {
   vec4 viewPosition = uView * vec4(aPosition, 1.0);
   vViewPosition = viewPosition.xyz;
   vNormal = uNormalMatrix * aNormal;
   vColour = aColour;
+  vUV = aUV;
   gl_Position = uProjection * viewPosition;
   gl_PointSize = max(1.5, uPointSize / max(-viewPosition.z, 0.0001));
 }`;
@@ -207,10 +212,16 @@ const FRAGMENT_SOURCE = `
 precision highp float;
 varying vec3 vNormal;
 varying vec3 vColour;
+varying vec2 vUV;
 varying vec3 vViewPosition;
 uniform vec3 uLight;
 uniform float uMode;
+uniform sampler2D uTexture;
 void main() {
+  if (uMode > 4.5) {
+    gl_FragColor = vec4(texture2D(uTexture, vUV).rgb, 1.0);
+    return;
+  }
   if (uMode > 3.5) {
     vec2 offset = gl_PointCoord * 2.0 - 1.0;
     float radiusSquared = dot(offset, offset);
@@ -337,10 +348,12 @@ const scan = {
   radius: 1,
   spacing: 0.01,
   edges: null,
+  uvs: null,
+  textureImage: null,
 };
 
 const state = {
-  mode: "colour",
+  mode: meta.texture ? "textured" : "colour",
   lightAngle: 35,
   dotScale: 1,
   playing: true,
@@ -567,6 +580,7 @@ function prepareScan(payload) {
   scan.indices = meta.indexBytes === 2
     ? new Uint16Array(buffer, base + indexOffset, indexCount)
     : new Uint32Array(buffer, base + indexOffset, indexCount);
+  if (meta.texture) scan.uvs = new Uint16Array(buffer, base + meta.uvOffset, count * 2);
   computeNormals();
 }
 
@@ -682,6 +696,8 @@ function initialiseGraphics() {
     positionBuffer: createBuffer(gl.ARRAY_BUFFER, scan.positions),
     colourBuffer: createBuffer(gl.ARRAY_BUFFER, scan.colours),
     normalBuffer: scan.normals ? createBuffer(gl.ARRAY_BUFFER, scan.normals) : null,
+    uvBuffer: scan.uvs ? createBuffer(gl.ARRAY_BUFFER, scan.uvs) : null,
+    texture: null,
     indexBuffer: scan.indices ? createBuffer(gl.ELEMENT_ARRAY_BUFFER, scan.indices) : null,
     edgeBuffer: null,
     edgeCount: 0,
@@ -690,6 +706,57 @@ function initialiseGraphics() {
     cornerBuffer: createBuffer(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3])),
   };
   if (state.mode === "wireframe") ensureEdges();
+  needsDraw = true;
+}
+
+function loadTexture() {
+  const element = document.getElementById("scan-texture");
+  if (!meta.texture || !element) return;
+  const url = URL.createObjectURL(new Blob([decodeBase64(element.textContent)], { type: "image/jpeg" }));
+  const image = new Image();
+  image.onload = () => {
+    scan.textureImage = image;
+    uploadTexture();
+    URL.revokeObjectURL(url);
+  };
+  image.onerror = () => {
+    console.warn("The texture could not be decoded");
+    URL.revokeObjectURL(url);
+  };
+  image.src = url;
+}
+
+function uploadTexture() {
+  if (!gl || contextLost || !resources || !scan.textureImage) return;
+  let source = scan.textureImage;
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  if (source.naturalWidth > limit) {
+    const shrunk = document.createElement("canvas");
+    shrunk.width = limit;
+    shrunk.height = limit;
+    shrunk.getContext("2d").drawImage(source, 0, 0, limit, limit);
+    source = shrunk;
+  }
+  const width = source.naturalWidth || source.width;
+  const height = source.naturalHeight || source.height;
+  const powerOfTwo = (value) => (value & (value - 1)) === 0;
+  const mipmapped = isWebGL2 || (powerOfTwo(width) && powerOfTwo(height));
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  if (mipmapped) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  } else {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  }
+  const anisotropy = gl.getExtension("EXT_texture_filter_anisotropic");
+  if (anisotropy) gl.texParameterf(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  resources.texture = texture;
   needsDraw = true;
 }
 
@@ -807,8 +874,18 @@ function drawScene() {
   const positionLocation = gl.getAttribLocation(mesh.program, "aPosition");
   const normalLocation = gl.getAttribLocation(mesh.program, "aNormal");
   const colourLocation = gl.getAttribLocation(mesh.program, "aColour");
+  const uvLocation = gl.getAttribLocation(mesh.program, "aUV");
   setAttribute(positionLocation, resources.positionBuffer, 3, gl.FLOAT, false);
   setAttribute(colourLocation, resources.colourBuffer, 3, gl.UNSIGNED_BYTE, true);
+  if (resources.uvBuffer) {
+    setAttribute(uvLocation, resources.uvBuffer, 2, gl.UNSIGNED_SHORT, true);
+  } else {
+    gl.disableVertexAttribArray(uvLocation);
+    gl.vertexAttrib2f(uvLocation, 0, 0);
+  }
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, resources.texture);
+  gl.uniform1i(mesh.uniforms.uTexture, 0);
   if (resources.normalBuffer) {
     setAttribute(normalLocation, resources.normalBuffer, 3, gl.FLOAT, false);
   } else {
@@ -827,13 +904,15 @@ function drawScene() {
   } else if (state.mode === "wireframe") {
     drawWireframe(mesh);
   } else {
-    gl.uniform1f(mesh.uniforms.uMode, state.mode === "clay" ? MODE_IDS.clay : MODE_IDS.colour);
+    const textured = state.mode === "textured" && resources.texture;
+    gl.uniform1f(mesh.uniforms.uMode, state.mode === "clay" ? MODE_IDS.clay : (textured ? MODE_IDS.textured : MODE_IDS.colour));
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, resources.indexBuffer);
     gl.drawElements(gl.TRIANGLES, scan.indices.length, indexType, 0);
   }
   gl.disableVertexAttribArray(positionLocation);
   gl.disableVertexAttribArray(colourLocation);
   gl.disableVertexAttribArray(normalLocation);
+  gl.disableVertexAttribArray(uvLocation);
 }
 
 function drawWireframe(mesh) {
@@ -1075,6 +1154,7 @@ canvas.addEventListener("webglcontextrestored", () => {
   contextLost = false;
   setupContext();
   initialiseGraphics();
+  uploadTexture();
 });
 
 function setupContext() {
@@ -1287,6 +1367,10 @@ function bindControls() {
     setPlaying(true);
     setClipTime(0);
   }
+  if (meta.texture) {
+    elements.modes.querySelector('[data-mode="textured"]').hidden = false;
+    setMode(state.mode);
+  }
   updateSliderLabel();
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener("resize", resizeCanvas);
@@ -1320,6 +1404,7 @@ async function start() {
     bindControls();
     resizeCanvas();
     initialiseGraphics();
+    loadTexture();
     resetCamera(false);
     messageBox.classList.add("gone");
     requestAnimationFrame(tick);

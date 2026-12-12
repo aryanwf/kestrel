@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import WebKit
 import simd
 
@@ -11,8 +12,15 @@ enum ScanHTMLDetail: CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .standard: return "Standard (~100k triangles)"
+        case .standard: return "Standard (smaller file)"
         case .full: return "Full detail"
+        }
+    }
+
+    var textureSide: Int? {
+        switch self {
+        case .standard: return 2048
+        case .full: return nil
         }
     }
 
@@ -41,9 +49,10 @@ enum ScanHTMLError: Error {
 enum ScanHTMLExporter {
     private static let metaToken = "__KESTREL_META__"
     private static let dataToken = "__KESTREL_DATA__"
+    private static let textureToken = "__KESTREL_TEXTURE__"
 
-    static func export(_ mesh: ScanMesh, name: String, date: Date, detail: ScanHTMLDetail) throws -> URL {
-        let reduced = ScanMeshProcessor.decimated(mesh, maxTriangles: detail.triangleLimit)
+    static func export(_ mesh: ScanMesh, textured: ScanTexturedModel?, name: String, date: Date, detail: ScanHTMLDetail) throws -> URL {
+        let reduced = textured?.mesh ?? ScanMeshProcessor.decimated(mesh, maxTriangles: detail.triangleLimit)
         guard reduced.vertexCount > 0, reduced.triangleCount > 0 else { throw ScanHTMLError.failed }
         let box = reduced.bounds
         var blob = quantisedPositions(reduced.positions, low: box.low, high: box.high)
@@ -55,7 +64,7 @@ enum ScanHTMLExporter {
         } else {
             blob.append(reduced.indices.withUnsafeBytes { Data($0) })
         }
-        let meta: [String: Any] = [
+        var meta: [String: Any] = [
             "kind": "mesh",
             "name": name,
             "date": isoString(date),
@@ -64,7 +73,15 @@ enum ScanHTMLExporter {
             "indexBytes": usesShortIndices ? 2 : 4,
             "box": boxDictionary(low: box.low, high: box.high),
         ]
-        return try write(meta: meta, blob: blob, name: name)
+        var texture: Data?
+        if let textured {
+            pad(&blob)
+            meta["texture"] = true
+            meta["uvOffset"] = blob.count
+            blob.append(quantisedUVs(reduced.uvs))
+            texture = detail.textureSide.map { resized(textured.jpeg, side: $0) } ?? textured.jpeg
+        }
+        return try write(meta: meta, blob: blob, name: name, texture: texture)
     }
 
     static func export(_ frames: ClipPointFrames, name: String, date: Date) throws -> URL {
@@ -88,10 +105,10 @@ enum ScanHTMLExporter {
             "duration": frames.duration,
             "box": boxDictionary(low: low, high: high),
         ]
-        return try write(meta: meta, blob: blob, name: name)
+        return try write(meta: meta, blob: blob, name: name, texture: nil)
     }
 
-    private static func write(meta: [String: Any], blob: Data, name: String) throws -> URL {
+    private static func write(meta: [String: Any], blob: Data, name: String, texture: Data?) throws -> URL {
         guard let templateURL = Bundle.main.url(forResource: "ScanViewer", withExtension: "html"),
               let template = try? String(contentsOf: templateURL, encoding: .utf8) else { throw ScanHTMLError.missingTemplate }
         var fullMeta = meta
@@ -109,6 +126,7 @@ enum ScanHTMLExporter {
         let html = template
             .replacingOccurrences(of: metaToken, with: metaText)
             .replacingOccurrences(of: dataToken, with: payload.base64EncodedString())
+            .replacingOccurrences(of: textureToken, with: texture?.base64EncodedString() ?? "")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ScanExports", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -129,6 +147,26 @@ enum ScanHTMLExporter {
         var data = values.withUnsafeBytes { Data($0) }
         pad(&data)
         return data
+    }
+
+    private static func quantisedUVs(_ coordinates: [SIMD2<Float>]) -> Data {
+        var values = [UInt16](repeating: 0, count: coordinates.count * 2)
+        for (i, coordinate) in coordinates.enumerated() {
+            values[i * 2] = UInt16(max(0, min(65535, (coordinate.x * 65535).rounded())))
+            values[i * 2 + 1] = UInt16(max(0, min(65535, (coordinate.y * 65535).rounded())))
+        }
+        var data = values.withUnsafeBytes { Data($0) }
+        pad(&data)
+        return data
+    }
+
+    private static func resized(_ jpeg: Data, side: Int) -> Data {
+        guard let image = UIImage(data: jpeg), Int(max(image.size.width, image.size.height)) > side else { return jpeg }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: side, height: side)
+        let scaled = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        return scaled.jpegData(compressionQuality: 0.85) ?? jpeg
     }
 
     private static func colourBytes(_ colours: [SIMD4<UInt8>]) -> Data {
@@ -178,7 +216,8 @@ final class ScanHTMLController: ObservableObject {
     func exportModel(_ record: ScanRecord, mesh: ScanMesh? = nil, detail: ScanHTMLDetail, outcome: Outcome) {
         run(outcome) {
             guard let source = mesh ?? ScanStore.shared.mesh(for: record) else { throw ScanHTMLError.failed }
-            return try ScanHTMLExporter.export(source, name: record.name, date: record.date, detail: detail)
+            return try ScanHTMLExporter.export(source, textured: ScanStore.shared.texturedModel(for: record), name: record.name,
+                                               date: record.date, detail: detail)
         }
     }
 
