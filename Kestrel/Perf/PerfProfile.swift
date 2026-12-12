@@ -4,6 +4,7 @@ enum PerfProfile: String, CaseIterable {
     case fast
     case balanced
     case maximum = "max"
+    case ultra
 
     static var current: PerfProfile { Settings.perfProfile }
 
@@ -12,6 +13,7 @@ enum PerfProfile: String, CaseIterable {
         case .fast: return "FAST"
         case .balanced: return "BALANCED"
         case .maximum: return "MAX"
+        case .ultra: return "ULTRA"
         }
     }
 
@@ -20,6 +22,7 @@ enum PerfProfile: String, CaseIterable {
         case .fast: return "1080p60, YOLO26n. Lowest latency and heat; plates every 2nd detection on 3 vehicles."
         case .balanced: return "1080p45, YOLO26l. Plates on 5 vehicles every detection, always-accurate lock, more ID crops."
         case .maximum: return "1080p30, YOLO26l on every frame, plates every frame, the most ID crops. Hottest."
+        case .ultra: return "Most accurate. YOLO26x at 30 fps. Uses more power."
         }
     }
 
@@ -27,7 +30,7 @@ enum PerfProfile: String, CaseIterable {
         switch self {
         case .fast: return 60
         case .balanced: return 45
-        case .maximum: return 30
+        case .maximum, .ultra: return 30
         }
     }
 
@@ -37,7 +40,7 @@ enum PerfProfile: String, CaseIterable {
         switch self {
         case .fast: return 6
         case .balanced: return 3
-        case .maximum: return 2
+        case .maximum, .ultra: return 2
         }
     }
 
@@ -45,14 +48,14 @@ enum PerfProfile: String, CaseIterable {
         switch self {
         case .fast: return 2
         case .balanced: return 3
-        case .maximum: return 4
+        case .maximum, .ultra: return 4
         }
     }
 
     var classifierPerWindow: Int {
         switch self {
         case .fast: return 1
-        case .balanced, .maximum: return 3
+        case .balanced, .maximum, .ultra: return 3
         }
     }
 
@@ -60,7 +63,7 @@ enum PerfProfile: String, CaseIterable {
         switch self {
         case .fast: return 0.5
         case .balanced: return 0.3
-        case .maximum: return 0.25
+        case .maximum, .ultra: return 0.25
         }
     }
 
@@ -73,6 +76,9 @@ enum PerfProfile: String, CaseIterable {
     func detector(thermal: ProcessInfo.ThermalState) -> DetectorChoice {
         switch self {
         case .fast: return .n
+        case .ultra:
+            if thermal.rawValue >= ProcessInfo.ThermalState.critical.rawValue { return .m }
+            return thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? .l : .x
         case .balanced, .maximum:
             if thermal.rawValue >= ProcessInfo.ThermalState.critical.rawValue { return .s }
             return thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? .m : .l
@@ -84,7 +90,7 @@ enum PerfProfile: String, CaseIterable {
         switch self {
         case .fast: return (hot || adaptiveHalved) ? 30 : 60
         case .balanced: return (hot || adaptiveHalved) ? 30 : 45
-        case .maximum: return thermal == .critical ? 15 : 30
+        case .maximum, .ultra: return thermal == .critical ? 15 : 30
         }
     }
 
@@ -94,7 +100,7 @@ enum PerfProfile: String, CaseIterable {
         switch self {
         case .fast: return hot ? (6, 3) : (2, 3)
         case .balanced: return hot ? (3, 3) : (1, 5)
-        case .maximum: return hot ? (2, 5) : (1, 5)
+        case .maximum, .ultra: return hot ? (2, 5) : (1, 5)
         }
     }
 }

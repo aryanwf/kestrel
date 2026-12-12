@@ -29,7 +29,7 @@ Open Settings (gear, top right):
 
 | Model | Use | Licence |
 | --- | --- | --- |
-| YOLO26 n / s / m / l | Object detection | AGPL |
+| YOLO26 n / s / m / l / x | Object detection | AGPL |
 | Plate model | Plate outlines | AGPL |
 | AutoVision | Car classifier | PolyForm Noncommercial |
 | MobileCLIP2 | Car reranker | Apple research licence |

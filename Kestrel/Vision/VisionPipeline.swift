@@ -57,6 +57,7 @@ final class VisionPipeline {
     private var detCredit = 1.0
     private var frameCounter = 0
     private var bench: BenchRun?
+    private var budget = DetectorBudget()
 
     private var failedChoice: DetectorChoice?
 
@@ -252,6 +253,7 @@ final class VisionPipeline {
             inputInterval = 1.0 / Double(wantedProfile.cameraFPS)
             detCredit = 1
             failedChoice = nil
+            budget.reset()
         }
         let state = thermal
         let effective = effectiveThermal()
@@ -321,8 +323,11 @@ final class VisionPipeline {
         lock.lock()
 
         adaptive.record(ms: result.inferenceMs, at: CACurrentMediaTime(),
-                        eligible: profile != .maximum && inputInterval < 1.0 / (Double(profile.cameraFPS) * 0.75))
+                        eligible: profile != .maximum && profile != .ultra && inputInterval < 1.0 / (Double(profile.cameraFPS) * 0.75))
         let reduced = adaptive.halved
+        if profile == .ultra {
+            budget.record(ms: result.inferenceMs, at: CACurrentMediaTime())
+        }
         if pending >= 2 {
             lock.unlock()
             return
@@ -416,6 +421,9 @@ final class VisionPipeline {
             mode: mode,
             plateStatus: plateFinder.formatProblem ?? plateFinder.loadError
         )
+        lock.lock()
+        snapshot.rateNotice = profile == .ultra ? budget.notice : nil
+        lock.unlock()
         var info = tracker.info
         let centre = motion.map(CGPoint(x: 0.5, y: 0.5))
         info.cmcDX = (Double(centre.x) - 0.5) * Double(frameSize.width)

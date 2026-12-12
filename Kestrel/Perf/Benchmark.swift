@@ -80,6 +80,15 @@ struct BenchEntry: Codable, Equatable {
     var p95Ms: Double
     var hz: Double
     var samples: Int
+
+    private static let tiers = [60, 45, 30]
+
+    var achievableFPS: Double { meanMs > 0 ? 1000 / meanMs : 0 }
+
+    var fitText: String {
+        guard let tier = Self.tiers.first(where: { achievableFPS >= Double($0) }) else { return "below 30 fps" }
+        return "fits \(tier) fps"
+    }
 }
 
 struct BenchReport: Codable, Equatable {
@@ -97,7 +106,7 @@ struct BenchReport: Codable, Equatable {
     var text: String {
         var lines = ["Kestrel benchmark: \(device), camera \(Int(cameraFPS.rounded())) fps, profile \(profile), thermal \(thermalStart) to \(thermalEnd)"]
         for e in entries {
-            lines.append(String(format: "YOLO26%@ mean %.1f ms, p95 %.1f ms, %.0f Hz (%d runs)", e.model.uppercased(), e.meanMs, e.p95Ms, e.hz, e.samples))
+            lines.append(String(format: "%@ %.1f ms · %.0f fps · %@ · p95 %.1f ms", e.model.uppercased(), e.meanMs, e.achievableFPS, e.fitText, e.p95Ms))
         }
         lines.append("Recommended profile: \(recommended)")
         if !note.isEmpty { lines.append(note) }
@@ -173,8 +182,10 @@ final class DetectorBenchmark: ObservableObject {
 
     func applyRecommendation() {
         guard let report else { return }
-        Settings.perfProfile = report.recommended == PerfProfile.fast.title ? .fast : .balanced
+        Settings.perfProfile = PerfProfile.allCases.first { $0.title == report.recommended } ?? .balanced
     }
+
+    private static let ultraBudgetMs = DetectorBudget.budgetMs
 
     static func recommend(_ entries: [BenchEntry]) -> (profile: PerfProfile, note: String) {
         let m = entries.first { $0.model == DetectorChoice.l.rawValue }?.meanMs
@@ -186,6 +197,13 @@ final class DetectorBenchmark: ObservableObject {
         }
         notes.append(String(format: "YOLO26l %.1f ms fits Balanced (limit 20 ms).", m))
         if m <= 16 { notes.append("Max fits too. Expect heat.") }
+        if let x = entries.first(where: { $0.model == DetectorChoice.x.rawValue })?.meanMs {
+            if x <= ultraBudgetMs {
+                notes.append(String(format: "YOLO26x %.1f ms fits 30 fps: Ultra is recommended.", x))
+                return (.ultra, notes.joined(separator: " "))
+            }
+            notes.append(String(format: "YOLO26x %.1f ms is over %.0f ms: Ultra would run below 30 fps.", x, ultraBudgetMs))
+        }
         return (.balanced, notes.joined(separator: " "))
     }
     private static func deviceID() -> String {
