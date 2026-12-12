@@ -207,6 +207,51 @@ enum ScanMeshProcessor {
         mesh.positions = current
     }
 
+    static func decimated(_ mesh: ScanMesh, maxTriangles: Int) -> ScanMesh {
+        guard mesh.triangleCount > maxTriangles else { return withoutUnusedVertices(mesh) }
+        var cell = sqrt(surfaceArea(mesh) * 2 / Float(maxTriangles))
+        var result = mesh
+        var attempts = 0
+        while result.triangleCount > maxTriangles, attempts < 30 {
+            result = cluster(mesh, cell: cell)
+            cell *= 1.06
+            attempts += 1
+        }
+        guard result.triangleCount > 0 else { return withoutUnusedVertices(mesh) }
+        recomputeNormals(&result)
+        return withoutUnusedVertices(result)
+    }
+
+    private static func surfaceArea(_ mesh: ScanMesh) -> Float {
+        var area: Float = 0
+        var t = 0
+        while t + 2 < mesh.indices.count {
+            let a = mesh.positions[Int(mesh.indices[t])]
+            let b = mesh.positions[Int(mesh.indices[t + 1])]
+            let c = mesh.positions[Int(mesh.indices[t + 2])]
+            area += simd_length(simd_cross(b - a, c - a)) * 0.5
+            t += 3
+        }
+        return max(area, 1e-6)
+    }
+
+    private static func withoutUnusedVertices(_ mesh: ScanMesh) -> ScanMesh {
+        var remap = [Int32](repeating: -1, count: mesh.vertexCount)
+        var result = ScanMesh(positions: [], normals: [], colours: [], indices: [])
+        result.indices.reserveCapacity(mesh.indices.count)
+        for index in mesh.indices {
+            let old = Int(index)
+            if remap[old] < 0 {
+                remap[old] = Int32(result.positions.count)
+                result.positions.append(mesh.positions[old])
+                result.normals.append(mesh.normals[old])
+                result.colours.append(mesh.colours[old])
+            }
+            result.indices.append(UInt32(remap[old]))
+        }
+        return result
+    }
+
     private static func cluster(_ mesh: ScanMesh, cell: Float) -> ScanMesh {
         let n = mesh.vertexCount
         var keyToCluster = [Int64: Int32](minimumCapacity: n / 2)

@@ -248,11 +248,7 @@ final class ClipPlayer: ObservableObject {
         lock.unlock()
     }
 
-    func exportCurrentFrame(name: String) -> URL? {
-        lock.lock()
-        let depth = exportDepth
-        let colour = exportColour
-        lock.unlock()
+    private func points(depth: [UInt16], colour: CVPixelBuffer?, step: Int) -> ([SIMD3<Float>], [SIMD3<UInt8>]) {
         let width = index.width
         let height = index.height
         let basis = index.geometryBasis
@@ -260,8 +256,8 @@ final class ClipPlayer: ObservableObject {
         let fx = index.intrinsics[0], fy = index.intrinsics[1], cx = index.intrinsics[2], cy = index.intrinsics[3]
         var positions: [SIMD3<Float>] = []
         var colours: [SIMD3<UInt8>] = []
-        positions.reserveCapacity(width * height / 2)
-        colours.reserveCapacity(width * height / 2)
+        positions.reserveCapacity(width * height / (2 * step * step))
+        colours.reserveCapacity(width * height / (2 * step * step))
 
         var base: UnsafeMutableRawPointer?
         var colourWidth = 0
@@ -276,8 +272,8 @@ final class ClipPlayer: ObservableObject {
         }
         defer { if let colour { CVPixelBufferUnlockBaseAddress(colour, .readOnly) } }
 
-        for y in 1..<(height - 1) {
-            for x in 1..<(width - 1) {
+        for y in stride(from: 1, to: height - 1, by: step) {
+            for x in stride(from: 1, to: width - 1, by: step) {
                 let value = depth[y * width + x]
                 guard value > 0 else { continue }
                 let d = Float(value) * ClipCodec.unitMetres
@@ -307,6 +303,52 @@ final class ClipPlayer: ObservableObject {
                 colours.append(rgb)
             }
         }
+        return (positions, colours)
+    }
+
+    func exportPointFrames(maxSeconds: Double = 10, framesPerSecond: Double = 10, pointsPerFrame: Int = 6000) -> ClipPointFrames? {
+        let handle = try? FileHandle(forReadingFrom: ScanStore.shared.folder(for: record.id).appendingPathComponent("depth.bin"))
+        guard let handle else { return nil }
+        defer { try? handle.close() }
+        let colourURL = ScanStore.shared.folder(for: record.id).appendingPathComponent("colour.mov")
+        let stream = FileManager.default.fileExists(atPath: colourURL.path)
+            ? ClipColourStream(url: colourURL, times: index.colourTimes) : nil
+        let span = min(index.duration, maxSeconds)
+        let wanted = max(1, Int(span * framesPerSecond) + 1)
+        var chosen: [Int] = []
+        for k in 0..<wanted {
+            let candidate = frameIndex(at: Double(k) / framesPerSecond)
+            if chosen.last != candidate { chosen.append(candidate) }
+        }
+
+        let count = index.width * index.height
+        var depth = [UInt16](repeating: 0, count: count)
+        var result = ClipPointFrames(counts: [], positions: [], colours: [], framesPerSecond: framesPerSecond)
+        var step = 1
+        for (order, frame) in chosen.enumerated() {
+            let info = index.frames[frame]
+            guard (try? handle.seek(toOffset: info.offset)) != nil,
+                  let data = try? handle.read(upToCount: info.length), data.count == info.length else { continue }
+            let decoded = depth.withUnsafeMutableBufferPointer { ClipCodec.decompress(data, count: count, into: $0.baseAddress!) }
+            guard decoded else { continue }
+            let colour = info.colourIndex >= 0 ? stream?.buffer(at: info.colourIndex) : nil
+            if order == 0 {
+                let full = points(depth: depth, colour: nil, step: 1).0.count
+                step = max(1, Int(ceil(sqrt(Double(full) / Double(pointsPerFrame)))))
+            }
+            let (positions, colours) = points(depth: depth, colour: colour, step: step)
+            result.counts.append(positions.count)
+            result.positions.append(contentsOf: positions)
+            result.colours.append(contentsOf: colours)
+        }
+        return result.positions.isEmpty ? nil : result
+    }
+    func exportCurrentFrame(name: String) -> URL? {
+        lock.lock()
+        let depth = exportDepth
+        let colour = exportColour
+        lock.unlock()
+        let (positions, colours) = points(depth: depth, colour: colour, step: 1)
         guard !positions.isEmpty else { return nil }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ScanExports", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

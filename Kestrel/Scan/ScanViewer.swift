@@ -91,6 +91,7 @@ struct ScanViewerView: View {
     @State private var confirmDelete = false
     @State private var failed = false
     @State private var exportFailed = false
+    @StateObject private var html = ScanHTMLController()
 
     private var current: ScanRecord {
         store.records.first { $0.id == record.id } ?? record
@@ -121,6 +122,7 @@ struct ScanViewerView: View {
             if let loaded { bundle = ScanSceneBundle(mesh: loaded) } else { failed = true }
         }
         .sheet(item: $shared) { ScanShareSheet(urls: $0.urls) }
+        .scanHTMLPresentation(html)
         .fullScreenCover(item: $arFile) { file in
             ScanARPreview(url: file.url).ignoresSafeArea()
         }
@@ -197,6 +199,13 @@ struct ScanViewerView: View {
                     ForEach(ScanExportFormat.allCases) { format in
                         Button(format.title) { prepare(format) { shared = ExportedFiles(urls: $0) } }
                     }
+                    Menu("HTML (3D viewer)") {
+                        ForEach(ScanHTMLDetail.allCases) { detail in
+                            Button(detail.title) { html.exportModel(current, mesh: mesh, detail: detail, outcome: .share) }
+                        }
+                        Divider()
+                        Button("Preview", systemImage: "safari") { html.exportModel(current, mesh: mesh, detail: .standard, outcome: .preview) }
+                    }
                 } label: {
                     Label("Share", systemImage: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .semibold))
@@ -206,8 +215,8 @@ struct ScanViewerView: View {
                         .background(Capsule().fill(.ultraThinMaterial))
                 }
             }
-            .opacity(exporting ? 0.4 : 1)
-            .disabled(exporting || mesh == nil)
+            .opacity(exporting || html.busy ? 0.4 : 1)
+            .disabled(exporting || html.busy || mesh == nil)
             if exporting {
                 Text("Preparing the file")
                     .font(.system(size: 12, weight: .medium))

@@ -64,6 +64,7 @@ struct ClipPlayerView: View {
     @State private var renaming = false
     @State private var draftName = ""
     @State private var confirmDelete = false
+    @StateObject private var html = ScanHTMLController()
 
     private var current: ScanRecord {
         store.records.first { $0.id == record.id } ?? record
@@ -80,7 +81,13 @@ struct ClipPlayerView: View {
             VStack {
                 topBar
                 Spacer()
-                if let player { ClipControls(player: player, exporting: exporting, onExport: export) }
+                if let player {
+                    ClipControls(player: player, exporting: exporting || html.busy, onExport: export,
+                                 onHTML: {
+                                    player.pause()
+                                    html.exportClip(current, player: player, outcome: $0)
+                                })
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -92,6 +99,7 @@ struct ClipPlayerView: View {
             if let loaded { player = loaded } else { loadFailed = true }
         }
         .onDisappear { player?.pause() }
+        .scanHTMLPresentation(html)
         .sheet(item: Binding(get: { shared.map { SharedURL(url: $0) } }, set: { if $0 == nil { shared = nil } })) {
             ScanShareSheet(urls: [$0.url])
         }
@@ -169,6 +177,7 @@ private struct ClipControls: View {
     @ObservedObject var player: ClipPlayer
     let exporting: Bool
     let onExport: () -> Void
+    let onHTML: (ScanHTMLController.Outcome) -> Void
 
     var body: some View {
         VStack(spacing: 10) {
@@ -195,8 +204,14 @@ private struct ClipControls: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 170)
-                Button(action: onExport) {
-                    Label("Export frame", systemImage: "square.and.arrow.up")
+                Menu {
+                    Button("Frame as PLY") { onExport() }
+                    Menu("Animated HTML (3D viewer)") {
+                        Button("Share") { onHTML(.share) }
+                        Button("Preview", systemImage: "safari") { onHTML(.preview) }
+                    }
+                } label: {
+                    Label("Export", systemImage: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
