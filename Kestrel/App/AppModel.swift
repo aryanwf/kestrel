@@ -37,9 +37,11 @@ final class AppModel {
     let recorder = ScreenRecorder()
     let nightVision = NightVisionModel()
     let ar = ARModel()
+    let benchmark = DetectorBenchmark()
 
     @ObservationIgnored private lazy var coordinator = CaptureCoordinator(
-        camera: camera, ar: ar, nightVision: nightVision, context: context, pipeline: pipeline
+        camera: camera, ar: ar, nightVision: nightVision, context: context, pipeline: pipeline,
+        benchmark: benchmark
     )
     @ObservationIgnored private var started = false
     @ObservationIgnored private var modelError: String?

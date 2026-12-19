@@ -116,8 +116,6 @@ struct BenchReport: Codable, Equatable {
 
 @Observable
 final class DetectorBenchmark {
-    static let shared = DetectorBenchmark()
-
     private(set) var running = false
     private(set) var status = ""
     private(set) var report: BenchReport?

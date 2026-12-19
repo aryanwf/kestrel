@@ -27,7 +27,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.followLock) private var followLock: Bool
     @AppStorage(SettingsKey.perfProfile) private var perfProfile: PerfProfile
     @AppStorage(SettingsKey.perfDebug) private var perfDebug: Bool
-    private var bench: DetectorBenchmark { .shared }
+    @Environment(DetectorBenchmark.self) private var bench
     @AppStorage(SettingsKey.units) private var units: MeasurementUnits
     @AppStorage(SettingsKey.cameraLens) private var cameraLens: CameraLens
     @AppStorage(SettingsKey.cleanRecording) private var cleanRecording: Bool

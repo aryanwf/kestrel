@@ -40,13 +40,16 @@ final class CaptureCoordinator {
     private let nightVision: NightVisionModel
     private let context: ContextModel
     private let pipeline: VisionPipeline
+    private let benchmark: DetectorBenchmark
 
-    init(camera: CameraService, ar: ARModel, nightVision: NightVisionModel, context: ContextModel, pipeline: VisionPipeline) {
+    init(camera: CameraService, ar: ARModel, nightVision: NightVisionModel, context: ContextModel, pipeline: VisionPipeline,
+         benchmark: DetectorBenchmark) {
         self.camera = camera
         self.ar = ar
         self.nightVision = nightVision
         self.context = context
         self.pipeline = pipeline
+        self.benchmark = benchmark
     }
 
     func connect(to sink: any CaptureEventSink) {
@@ -66,7 +69,7 @@ final class CaptureCoordinator {
         pipeline.onLoadError = { [weak sink] error in
             DispatchQueue.main.async { sink?.pipelineLoadErrorChanged(error) }
         }
-        DetectorBenchmark.shared.pipeline = pipeline
+        benchmark.pipeline = pipeline
         pipeline.egoSpeed = { [context] in context.egoSpeedMps }
         pipeline.targetLock.onChange = { [weak sink] state in
             DispatchQueue.main.async { sink?.pipelineLockChanged(state) }
