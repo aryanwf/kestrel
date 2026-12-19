@@ -26,7 +26,7 @@ final class ScreenRecorder: NSObject, @preconcurrency RPPreviewViewControllerDel
         busy = true
         recorder.delegate = self
         recorder.isMicrophoneEnabled = Settings.recordMic
-        recorder.startRecording { [weak self] error in
+        recorder.startRecording { @Sendable [weak self] error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
@@ -44,7 +44,8 @@ final class ScreenRecorder: NSObject, @preconcurrency RPPreviewViewControllerDel
     func stop() {
         guard !busy, isRecording else { return }
         busy = true
-        RPScreenRecorder.shared().stopRecording { [weak self] preview, error in
+        RPScreenRecorder.shared().stopRecording { @Sendable [weak self] preview, error in
+            nonisolated(unsafe) let preview = preview
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false

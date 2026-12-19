@@ -1,6 +1,5 @@
 import Foundation
 import UIKit
-import os
 
 enum JSONValue: Codable, Equatable {
     case string(String)
@@ -236,13 +235,20 @@ struct GeminiClient {
     }
 
     private enum Feature: String { case media, thinking }
-    private static let disabled = OSAllocatedUnfairLock(initialState: Set<String>())
-    private static func isDisabled(_ feature: Feature, model: String) -> Bool {
-        disabled.withLock { $0.contains("\(model)|\(feature.rawValue)") }
+
+    private actor DisabledFeatures {
+        private var keys: Set<String> = []
+
+        func contains(_ feature: Feature, model: String) -> Bool {
+            keys.contains("\(model)|\(feature.rawValue)")
+        }
+
+        func insert(_ feature: Feature, model: String) {
+            keys.insert("\(model)|\(feature.rawValue)")
+        }
     }
-    private static func disable(_ feature: Feature, model: String) {
-        _ = disabled.withLock { $0.insert("\(model)|\(feature.rawValue)") }
-    }
+
+    private static let disabledFeatures = DisabledFeatures()
 
     private static func rejectedFeature(_ error: GeminiError) -> Feature? {
         guard case .http(400, let message) = error else { return nil }
@@ -300,8 +306,10 @@ struct GeminiClient {
         mediaResolution: String? = nil
     ) async throws -> (text: String, usage: VisionUsage) {
         guard !apiKey.isEmpty else { throw GeminiError.noKey }
-        var sendMedia = !jpegs.isEmpty && mediaResolution != nil && !Self.isDisabled(.media, model: model)
-        var sendThinking = !Self.isDisabled(.thinking, model: model)
+        let mediaDisabled = await Self.disabledFeatures.contains(.media, model: model)
+        let thinkingDisabled = await Self.disabledFeatures.contains(.thinking, model: model)
+        var sendMedia = !jpegs.isEmpty && mediaResolution != nil && !mediaDisabled
+        var sendThinking = !thinkingDisabled
         var failure: GeminiError?
         for _ in 0..<3 {
             do {
@@ -322,7 +330,7 @@ struct GeminiClient {
                     sendThinking = false
                 }
                 failure = error
-                Self.disable(feature, model: model)
+                await Self.disabledFeatures.insert(feature, model: model)
             }
         }
         throw GeminiError.formatError(failure?.summary ?? "")

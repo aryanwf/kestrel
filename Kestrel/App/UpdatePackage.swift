@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import ZIPFoundation
 
 enum UpdateFailure: LocalizedError {
@@ -61,20 +62,15 @@ struct StagedUpdate {
     let log: UpdateLog
 }
 
-final class UpdateLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lines: [String] = []
+final class UpdateLog: Sendable {
+    private let lines = OSAllocatedUnfairLock(initialState: [String]())
 
     func add(_ line: String) {
-        lock.lock()
-        lines.append(line)
-        lock.unlock()
+        lines.withLock { $0.append(line) }
     }
 
     var text: String {
-        lock.lock()
-        defer { lock.unlock() }
-        return lines.joined(separator: "\n")
+        lines.withLock { $0.joined(separator: "\n") }
     }
 }
 

@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 struct OpenRouterProvider: VisionLLMProvider {
     static let endpoint = "https://openrouter.ai/api/v1/chat/completions"
@@ -32,33 +31,34 @@ struct OpenRouterProvider: VisionLLMProvider {
         var next: Mode { Mode(rawValue: rawValue + 1) ?? .prompt }
     }
 
-    private struct ModelState {
-        var modes: [String: Mode] = [:]
-        var reasoningRejected: Set<String> = []
+    private actor ModelModes {
+        private var modes: [String: Mode] = [:]
+        private var reasoningRejected: Set<String> = []
+
+        func mode(for model: String) -> Mode {
+            modes[model] ?? .schema
+        }
+
+        func setMode(_ mode: Mode, for model: String) {
+            modes[model] = mode
+        }
+
+        func sendsReasoning(for model: String) -> Bool {
+            !reasoningRejected.contains(model)
+        }
+
+        func rejectReasoning(for model: String) {
+            reasoningRejected.insert(model)
+        }
     }
 
-    private static let state = OSAllocatedUnfairLock(initialState: ModelState())
-
-    private static func mode(for model: String) -> Mode {
-        state.withLock { $0.modes[model] ?? .schema }
-    }
-
-    private static func setMode(_ mode: Mode, for model: String) {
-        state.withLock { $0.modes[model] = mode }
-    }
-
-    private static func sendsReasoning(for model: String) -> Bool {
-        state.withLock { !$0.reasoningRejected.contains(model) }
-    }
-
-    private static func rejectReasoning(for model: String) {
-        _ = state.withLock { $0.reasoningRejected.insert(model) }
-    }
+    private static let modelModes = ModelModes()
 
     func generate(_ request: VisionRequest, model: String, apiKey: String) async throws -> VisionResponse {
         guard !apiKey.isEmpty else { throw VisionError.noKey }
-        var mode: Mode = request.schema == nil ? .prompt : Self.mode(for: model)
-        var reasoning = Self.sendsReasoning(for: model)
+        var mode = Mode.prompt
+        if request.schema != nil { mode = await Self.modelModes.mode(for: model) }
+        var reasoning = await Self.modelModes.sendsReasoning(for: model)
         var failure: VisionError?
         for _ in 0..<4 {
             do {
@@ -68,11 +68,11 @@ struct OpenRouterProvider: VisionLLMProvider {
                 let text = message.lowercased()
                 if reasoning, text.contains("reasoning") {
                     reasoning = false
-                    Self.rejectReasoning(for: model)
+                    await Self.modelModes.rejectReasoning(for: model)
                 } else if request.schema != nil, mode != .prompt,
                           text.isEmpty || ["response_format", "json", "schema", "structured", "parameter"].contains(where: { text.contains($0) }) {
                     mode = mode.next
-                    Self.setMode(mode, for: model)
+                    await Self.modelModes.setMode(mode, for: model)
                 } else {
                     throw error
                 }

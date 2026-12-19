@@ -1,5 +1,6 @@
 import Foundation
 import QuartzCore
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -24,53 +25,55 @@ struct SessionLogEntry: Codable {
     var status: String?
 }
 
-final class SessionLog: @unchecked Sendable {
+final class SessionLog: Sendable {
     static let shared = SessionLog()
     static let maxEntries = 2000
 
-    private let lock = NSLock()
-    private var entries: [Int: SessionLogEntry] = [:]
-    private var order: [Int] = []
+    private struct Entries {
+        var byTrack: [Int: SessionLogEntry] = [:]
+        var order: [Int] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: Entries())
 
     private let clockOffset = Date().timeIntervalSinceReferenceDate - CACurrentMediaTime()
 
     var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return order.count
+        state.withLock { $0.order.count }
     }
 
     func record(_ tracks: [Track], intel: (String) -> VehicleIntel?) {
-        lock.lock()
-        defer { lock.unlock() }
-        for t in tracks {
-            let first = Date(timeIntervalSinceReferenceDate: t.firstSeen + clockOffset)
-            let last = Date(timeIntervalSinceReferenceDate: t.lastSeen + clockOffset)
-            let info = t.category == .veh ? intel(t.displayID) : nil
-            let text = info?.display
-            if var e = entries[t.id] {
-                e.label = t.label
-                e.colour = t.colour?.rawValue ?? e.colour
-                e.lastSeen = last
-                if let r = t.rangeM { e.minRangeM = min(e.minRangeM ?? r, r) }
-                e.intel = text ?? e.intel
-                if let info, info.stage != .pending { Self.apply(info, to: &e) }
-                e.status = t.status?.label ?? e.status
-                entries[t.id] = e
-            } else {
-                entries[t.id] = SessionLogEntry(
-                    id: t.displayID, category: t.category.rawValue, label: t.label, colour: t.colour?.rawValue,
-                    firstSeen: first, lastSeen: last, minRangeM: t.rangeM, intel: text, status: t.status?.label
-                )
-                if let info, info.stage != .pending, var fresh = entries[t.id] {
-                    Self.apply(info, to: &fresh)
-                    entries[t.id] = fresh
+        let infos = tracks.map { $0.category == .veh ? intel($0.displayID) : nil }
+        let clockOffset = clockOffset
+        state.withLock { log in
+            for (t, info) in zip(tracks, infos) {
+                let first = Date(timeIntervalSinceReferenceDate: t.firstSeen + clockOffset)
+                let last = Date(timeIntervalSinceReferenceDate: t.lastSeen + clockOffset)
+                let text = info?.display
+                if var e = log.byTrack[t.id] {
+                    e.label = t.label
+                    e.colour = t.colour?.rawValue ?? e.colour
+                    e.lastSeen = last
+                    if let r = t.rangeM { e.minRangeM = min(e.minRangeM ?? r, r) }
+                    e.intel = text ?? e.intel
+                    if let info, info.stage != .pending { Self.apply(info, to: &e) }
+                    e.status = t.status?.label ?? e.status
+                    log.byTrack[t.id] = e
+                } else {
+                    log.byTrack[t.id] = SessionLogEntry(
+                        id: t.displayID, category: t.category.rawValue, label: t.label, colour: t.colour?.rawValue,
+                        firstSeen: first, lastSeen: last, minRangeM: t.rangeM, intel: text, status: t.status?.label
+                    )
+                    if let info, info.stage != .pending, var fresh = log.byTrack[t.id] {
+                        Self.apply(info, to: &fresh)
+                        log.byTrack[t.id] = fresh
+                    }
+                    log.order.append(t.id)
                 }
-                order.append(t.id)
             }
-        }
-        while order.count > Self.maxEntries {
-            entries[order.removeFirst()] = nil
+            while log.order.count > Self.maxEntries {
+                log.byTrack[log.order.removeFirst()] = nil
+            }
         }
     }
 
@@ -96,16 +99,14 @@ final class SessionLog: @unchecked Sendable {
     }
 
     func clear() {
-        lock.lock()
-        entries.removeAll()
-        order.removeAll()
-        lock.unlock()
+        state.withLock {
+            $0.byTrack.removeAll()
+            $0.order.removeAll()
+        }
     }
 
     private func sorted() -> [SessionLogEntry] {
-        lock.lock()
-        defer { lock.unlock() }
-        return order.compactMap { entries[$0] }
+        state.withLock { log in log.order.compactMap { log.byTrack[$0] } }
     }
 
     func csv() -> String {
