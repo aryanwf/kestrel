@@ -79,6 +79,7 @@ final class VisionPipeline {
     private var detTick = 0
     private var policy = DisplayPolicy.current
     private var lastGlobalCrop: Double = 0
+    private var settingsObservation: SettingsObservation?
 
     private static let colourWindow = 8
     private static let signalWindow = 5
@@ -122,9 +123,7 @@ final class VisionPipeline {
                 }
             }
         }
-        NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { [weak self] _ in
+        settingsObservation = SettingsStore.standard.observe([SettingsKey.perfProfile]) { [weak self] in
             self?.refreshConfig()
         }
         refreshConfig()
@@ -315,7 +314,6 @@ final class VisionPipeline {
                 self._loadError = nil
                 installed = true
             } else {
-
                 if fresh.loadError != nil {
                     failure = "Could not switch to \(wanted.title): \(fresh.loadError ?? "")"
                     self.failedChoice = wanted
@@ -459,7 +457,7 @@ final class VisionPipeline {
         info.gyroGain = compensator.gyroGain
         info.visualMs = compensator.visualMs
         snapshot.tracker = info
-        if UserDefaults.standard.bool(forKey: SettingsKey.trackerDebug) {
+        if Settings.trackerDebug {
             snapshot.debugTracks = tracker.allTracks.filter { $0.lifecycle != .confirmed || !$0.displayable }
         }
         onSnapshot?(snapshot)
@@ -484,7 +482,6 @@ final class VisionPipeline {
                     var counts = [Int](repeating: 0, count: VehicleColour.allCases.count)
                     for v in s.colourVotes { counts[v] += 1 }
                     if let best = counts.indices.max(by: { counts[$0] < counts[$1] }) {
-
                         if !policy.strict || DisplayPolicy.decisive(best: counts[best], total: s.colourVotes.count, minVotes: 3) {
                             s.track.colour = VehicleColour.allCases[best]
                         } else {
@@ -517,7 +514,6 @@ final class VisionPipeline {
         if let focal, let r = Ranging.range(for: s.track, focal: focal, frameSize: frameSize) {
             Ranging.update(s, rawRange: r, time: time)
         } else {
-
             s.track.rangeStable = false
         }
 

@@ -36,7 +36,6 @@ struct CarLabel: Hashable {
             }
         }
         if parts.isEmpty {
-
             let words = text.split(separator: " ", maxSplits: 1).map(String.init)
             guard words.count == 2 else { return nil }
             parts = words

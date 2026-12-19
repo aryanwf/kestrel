@@ -1,45 +1,65 @@
 import Foundation
+import os
+
+enum KeychainAccount {
+    static let geminiApiKey = "geminiApiKey"
+    static let openRouterApiKey = "openRouterApiKey"
+}
+
+enum MeasurementUnits: String, CaseIterable, SettingValue {
+    case metric
+    case imperial
+}
+
+extension PerfProfile: SettingValue {}
+extension APITier: SettingValue {}
+extension VisionProviderID: SettingValue {}
+extension CameraLens: SettingValue {}
 
 enum SettingsKey {
-    static let geminiApiKey = "geminiApiKey"
-    static let geminiModel = "geminiModel"
-    static let watchlist = "watchlist"
-    static let intelEnabled = "intelEnabled"
-    static let sceneCalloutsEnabled = "sceneCalloutsEnabled"
-    static let showPlates = "showPlates"
-    static let maskPlates = "maskPlates"
+    static let legacyGeminiApiKey = SettingKey<String>(KeychainAccount.geminiApiKey, default: "")
+    static let geminiModel = SettingKey<String>.nonEmpty("geminiModel", default: Settings.defaultGeminiModel)
+    static let watchlist = SettingKey<String>("watchlist", default: "[]")
+    static let intelEnabled = SettingKey("intelEnabled", default: true)
+    static let sceneCalloutsEnabled = SettingKey("sceneCalloutsEnabled", default: false)
+    static let showPlates = SettingKey("showPlates", default: true)
+    static let maskPlates = SettingKey("maskPlates", default: false)
 
-    static let detectorModel = "detectorModel"
-    static let balancedUsesM = "balancedUsesM"
-    static let perfMigration = "perfMigration"
-    static let hudMigration = "hudMigration"
-    static let perfProfile = "perfProfile"
-    static let perfDebug = "perfDebug"
-    static let benchmarkReport = "benchmarkReport"
-    static let units = "units"
-    static let cameraLens = "cameraLens"
-    static let cleanRecording = "cleanRecording"
-    static let recordMic = "recordMic"
-    static let hostVehicleMode = "hostVehicleMode"
-    static let trackerDebug = "trackerDebug"
-    static let motionShutter = "motionShutter"
-    static let escalationEnabled = "escalationEnabled"
-    static let escalationModel = "escalationModel"
-    static let strictDisplay = "strictDisplay"
-    static let displayThreshold = "displayThreshold"
-    static let vehicleIDThreshold = "vehicleIDThreshold"
-    static let ignoreTiny = "ignoreTiny"
-    static let apiTier = "apiTier"
-    static let quotaLimits = "quotaLimits"
-    static let aiProvider = "aiProvider"
-    static let openRouterApiKey = "openRouterApiKey"
-    static let openRouterModel = "openRouterModel"
-    static let openRouterFallback = "openRouterFallback"
-    static let autoUpdateCheck = "autoUpdateCheck"
-    static let showUpdateBanner = "showUpdateBanner"
-    static let autoDownloadUpdates = "autoDownloadUpdates"
-    static let updatesWifiOnly = "updatesWifiOnly"
-    static let dismissedUpdateBuild = "dismissedUpdateBuild"
+    static let detectorModel = SettingKey<String>("detectorModel", default: "")
+    static let balancedUsesM = SettingKey("balancedUsesM", default: false)
+    static let legacyUnitName = SettingKey<String>("unitName", default: "")
+    static let perfMigration = SettingKey("perfMigration", default: 0)
+    static let hudMigration = SettingKey("hudMigration", default: 0)
+    static let perfProfile = SettingKey("perfProfile", default: PerfProfile.balanced)
+    static let perfDebug = SettingKey("perfDebug", default: false)
+    static let benchmarkReport = SettingKey<String>("benchmarkReport", default: "")
+    static let units = SettingKey("units", default: MeasurementUnits.metric)
+    static let cameraLens = SettingKey("cameraLens", default: CameraLens.wide)
+    static let cleanRecording = SettingKey("cleanRecording", default: false)
+    static let recordMic = SettingKey("recordMic", default: false)
+    static let hostVehicleMode = SettingKey("hostVehicleMode", default: false)
+    static let trackerDebug = SettingKey("trackerDebug", default: false)
+    static let motionShutter = SettingKey("motionShutter", default: true)
+    static let escalationEnabled = SettingKey("escalationEnabled", default: true)
+    static let escalationModel = SettingKey<String>.nonEmpty("escalationModel", default: Settings.defaultEscalationModel)
+    static let strictDisplay = SettingKey("strictDisplay", default: true)
+    static let displayThreshold = SettingKey<Double>.clamped("displayThreshold", default: 0.60, to: 0.3...0.9)
+    static let vehicleIDThreshold = SettingKey<Double>.clamped("vehicleIDThreshold", default: 0.75, to: 0.5...0.95)
+    static let ignoreTiny = SettingKey("ignoreTiny", default: true)
+    static let apiTier = SettingKey("apiTier", default: APITier.free)
+    static let quotaLimits = SettingKey<String>("quotaLimits", default: "")
+    static let quotaUsage = SettingKey<String>("quotaUsage", default: "")
+    static let aiProvider = SettingKey("aiProvider", default: VisionProviderID.gemini)
+    static let openRouterModel = SettingKey<String>("openRouterModel", default: Settings.defaultOpenRouterModel) { value in
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? Settings.defaultOpenRouterModel : trimmed
+    }
+    static let openRouterFallback = SettingKey("openRouterFallback", default: false)
+    static let autoUpdateCheck = SettingKey("autoUpdateCheck", default: true)
+    static let showUpdateBanner = SettingKey("showUpdateBanner", default: true)
+    static let autoDownloadUpdates = SettingKey("autoDownloadUpdates", default: true)
+    static let updatesWifiOnly = SettingKey("updatesWifiOnly", default: true)
+    static let dismissedUpdateBuild = SettingKey("dismissedUpdateBuild", default: 0)
 }
 
 enum APITier: String, CaseIterable {
@@ -55,10 +75,13 @@ struct ModelLimits: Codable, Equatable {
 
 struct WatchItem: Codable, Identifiable, Equatable {
     var id = UUID()
-
     var description: String
-
     var label: String = ""
+}
+
+private struct CachedAPIKeys {
+    var gemini: String?
+    var openRouter: String?
 }
 
 enum Settings {
@@ -66,6 +89,9 @@ enum Settings {
     static let geminiModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
     static let defaultEscalationModel = "gemini-3.8-flash"
     static let escalationModels = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-3.6-flash"]
+    static let defaultOpenRouterModel = "nvidia/nemotron-3.5-super-vl:free"
+    static let defaultDisplayThreshold = SettingsKey.displayThreshold.defaultValue
+    static let defaultVehicleIDThreshold = SettingsKey.vehicleIDThreshold.defaultValue
 
     static let paidOnlyModels: Set<String> = ["gemini-4-neon"]
 
@@ -73,236 +99,108 @@ enum Settings {
         paidOnlyModels.contains(model) ? model + " (paid only)" : model
     }
 
-    private static var defaults: UserDefaults { .standard }
+    static var store: SettingsStore { .standard }
 
-    private static func bool(_ key: String, default value: Bool) -> Bool {
-        defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
-    }
-
-    private static let keyLock = NSLock()
-    private static var cachedKey: String?
+    private static let apiKeys = OSAllocatedUnfairLock(initialState: CachedAPIKeys())
 
     static var geminiApiKey: String {
         get {
-            keyLock.lock()
-            defer { keyLock.unlock() }
-            if let cachedKey { return cachedKey }
-            var value = Keychain.get(SettingsKey.geminiApiKey) ?? ""
-            if let old = defaults.string(forKey: SettingsKey.geminiApiKey) {
-                let trimmed = old.trimmingCharacters(in: .whitespacesAndNewlines)
-                if value.isEmpty, !trimmed.isEmpty, Keychain.set(trimmed, for: SettingsKey.geminiApiKey) {
-                    value = trimmed
+            apiKeys.withLock { cache in
+                if let cached = cache.gemini { return cached }
+                var value = Keychain.get(KeychainAccount.geminiApiKey) ?? ""
+                if let old = store.storedValue(SettingsKey.legacyGeminiApiKey) {
+                    let trimmed = old.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if value.isEmpty, !trimmed.isEmpty, Keychain.set(trimmed, for: KeychainAccount.geminiApiKey) {
+                        value = trimmed
+                    }
+                    if !value.isEmpty || trimmed.isEmpty { store.reset(SettingsKey.legacyGeminiApiKey) }
                 }
-                if !value.isEmpty || trimmed.isEmpty { defaults.removeObject(forKey: SettingsKey.geminiApiKey) }
+                value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                cache.gemini = value
+                return value
             }
-            value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            cachedKey = value
-            return value
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            keyLock.lock()
-            defer { keyLock.unlock() }
-            Keychain.set(trimmed, for: SettingsKey.geminiApiKey)
-            defaults.removeObject(forKey: SettingsKey.geminiApiKey)
-            cachedKey = trimmed
+            apiKeys.withLock { cache in
+                Keychain.set(trimmed, for: KeychainAccount.geminiApiKey)
+                store.reset(SettingsKey.legacyGeminiApiKey)
+                cache.gemini = trimmed
+            }
         }
     }
-
-    static var geminiModel: String {
-        get {
-            let value = defaults.string(forKey: SettingsKey.geminiModel) ?? ""
-            return value.isEmpty ? defaultGeminiModel : value
-        }
-        set { defaults.set(newValue, forKey: SettingsKey.geminiModel) }
-    }
-
-    static let defaultOpenRouterModel = "nvidia/nemotron-3.5-super-vl:free"
-
-    static var aiProvider: VisionProviderID {
-        get { VisionProviderID(rawValue: defaults.string(forKey: SettingsKey.aiProvider) ?? "") ?? .gemini }
-        set { defaults.set(newValue.rawValue, forKey: SettingsKey.aiProvider) }
-    }
-
-    private static var cachedOpenRouterKey: String?
 
     static var openRouterApiKey: String {
         get {
-            keyLock.lock()
-            defer { keyLock.unlock() }
-            if let cachedOpenRouterKey { return cachedOpenRouterKey }
-            let value = (Keychain.get(SettingsKey.openRouterApiKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            cachedOpenRouterKey = value
-            return value
+            apiKeys.withLock { cache in
+                if let cached = cache.openRouter { return cached }
+                let value = (Keychain.get(KeychainAccount.openRouterApiKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                cache.openRouter = value
+                return value
+            }
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            keyLock.lock()
-            defer { keyLock.unlock() }
-            Keychain.set(trimmed, for: SettingsKey.openRouterApiKey)
-            cachedOpenRouterKey = trimmed
+            apiKeys.withLock { cache in
+                Keychain.set(trimmed, for: KeychainAccount.openRouterApiKey)
+                cache.openRouter = trimmed
+            }
         }
     }
 
-    static var openRouterModel: String {
-        get {
-            let value = (defaults.string(forKey: SettingsKey.openRouterModel) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? defaultOpenRouterModel : value
-        }
-        set { defaults.set(newValue, forKey: SettingsKey.openRouterModel) }
-    }
+    static var geminiModel: String { store[SettingsKey.geminiModel] }
+    static var aiProvider: VisionProviderID { store[SettingsKey.aiProvider] }
+    static var openRouterModel: String { store[SettingsKey.openRouterModel] }
 
-    static var openRouterFallbackIsSet: Bool { defaults.object(forKey: SettingsKey.openRouterFallback) != nil }
+    static var openRouterFallbackIsSet: Bool { store.isSet(SettingsKey.openRouterFallback) }
 
     static var openRouterFallback: Bool {
-        get { bool(SettingsKey.openRouterFallback, default: !openRouterApiKey.isEmpty) }
-        set { defaults.set(newValue, forKey: SettingsKey.openRouterFallback) }
+        get { store.storedValue(SettingsKey.openRouterFallback) ?? !openRouterApiKey.isEmpty }
+        set { store[SettingsKey.openRouterFallback] = newValue }
     }
 
-    static var autoUpdateCheck: Bool {
-        get { bool(SettingsKey.autoUpdateCheck, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.autoUpdateCheck) }
-    }
-
-    static var autoDownloadUpdates: Bool {
-        get { bool(SettingsKey.autoDownloadUpdates, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.autoDownloadUpdates) }
-    }
-
-    static var updatesWifiOnly: Bool {
-        get { bool(SettingsKey.updatesWifiOnly, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.updatesWifiOnly) }
-    }
-
-    static var escalationEnabled: Bool {
-        get { bool(SettingsKey.escalationEnabled, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.escalationEnabled) }
-    }
-
-    static var escalationModel: String {
-        get {
-            let value = defaults.string(forKey: SettingsKey.escalationModel) ?? ""
-            return value.isEmpty ? defaultEscalationModel : value
-        }
-        set { defaults.set(newValue, forKey: SettingsKey.escalationModel) }
-    }
-
-    static var intelEnabled: Bool {
-        get { bool(SettingsKey.intelEnabled, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.intelEnabled) }
-    }
-
-    static var sceneCalloutsEnabled: Bool {
-        get { bool(SettingsKey.sceneCalloutsEnabled, default: false) }
-        set { defaults.set(newValue, forKey: SettingsKey.sceneCalloutsEnabled) }
-    }
-
-    static var showPlates: Bool {
-        get { bool(SettingsKey.showPlates, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.showPlates) }
-    }
-
-    static var maskPlates: Bool {
-        get { bool(SettingsKey.maskPlates, default: false) }
-        set { defaults.set(newValue, forKey: SettingsKey.maskPlates) }
-    }
+    static var autoUpdateCheck: Bool { store[SettingsKey.autoUpdateCheck] }
+    static var autoDownloadUpdates: Bool { store[SettingsKey.autoDownloadUpdates] }
+    static var updatesWifiOnly: Bool { store[SettingsKey.updatesWifiOnly] }
+    static var escalationEnabled: Bool { store[SettingsKey.escalationEnabled] }
+    static var escalationModel: String { store[SettingsKey.escalationModel] }
+    static var intelEnabled: Bool { store[SettingsKey.intelEnabled] }
+    static var sceneCalloutsEnabled: Bool { store[SettingsKey.sceneCalloutsEnabled] }
+    static var showPlates: Bool { store[SettingsKey.showPlates] }
+    static var maskPlates: Bool { store[SettingsKey.maskPlates] }
 
     static var perfProfile: PerfProfile {
-        get {
-            if let raw = defaults.string(forKey: SettingsKey.perfProfile), let value = PerfProfile(rawValue: raw) { return value }
-            return .balanced
-        }
-        set { defaults.set(newValue.rawValue, forKey: SettingsKey.perfProfile) }
+        get { store[SettingsKey.perfProfile] }
+        set { store[SettingsKey.perfProfile] = newValue }
     }
 
     static func migrateIfNeeded() {
-
-        if defaults.integer(forKey: SettingsKey.hudMigration) < 1 {
-            defaults.set("metric", forKey: SettingsKey.units)
-            defaults.set(false, forKey: SettingsKey.sceneCalloutsEnabled)
-            defaults.removeObject(forKey: "unitName")
-            defaults.set(1, forKey: SettingsKey.hudMigration)
+        if store[SettingsKey.hudMigration] < 1 {
+            store[SettingsKey.units] = .metric
+            store[SettingsKey.sceneCalloutsEnabled] = false
+            store.reset(SettingsKey.legacyUnitName)
+            store[SettingsKey.hudMigration] = 1
         }
-        guard defaults.integer(forKey: SettingsKey.perfMigration) < 2 else { return }
-        defaults.set(PerfProfile.balanced.rawValue, forKey: SettingsKey.perfProfile)
-        defaults.removeObject(forKey: SettingsKey.detectorModel)
-        defaults.removeObject(forKey: SettingsKey.balancedUsesM)
-        defaults.set(2, forKey: SettingsKey.perfMigration)
+        guard store[SettingsKey.perfMigration] < 2 else { return }
+        store[SettingsKey.perfProfile] = .balanced
+        store.reset(SettingsKey.detectorModel)
+        store.reset(SettingsKey.balancedUsesM)
+        store[SettingsKey.perfMigration] = 2
     }
 
-    static var perfDebug: Bool {
-        get { bool(SettingsKey.perfDebug, default: false) }
-        set { defaults.set(newValue, forKey: SettingsKey.perfDebug) }
-    }
-
-    static var units: String {
-        get { defaults.string(forKey: SettingsKey.units) ?? "metric" }
-        set { defaults.set(newValue, forKey: SettingsKey.units) }
-    }
-
-    static var cameraLens: String {
-        get { defaults.string(forKey: SettingsKey.cameraLens) ?? "wide" }
-        set { defaults.set(newValue, forKey: SettingsKey.cameraLens) }
-    }
-
-    static var cleanRecording: Bool {
-        get { bool(SettingsKey.cleanRecording, default: false) }
-        set { defaults.set(newValue, forKey: SettingsKey.cleanRecording) }
-    }
-
-    static var recordMic: Bool {
-        get { bool(SettingsKey.recordMic, default: false) }
-        set { defaults.set(newValue, forKey: SettingsKey.recordMic) }
-    }
-
-    static var hostVehicleMode: Bool {
-        get { bool(SettingsKey.hostVehicleMode, default: false) }
-        set { defaults.set(newValue, forKey: SettingsKey.hostVehicleMode) }
-    }
-
-    static var trackerDebug: Bool {
-        get { bool(SettingsKey.trackerDebug, default: false) }
-        set { defaults.set(newValue, forKey: SettingsKey.trackerDebug) }
-    }
-
-    static var motionShutter: Bool {
-        get { bool(SettingsKey.motionShutter, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.motionShutter) }
-    }
-
-    static var strictDisplay: Bool {
-        get { bool(SettingsKey.strictDisplay, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.strictDisplay) }
-    }
-
-    static let defaultDisplayThreshold = 0.60
-    static let defaultVehicleIDThreshold = 0.75
-
-    static var displayThreshold: Double {
-        get {
-            guard defaults.object(forKey: SettingsKey.displayThreshold) != nil else { return defaultDisplayThreshold }
-            return min(max(defaults.double(forKey: SettingsKey.displayThreshold), 0.3), 0.9)
-        }
-        set { defaults.set(newValue, forKey: SettingsKey.displayThreshold) }
-    }
-
-    static var vehicleIDThreshold: Double {
-        get {
-            guard defaults.object(forKey: SettingsKey.vehicleIDThreshold) != nil else { return defaultVehicleIDThreshold }
-            return min(max(defaults.double(forKey: SettingsKey.vehicleIDThreshold), 0.5), 0.95)
-        }
-        set { defaults.set(newValue, forKey: SettingsKey.vehicleIDThreshold) }
-    }
-
-    static var ignoreTiny: Bool {
-        get { bool(SettingsKey.ignoreTiny, default: true) }
-        set { defaults.set(newValue, forKey: SettingsKey.ignoreTiny) }
-    }
-
-    static var apiTier: APITier {
-        get { APITier(rawValue: defaults.string(forKey: SettingsKey.apiTier) ?? "") ?? .free }
-        set { defaults.set(newValue.rawValue, forKey: SettingsKey.apiTier) }
-    }
+    static var perfDebug: Bool { store[SettingsKey.perfDebug] }
+    static var units: MeasurementUnits { store[SettingsKey.units] }
+    static var cameraLens: CameraLens { store[SettingsKey.cameraLens] }
+    static var cleanRecording: Bool { store[SettingsKey.cleanRecording] }
+    static var recordMic: Bool { store[SettingsKey.recordMic] }
+    static var hostVehicleMode: Bool { store[SettingsKey.hostVehicleMode] }
+    static var trackerDebug: Bool { store[SettingsKey.trackerDebug] }
+    static var motionShutter: Bool { store[SettingsKey.motionShutter] }
+    static var strictDisplay: Bool { store[SettingsKey.strictDisplay] }
+    static var displayThreshold: Double { store[SettingsKey.displayThreshold] }
+    static var vehicleIDThreshold: Double { store[SettingsKey.vehicleIDThreshold] }
+    static var ignoreTiny: Bool { store[SettingsKey.ignoreTiny] }
+    static var apiTier: APITier { store[SettingsKey.apiTier] }
 
     static func defaultLimits(for model: String) -> ModelLimits {
         if QuotaManager.isOpenRouter(model) { return ModelLimits(rpm: 20, rpd: 50, tpm: 0) }
@@ -311,14 +209,14 @@ enum Settings {
     }
 
     static func enteredLimits(for model: String) -> ModelLimits {
-        decodeLimits(defaults.string(forKey: SettingsKey.quotaLimits) ?? "")[model] ?? ModelLimits()
+        decodeLimits(store[SettingsKey.quotaLimits])[model] ?? ModelLimits()
     }
 
     static func setEnteredLimits(_ limits: ModelLimits, for model: String) {
-        var all = decodeLimits(defaults.string(forKey: SettingsKey.quotaLimits) ?? "")
+        var all = decodeLimits(store[SettingsKey.quotaLimits])
         all[model] = limits
         if let data = try? JSONEncoder().encode(all), let text = String(data: data, encoding: .utf8) {
-            defaults.set(text, forKey: SettingsKey.quotaLimits)
+            store[SettingsKey.quotaLimits] = text
         }
     }
 
@@ -343,12 +241,9 @@ enum Settings {
         return apiTier == .free && paidOnlyModels.contains(model) ? defaultEscalationModel : model
     }
 
-    static var isMetric: Bool { units == "metric" }
+    static var isMetric: Bool { units == .metric }
 
-    static var watchlist: [WatchItem] {
-        get { decodeWatchlist(defaults.string(forKey: SettingsKey.watchlist) ?? "") }
-        set { defaults.set(encodeWatchlist(newValue), forKey: SettingsKey.watchlist) }
-    }
+    static var watchlist: [WatchItem] { decodeWatchlist(store[SettingsKey.watchlist]) }
 
     static func decodeWatchlist(_ json: String) -> [WatchItem] {
         guard let data = json.data(using: .utf8), !data.isEmpty,

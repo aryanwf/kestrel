@@ -3,19 +3,29 @@ import Metal
 import simd
 
 enum NightVisionKey {
-    static let cameraPosition = "cameraPosition"
-    static let nightVision = "nightVision"
-    static let nightDensity = "nightDensity"
-    static let nightPalette = "nightPalette"
-    static let nightStyle = "nightStyle"
-    static let nightMirrorFront = "nightMirrorFront"
-    static let nightAutoSuggest = "nightAutoSuggest"
-    static let nightStabilised = "nightStabilised"
-    static let failedSensors = "nightVisionFailedSensors"
+    static let cameraPosition = SettingKey("cameraPosition", default: CameraPosition.back)
+    static let nightVision = SettingKey("nightVision", default: false)
+    static let nightDensity = SettingKey("nightDensity", default: NightDensity.medium)
+    static let nightPalette = SettingKey("nightPalette", default: NightPalette.aurora)
+    static let nightStyle = SettingKey("nightStyle", default: NightStyle.clean)
+    static let nightMirrorFront = SettingKey("nightMirrorFront", default: true)
+    static let nightAutoSuggest = SettingKey("nightAutoSuggest", default: true)
+    static let nightStabilised = SettingKey("nightStabilised", default: false)
+    static let failedSensors = SettingKey<String>("nightVisionFailedSensors", default: "")
 
-    static func extraRotation(_ position: CameraPosition) -> String { "nightExtraRotation_\(position.rawValue)" }
-    static func extraFlip(_ position: CameraPosition) -> String { "nightExtraFlip_\(position.rawValue)" }
+    static func extraRotation(_ position: CameraPosition) -> SettingKey<Int> {
+        SettingKey("nightExtraRotation_\(position.rawValue)", default: 0) { (($0 % 4) + 4) % 4 }
+    }
+
+    static func extraFlip(_ position: CameraPosition) -> SettingKey<Bool> {
+        SettingKey("nightExtraFlip_\(position.rawValue)", default: false)
+    }
 }
+
+extension CameraPosition: SettingValue {}
+extension NightDensity: SettingValue {}
+extension NightPalette: SettingValue {}
+extension NightStyle: SettingValue {}
 
 enum NightStyle: String, CaseIterable {
     case clean
@@ -78,36 +88,31 @@ enum NightPalette: String, CaseIterable {
 }
 
 enum NightVisionSettings {
-    private static var defaults: UserDefaults { .standard }
+    private static var store: SettingsStore { .standard }
 
     static var enabled: Bool {
-        get { defaults.bool(forKey: NightVisionKey.nightVision) }
-        set { defaults.set(newValue, forKey: NightVisionKey.nightVision) }
+        get { store[NightVisionKey.nightVision] }
+        set { store[NightVisionKey.nightVision] = newValue }
     }
 
-    static var density: NightDensity {
-        NightDensity(rawValue: defaults.string(forKey: NightVisionKey.nightDensity) ?? "") ?? .medium
-    }
-
-    static var mirrorFront: Bool {
-        defaults.object(forKey: NightVisionKey.nightMirrorFront) == nil ? true : defaults.bool(forKey: NightVisionKey.nightMirrorFront)
-    }
+    static var density: NightDensity { store[NightVisionKey.nightDensity] }
+    static var mirrorFront: Bool { store[NightVisionKey.nightMirrorFront] }
 
     static func extraTurns(for position: CameraPosition) -> Int {
-        ((defaults.integer(forKey: NightVisionKey.extraRotation(position)) % 4) + 4) % 4
+        store[NightVisionKey.extraRotation(position)]
     }
 
     static func extraFlip(for position: CameraPosition) -> Bool {
-        defaults.bool(forKey: NightVisionKey.extraFlip(position))
+        store[NightVisionKey.extraFlip(position)]
     }
 
     static func rotateOneTurn(for position: CameraPosition) {
-        defaults.set((extraTurns(for: position) + 1) % 4, forKey: NightVisionKey.extraRotation(position))
+        store[NightVisionKey.extraRotation(position)] = (extraTurns(for: position) + 1) % 4
     }
 
     static func resetOrientation(for position: CameraPosition) {
-        defaults.removeObject(forKey: NightVisionKey.extraRotation(position))
-        defaults.removeObject(forKey: NightVisionKey.extraFlip(position))
+        store.reset(NightVisionKey.extraRotation(position))
+        store.reset(NightVisionKey.extraFlip(position))
     }
 
     static func automaticOrientation(for position: CameraPosition) -> DepthOrientation {
@@ -119,22 +124,15 @@ enum NightVisionSettings {
             .adjusted(extraTurns: extraTurns(for: position), flipped: extraFlip(for: position))
     }
 
-    static var style: NightStyle {
-        NightStyle(rawValue: defaults.string(forKey: NightVisionKey.nightStyle) ?? "") ?? .clean
-    }
-
-    static var palette: NightPalette {
-        NightPalette(rawValue: defaults.string(forKey: NightVisionKey.nightPalette) ?? "") ?? .aurora
-    }
+    static var style: NightStyle { store[NightVisionKey.nightStyle] }
+    static var palette: NightPalette { store[NightVisionKey.nightPalette] }
 
     static var stabilised: Bool {
-        get { defaults.bool(forKey: NightVisionKey.nightStabilised) }
-        set { defaults.set(newValue, forKey: NightVisionKey.nightStabilised) }
+        get { store[NightVisionKey.nightStabilised] }
+        set { store[NightVisionKey.nightStabilised] = newValue }
     }
 
-    static var autoSuggest: Bool {
-        defaults.object(forKey: NightVisionKey.nightAutoSuggest) == nil ? true : defaults.bool(forKey: NightVisionKey.nightAutoSuggest)
-    }
+    static var autoSuggest: Bool { store[NightVisionKey.nightAutoSuggest] }
 }
 
 enum DepthSensor: String, CaseIterable {
@@ -177,7 +175,7 @@ enum NightVisionSupport {
     static var isAvailable: Bool { !installed.isEmpty }
 
     static var storedFailures: String {
-        UserDefaults.standard.string(forKey: NightVisionKey.failedSensors) ?? ""
+        SettingsStore.standard[NightVisionKey.failedSensors]
     }
 
     static func isAvailable(at position: CameraPosition, failures: String = storedFailures) -> Bool {
@@ -188,12 +186,12 @@ enum NightVisionSupport {
     static func markFailed(_ sensor: DepthSensor) {
         let failures = storedFailures
         guard !failures.contains(sensor.rawValue) else { return }
-        UserDefaults.standard.set(failures + sensor.rawValue + ",", forKey: NightVisionKey.failedSensors)
+        SettingsStore.standard[NightVisionKey.failedSensors] = failures + sensor.rawValue + ","
         NightVisionSettings.enabled = false
     }
 
     static func clearFailures() {
-        UserDefaults.standard.removeObject(forKey: NightVisionKey.failedSensors)
+        SettingsStore.standard.reset(NightVisionKey.failedSensors)
     }
 
     static var detectedDescription: String {

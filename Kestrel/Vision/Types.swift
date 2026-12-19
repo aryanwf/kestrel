@@ -78,7 +78,6 @@ struct BestCrop {
 }
 
 struct Track: Identifiable {
-
     let id: Int
     let category: TrackCategory
 

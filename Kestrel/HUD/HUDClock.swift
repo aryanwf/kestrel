@@ -2,7 +2,6 @@ import SwiftUI
 import QuartzCore
 
 final class HUDClock: ObservableObject {
-
     @Published private(set) var time = 0.0
 
     private final class Target: NSObject {

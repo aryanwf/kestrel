@@ -53,7 +53,6 @@ struct DisplayPolicy: Equatable {
 }
 
 extension VehicleIntel {
-
     static let detailThreshold = 0.85
 
     func passes(_ policy: DisplayPolicy) -> Bool {
@@ -123,7 +122,6 @@ extension VehicleIntel {
 }
 
 extension Track {
-
     func shownLabel(_ policy: DisplayPolicy) -> String? {
         policy.strict && !labelDominant ? nil : label
     }

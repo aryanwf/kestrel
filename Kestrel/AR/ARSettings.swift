@@ -3,14 +3,16 @@ import ImageIO
 import SwiftUI
 
 enum ARKey {
-    static let enabled = "arMode"
-    static let boxes3D = "arBoxes3D"
-    static let dustMap = "arDustMap"
-    static let dotsOnly = "arDotsOnly"
-    static let intensity = "arIntensity"
-    static let grid = "arGrid"
-    static let autoPulse = "arAutoPulse"
-    static let pulseInterval = "arPulseInterval"
+    static let enabled = SettingKey("arMode", default: false)
+    static let boxes3D = SettingKey("arBoxes3D", default: true)
+    static let dustMap = SettingKey("arDustMap", default: false)
+    static let dotsOnly = SettingKey("arDotsOnly", default: false)
+    static let intensity = SettingKey<Double>.clamped("arIntensity", default: 0.7, to: 0.2...1)
+    static let grid = SettingKey("arGrid", default: true)
+    static let autoPulse = SettingKey("arAutoPulse", default: false)
+    static let pulseInterval = SettingKey<Double>("arPulseInterval", default: 10) { max($0, 3) }
+
+    static let all: [any SettingName] = [enabled, boxes3D, dustMap, dotsOnly, intensity, grid, autoPulse, pulseInterval]
 }
 
 enum ARSupport {
@@ -28,26 +30,22 @@ struct AREffects: Equatable {
 }
 
 enum ARSettings {
-    private static var defaults: UserDefaults { .standard }
-
-    private static func bool(_ key: String, default value: Bool) -> Bool {
-        defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
-    }
+    private static var store: SettingsStore { .standard }
 
     static var enabled: Bool {
-        get { defaults.bool(forKey: ARKey.enabled) }
-        set { defaults.set(newValue, forKey: ARKey.enabled) }
+        get { store[ARKey.enabled] }
+        set { store[ARKey.enabled] = newValue }
     }
 
     static var effects: AREffects {
         AREffects(
-            boxes3D: bool(ARKey.boxes3D, default: true),
-            dustMap: bool(ARKey.dustMap, default: false),
-            dotsOnly: bool(ARKey.dotsOnly, default: false),
-            intensity: defaults.object(forKey: ARKey.intensity) == nil ? 0.7 : min(max(defaults.double(forKey: ARKey.intensity), 0.2), 1),
-            grid: bool(ARKey.grid, default: true),
-            autoPulse: bool(ARKey.autoPulse, default: false),
-            pulseInterval: defaults.object(forKey: ARKey.pulseInterval) == nil ? 10 : max(defaults.double(forKey: ARKey.pulseInterval), 3))
+            boxes3D: store[ARKey.boxes3D],
+            dustMap: store[ARKey.dustMap],
+            dotsOnly: store[ARKey.dotsOnly],
+            intensity: store[ARKey.intensity],
+            grid: store[ARKey.grid],
+            autoPulse: store[ARKey.autoPulse],
+            pulseInterval: store[ARKey.pulseInterval])
     }
 }
 

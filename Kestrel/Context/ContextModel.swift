@@ -47,7 +47,6 @@ final class ContextModel: ObservableObject {
     }
 
     private func tick() {
-
         if location.fix == .fix, let time = location.timestamp, Date().timeIntervalSince(time) > 10 {
             location.fix = .searching
         }

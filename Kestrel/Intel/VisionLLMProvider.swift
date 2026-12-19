@@ -87,7 +87,6 @@ protocol VisionLLMProvider {
     func testKey(apiKey: String, model: String) async -> String
 }
 
-
 enum JSONExtract {
     static func stripFences(_ text: String) -> String {
         var out = text

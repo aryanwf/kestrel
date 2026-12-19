@@ -110,7 +110,6 @@ struct CameraCompensatedMotion: LockMotionModel {
 }
 
 final class TargetLock {
-
     var onChange: ((TargetLockState?) -> Void)?
 
     var frameStride = 1
@@ -338,7 +337,6 @@ final class TargetLock {
         guard let m = match, m.misses == 0 else { return changed }
 
         if s.phase == .searching {
-
             let mid = CGPoint(x: m.rect.midX, y: m.rect.midY)
             let at = CGPoint(x: s.rect.midX, y: s.rect.midY)
             if hypot(mid.x - at.x, mid.y - at.y) < 0.5 {

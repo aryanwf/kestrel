@@ -21,7 +21,7 @@ Open Settings (gear, top right):
 - Target lock: tap an object to follow it
 - Car make and model ID, on device and in the cloud
 - Licence plate outlines (plate text is never read)
-- Performance profiles: FAST, BALANCED, MAX
+- Performance profiles: FAST, BALANCED, MAX, ULTRA
 - Screen recording
 - Front camera with TrueDepth night vision
 - 3D scans of faces and objects with TrueDepth or LiDAR, with sharp photo textures, saved to a Scans library

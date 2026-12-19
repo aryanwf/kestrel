@@ -7,12 +7,12 @@ struct TopBar: View {
     @EnvironmentObject var context: ContextModel
     @EnvironmentObject var intel: IntelService
     @EnvironmentObject var recorder: ScreenRecorder
-    @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
-    @AppStorage(SettingsKey.units) private var units = "metric"
-    @AppStorage(NightVisionKey.cameraPosition) private var cameraPosition = CameraPosition.back.rawValue
-    @AppStorage(NightVisionKey.nightVision) private var nightVision = false
-    @AppStorage(NightVisionKey.failedSensors) private var failedSensors = ""
-    @AppStorage(ARKey.enabled) private var arMode = false
+    @AppStorage(SettingsKey.cleanRecording) private var cleanRecording: Bool
+    @AppStorage(SettingsKey.units) private var units: MeasurementUnits
+    @AppStorage(NightVisionKey.cameraPosition) private var cameraPosition: CameraPosition
+    @AppStorage(NightVisionKey.nightVision) private var nightVision: Bool
+    @AppStorage(NightVisionKey.failedSensors) private var failedSensors: String
+    @AppStorage(ARKey.enabled) private var arMode: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -48,7 +48,7 @@ struct TopBar: View {
     }
 
     private func statusText(at date: Date) -> String {
-        let metric = units != "imperial"
+        let metric = units != .imperial
         var parts = [Format.time(date)]
         if let speed = context.egoSpeedMps, speed * 3.6 >= 3 {
             parts.append(Format.speed(mps: speed, metric: metric))
@@ -81,7 +81,7 @@ struct TopBar: View {
                     recordingTimer(since: start)
                 }
 
-                if NightVisionSupport.isAvailable(at: CameraPosition(rawValue: cameraPosition) ?? .back, failures: failedSensors) {
+                if NightVisionSupport.isAvailable(at: cameraPosition, failures: failedSensors) {
                     Button(action: {
                         if !nightVision { arMode = false }
                         nightVision.toggle()
@@ -96,7 +96,7 @@ struct TopBar: View {
                     .opacity(hidden ? 0 : 1)
                     .allowsHitTesting(!hidden)
                 }
-                if ARSupport.isAvailable, cameraPosition == CameraPosition.back.rawValue {
+                if ARSupport.isAvailable, cameraPosition == .back {
                     Button(action: toggleAR) {
                         Image(systemName: arMode ? "cube.transparent.fill" : "cube.transparent")
                             .font(.system(size: 15, weight: .semibold))
@@ -163,7 +163,7 @@ struct TopBar: View {
     }
 
     private func flipCamera() {
-        cameraPosition = cameraPosition == CameraPosition.front.rawValue ? CameraPosition.back.rawValue : CameraPosition.front.rawValue
+        cameraPosition = cameraPosition == .front ? .back : .front
     }
 
     private func recordingTimer(since start: Date) -> some View {

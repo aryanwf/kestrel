@@ -26,7 +26,6 @@ struct LocationSnapshot {
 }
 
 final class LocationService: NSObject, CLLocationManagerDelegate {
-
     var onChange: ((LocationSnapshot) -> Void)?
 
     private let manager = CLLocationManager()

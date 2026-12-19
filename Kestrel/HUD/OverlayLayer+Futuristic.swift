@@ -2,7 +2,6 @@ import SwiftUI
 import QuartzCore
 
 extension OverlayLayer {
-
     private static let chipPadX: CGFloat = 9
     private static let chipPadY: CGFloat = 5
     private static let chipDotSpace: CGFloat = 13

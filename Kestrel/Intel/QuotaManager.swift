@@ -2,7 +2,6 @@ import Foundation
 import QuartzCore
 
 enum IntelKind: Int, Comparable {
-
     case locked = 0
     case watch
     case firstPass
@@ -68,10 +67,9 @@ final class QuotaManager: ObservableObject {
     private var verifyUntil: CFTimeInterval = 0
     private var firstPassTimes: [CFTimeInterval] = []
     private var nextRoll = Date.distantPast
-    private static let storeKey = "quotaUsage"
 
     private init() {
-        if let text = UserDefaults.standard.string(forKey: Self.storeKey), let data = text.data(using: .utf8),
+        if let text = SettingsStore.standard.storedValue(SettingsKey.quotaUsage), let data = text.data(using: .utf8),
            let saved = try? JSONDecoder().decode([String: DayUsage].self, from: data) {
             usage = saved
         }
@@ -122,7 +120,7 @@ final class QuotaManager: ObservableObject {
 
     private func save() {
         if let data = try? JSONEncoder().encode(usage), let text = String(data: data, encoding: .utf8) {
-            UserDefaults.standard.set(text, forKey: Self.storeKey)
+            SettingsStore.standard[SettingsKey.quotaUsage] = text
         }
         revision &+= 1
     }

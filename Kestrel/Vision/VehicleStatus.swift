@@ -41,7 +41,6 @@ enum StatusEstimator {
 
         var moving: Bool?
         if let ego = egoSpeed, ego >= 2 {
-
             if let closing = s.track.closingMps {
                 let v = abs(ego - closing)
                 let threshold = max(2.0, 0.3 * ego)

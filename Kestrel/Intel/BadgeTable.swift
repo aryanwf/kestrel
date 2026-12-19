@@ -9,7 +9,6 @@ struct BadgeHit: Equatable {
 }
 
 enum BadgeTable {
-
     private static let models: [String: (make: String, model: String)] = {
         let rows: [(String, String, String)] = [
             ("CAMRY", "TOYOTA", "CAMRY"), ("RAV4", "TOYOTA", "RAV4"), ("COROLLA", "TOYOTA", "COROLLA"),

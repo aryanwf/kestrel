@@ -75,7 +75,6 @@ final class Detector {
             let ms = PerfStats.shared.end(token)
             if reportsToScheduler { ANEScheduler.shared.detectorEnded() }
             if let failure {
-
                 failures += 1
                 if failures == 5 { onError?(failure) }
                 return
