@@ -109,7 +109,7 @@ struct HUDRootView: View {
                     .allowsHitTesting(false)
             }
         }
-        .sheet(isPresented: $showSettings) { SettingsView().environment(intel).environment(updater) }
+        .sheet(isPresented: $showSettings) { SettingsView().environment(intel).environment(updater).environment(model.benchmark) }
         .animation(.easeInOut(duration: 0.25), value: ar.status)
         .onAppear {
             follow.lockSource = { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() }

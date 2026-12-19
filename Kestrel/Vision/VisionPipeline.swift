@@ -59,6 +59,7 @@ final class VisionPipeline {
 
     private let tracker = Tracker()
     private let compensator = MotionCompensator()
+    private let featurePrints = FeaturePrintService()
 
     let gallery = CropGallery()
     private lazy var plateFinder = PlateFinder()
@@ -372,7 +373,7 @@ final class VisionPipeline {
         }
 
         for job in tracker.nextPrintRequests(max: profile.printsPerFrame, time: time) {
-            let accepted = FeaturePrintService.shared.submit(
+            let accepted = featurePrints.submit(
                 buffer: buffer, rect: job.rect,
                 dropped: { [weak self] in
                     self?.analysisQueue.async { self?.tracker.cancelPrint(id: job.id) }

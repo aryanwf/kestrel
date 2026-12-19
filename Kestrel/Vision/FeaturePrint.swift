@@ -33,8 +33,6 @@ enum FeaturePrint {
 }
 
 final class FeaturePrintService {
-    static let shared = FeaturePrintService()
-
     private static let maxAge = 0.4
 
     @discardableResult
