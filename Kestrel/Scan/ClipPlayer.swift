@@ -60,7 +60,7 @@ struct ClipFrame {
 }
 
 @Observable
-final class ClipPlayer {
+final class ClipPlayer: @unchecked Sendable {
     private(set) var isPlaying = true
     private(set) var position = 0.0
     var showsColour = true

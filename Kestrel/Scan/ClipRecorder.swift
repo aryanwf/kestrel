@@ -5,7 +5,7 @@ import UIKit
 import VideoToolbox
 
 @Observable
-final class ClipRecorder {
+final class ClipRecorder: @unchecked Sendable {
     private(set) var isRecording = false
     private(set) var isEnabled = false
     private(set) var startDate: Date?
@@ -124,7 +124,7 @@ final class ClipRecorder {
         let width = CVPixelBufferGetWidth(buffer)
         let height = CVPixelBufferGetHeight(buffer)
         let count = width * height
-        let values = UnsafeMutablePointer<UInt16>.allocate(capacity: count)
+        nonisolated(unsafe) let values = UnsafeMutablePointer<UInt16>.allocate(capacity: count)
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         if let base = CVPixelBufferGetBaseAddress(buffer) {
             ClipCodec.quantise(base: base, rowBytes: CVPixelBufferGetBytesPerRow(buffer), width: width, height: height,

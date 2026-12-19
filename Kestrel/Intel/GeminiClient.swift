@@ -393,7 +393,7 @@ struct GeminiClient {
         var usage = VisionUsage()
         if let meta = decoded.usageMetadata {
             usage = VisionUsage(prompt: meta.promptTokenCount ?? 0, candidates: meta.candidatesTokenCount ?? 0, thoughts: meta.thoughtsTokenCount ?? 0)
-            QuotaManager.shared.recordUsage(model: model, usage: usage)
+            await QuotaManager.shared.recordUsage(model: model, usage: usage)
         }
         if decoded.promptFeedback?.blockReason != nil { throw GeminiError.blocked }
         let text = (decoded.candidates?.first?.content?.parts ?? [])

@@ -37,21 +37,21 @@ enum Admission {
 @Observable
 final class QuotaManager {
     static let shared = QuotaManager()
-    static let pacific = TimeZone(identifier: "America/Los_Angeles") ?? TimeZone(secondsFromGMT: -8 * 3600)!
+    nonisolated static let pacific = TimeZone(identifier: "America/Los_Angeles") ?? TimeZone(secondsFromGMT: -8 * 3600)!
 
-    static let openRouterFreeKey = "or:free"
+    nonisolated static let openRouterFreeKey = "or:free"
 
-    static func openRouterKey(for model: String) -> String {
+    nonisolated static func openRouterKey(for model: String) -> String {
         let id = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return id.hasSuffix(":free") ? openRouterFreeKey : "or:" + id
     }
 
-    static func isOpenRouter(_ key: String) -> Bool { key.hasPrefix("or:") }
+    nonisolated static func isOpenRouter(_ key: String) -> Bool { key.hasPrefix("or:") }
 
-    static let rpmShare = 0.7
+    nonisolated static let rpmShare = 0.7
 
-    static let reserve = 0.2
-    static let firstPassPerMinute = 8
+    nonisolated static let reserve = 0.2
+    nonisolated static let firstPassPerMinute = 8
 
     private(set) var revision = 0
     @ObservationIgnored private(set) var verifyRequired = false
@@ -79,18 +79,18 @@ final class QuotaManager {
         roll()
     }
 
-    private static func calendar(utc: Bool) -> Calendar {
+    private nonisolated static func calendar(utc: Bool) -> Calendar {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = utc ? (TimeZone(secondsFromGMT: 0) ?? pacific) : pacific
         return cal
     }
 
-    static func dayKey(_ date: Date = Date(), utc: Bool = false) -> String {
+    nonisolated static func dayKey(_ date: Date = Date(), utc: Bool = false) -> String {
         let c = calendar(utc: utc).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    static func nextReset(after date: Date = Date(), utc: Bool = false) -> Date {
+    nonisolated static func nextReset(after date: Date = Date(), utc: Bool = false) -> Date {
         let cal = calendar(utc: utc)
         let start = cal.startOfDay(for: date)
         return cal.date(byAdding: .day, value: 1, to: start) ?? date.addingTimeInterval(3600)

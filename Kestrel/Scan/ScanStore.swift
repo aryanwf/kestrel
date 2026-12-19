@@ -23,7 +23,7 @@ struct ScanRecord: Codable, Identifiable, Hashable {
 }
 
 @Observable
-final class ScanStore {
+final class ScanStore: @unchecked Sendable {
     static let shared = ScanStore()
     private static let texturedMeshFile = "textured.bin"
     private static let textureFile = "texture.jpg"

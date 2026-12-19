@@ -127,7 +127,7 @@ struct OpenRouterProvider: VisionLLMProvider {
         if let u = decoded.usage {
             let reasoningTokens = u.completionTokensDetails?.reasoningTokens ?? 0
             usage = VisionUsage(prompt: u.promptTokens ?? 0, candidates: max(0, (u.completionTokens ?? 0) - reasoningTokens), thoughts: reasoningTokens)
-            QuotaManager.shared.recordUsage(model: QuotaManager.openRouterKey(for: model), usage: usage)
+            await QuotaManager.shared.recordUsage(model: QuotaManager.openRouterKey(for: model), usage: usage)
         }
         var text = (choice.message?.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { throw VisionError.emptyResponse }

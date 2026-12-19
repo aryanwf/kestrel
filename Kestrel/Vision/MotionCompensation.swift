@@ -77,7 +77,7 @@ struct Quat {
     }
 }
 
-final class MotionService {
+final class MotionService: @unchecked Sendable {
     static let shared = MotionService()
 
     private struct Sample {
@@ -257,7 +257,7 @@ struct FrameMotion {
     }
 }
 
-final class EgoMotion {
+final class EgoMotion: @unchecked Sendable {
     static let shared = EgoMotion()
 
     private let lock = NSLock()
