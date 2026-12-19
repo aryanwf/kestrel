@@ -1,6 +1,6 @@
 import Foundation
 
-enum VisionProviderID: String, CaseIterable {
+enum VisionProviderID: String, CaseIterable, Sendable {
     case gemini
     case openRouter
 

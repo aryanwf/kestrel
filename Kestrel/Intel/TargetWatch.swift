@@ -8,6 +8,7 @@ private struct TargetGuess: Decodable {
     let confidence: Double?
 }
 
+@MainActor
 @Observable
 final class TargetWatch {
     private(set) var target: IntelTarget?

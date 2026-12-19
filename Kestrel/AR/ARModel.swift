@@ -6,6 +6,7 @@ struct AROverlayContext {
     let blend: Double
 }
 
+@MainActor
 @Observable
 final class ARModel {
     private(set) var isActive = false

@@ -77,7 +77,7 @@ struct BestCrop {
     var version: Int
 }
 
-struct Track: Identifiable {
+struct Track: Identifiable, Sendable {
     let id: Int
     let category: TrackCategory
 
@@ -115,7 +115,7 @@ struct Track: Identifiable {
 
     var measured: CGRect?
 
-    var featurePrint: VNFeaturePrintObservation?
+    nonisolated(unsafe) var featurePrint: VNFeaturePrintObservation?
 
     var displayable = true
 
@@ -249,7 +249,7 @@ enum DetectorChoice: String, CaseIterable {
     var title: String { "YOLO26" + letter }
 }
 
-struct PipelineSnapshot {
+struct PipelineSnapshot: Sendable {
     var detections: [Detection]
     var tracks: [Track]
     var totals: SessionTotals

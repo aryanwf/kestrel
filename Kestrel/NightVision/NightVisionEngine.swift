@@ -19,7 +19,7 @@ struct DepthSummary {
     var time: Double
 }
 
-final class NightVisionEngine {
+final class NightVisionEngine: @unchecked Sendable {
     let device: MTLDevice
 
     var onSummary: ((DepthSummary) -> Void)?

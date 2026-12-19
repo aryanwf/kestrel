@@ -42,7 +42,8 @@ enum LiveContainerHost {
         return bundle
     }
 
-    static func relaunch(opening bundleName: String, completion: @escaping (Bool) -> Void) {
+    @MainActor
+    static func relaunch(opening bundleName: String, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         guard !isMultitask,
               let hostBundleIdentifier,
               let workspaceType = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,

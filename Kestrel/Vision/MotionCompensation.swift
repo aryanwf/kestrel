@@ -1,4 +1,5 @@
 import Foundation
+import os
 import CoreGraphics
 import CoreMotion
 import CoreVideo
@@ -77,7 +78,7 @@ struct Quat {
     }
 }
 
-final class MotionService {
+final class MotionService: @unchecked Sendable {
     static let shared = MotionService()
 
     private struct Sample {
@@ -257,46 +258,46 @@ struct FrameMotion {
     }
 }
 
-final class EgoMotion {
+final class EgoMotion: Sendable {
     static let shared = EgoMotion()
 
-    private let lock = NSLock()
-    private var intrinsics = FrameIntrinsics()
-    private var haveIntrinsics = false
-    private var trusted = true
-    private var rate = (tx: 0.0, ty: 0.0, s: 0.0)
-    private var cacheKey = (t0: -1.0, elapsed: -1.0)
-    private var cacheValue = FrameMotion()
+    private struct State {
+        var intrinsics = FrameIntrinsics()
+        var haveIntrinsics = false
+        var trusted = true
+        var rate = (tx: 0.0, ty: 0.0, s: 0.0)
+        var cacheKey = (t0: -1.0, elapsed: -1.0)
+        var cacheValue = FrameMotion()
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     func setIntrinsics(focal: Double, size: CGSize) {
-        lock.lock()
         let new = FrameIntrinsics(focal: focal, width: Double(size.width), height: Double(size.height))
-        if new.focal != intrinsics.focal || new.width != intrinsics.width || new.height != intrinsics.height || !haveIntrinsics {
-            intrinsics = new
-            haveIntrinsics = true
-            cacheKey = (-1, -1)
+        state.withLock {
+            let old = $0.intrinsics
+            if new.focal != old.focal || new.width != old.width || new.height != old.height || !$0.haveIntrinsics {
+                $0.intrinsics = new
+                $0.haveIntrinsics = true
+                $0.cacheKey = (-1, -1)
+            }
         }
-        lock.unlock()
     }
 
     func setVisual(rate new: (tx: Double, ty: Double, s: Double), gyroTrusted: Bool) {
-        lock.lock()
-        rate = new
-        trusted = gyroTrusted
-        cacheKey = (-1, -1)
-        lock.unlock()
+        state.withLock {
+            $0.rate = new
+            $0.trusted = gyroTrusted
+            $0.cacheKey = (-1, -1)
+        }
     }
 
     var gyroTrusted: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return trusted
+        state.withLock { $0.trusted }
     }
 
     func currentIntrinsics() -> FrameIntrinsics {
-        lock.lock()
-        defer { lock.unlock() }
-        return intrinsics
+        state.withLock { $0.intrinsics }
     }
 
     func gyroMatrix(from t0: Double, to t1: Double) -> Mat3? {
@@ -311,21 +312,20 @@ final class EgoMotion {
     }
 
     func motion(from t0: Double, elapsed: Double) -> FrameMotion {
-        lock.lock()
-        if cacheKey.t0 == t0, cacheKey.elapsed == elapsed { defer { lock.unlock() }; return cacheValue }
-        let intr = intrinsics
-        let useGyro = trusted && haveIntrinsics
-        let r = rate
-        lock.unlock()
+        let current = state.withLock { $0 }
+        if current.cacheKey.t0 == t0, current.cacheKey.elapsed == elapsed { return current.cacheValue }
+        let intr = current.intrinsics
+        let useGyro = current.trusted && current.haveIntrinsics
+        let r = current.rate
 
         let g = useGyro ? gyroMatrix(from: t0, to: t0 + elapsed) : nil
         let m = FrameMotion(gyro: g, intrinsics: intr, tx: r.tx * elapsed, ty: r.ty * elapsed, scale: r.s * elapsed,
                             dt: elapsed, visualOK: true)
 
-        lock.lock()
-        cacheKey = (t0, elapsed)
-        cacheValue = m
-        lock.unlock()
+        state.withLock {
+            $0.cacheKey = (t0, elapsed)
+            $0.cacheValue = m
+        }
         return m
     }
 

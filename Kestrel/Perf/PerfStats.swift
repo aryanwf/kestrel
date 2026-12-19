@@ -26,14 +26,17 @@ struct PerfToken {
     let state: OSSignpostIntervalState
 }
 
-final class PerfStats {
+final class PerfStats: Sendable {
     static let shared = PerfStats()
 
+    private struct Samples {
+        var average = [Double](repeating: 0, count: PerfStage.allCases.count)
+        var count = [Int](repeating: 0, count: PerfStage.allCases.count)
+        var last = [Double](repeating: 0, count: PerfStage.allCases.count)
+    }
+
     private let signposter = OSSignposter(subsystem: "com.aryanwf.kestrel", category: "perf")
-    private let lock = NSLock()
-    private var average = [Double](repeating: 0, count: PerfStage.allCases.count)
-    private var samples = [Int](repeating: 0, count: PerfStage.allCases.count)
-    private var lastSample = [Double](repeating: 0, count: PerfStage.allCases.count)
+    private let samples = OSAllocatedUnfairLock(initialState: Samples())
 
     private static let alpha = 0.12
 
@@ -83,26 +86,26 @@ final class PerfStats {
 
     func record(_ stage: PerfStage, ms: Double) {
         let i = stage.rawValue
-        lock.lock()
-        average[i] = samples[i] == 0 ? ms : average[i] * (1 - Self.alpha) + ms * Self.alpha
-        samples[i] += 1
-        lastSample[i] = CACurrentMediaTime()
-        lock.unlock()
+        let now = CACurrentMediaTime()
+        samples.withLock {
+            $0.average[i] = $0.count[i] == 0 ? ms : $0.average[i] * (1 - Self.alpha) + ms * Self.alpha
+            $0.count[i] += 1
+            $0.last[i] = now
+        }
     }
 
     func recent(_ stage: PerfStage) -> Double? {
         let i = stage.rawValue
-        lock.lock()
-        defer { lock.unlock() }
-        guard samples[i] > 0, CACurrentMediaTime() - lastSample[i] < Self.stale else { return nil }
-        return average[i]
+        let now = CACurrentMediaTime()
+        return samples.withLock {
+            guard $0.count[i] > 0, now - $0.last[i] < Self.stale else { return nil }
+            return $0.average[i]
+        }
     }
 
     func estimate(_ stage: PerfStage, fallback: Double) -> Double {
         let i = stage.rawValue
-        lock.lock()
-        defer { lock.unlock() }
-        return samples[i] > 0 ? average[i] : fallback
+        return samples.withLock { $0.count[i] > 0 ? $0.average[i] : fallback }
     }
 
     func line(profile: String, mode: String, fps: Double, thermal: ProcessInfo.ThermalState) -> String {

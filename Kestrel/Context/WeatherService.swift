@@ -10,6 +10,7 @@ struct WeatherSnapshot {
     var isDay: Bool
 }
 
+@MainActor
 final class WeatherService {
     var onChange: ((WeatherSnapshot) -> Void)?
 

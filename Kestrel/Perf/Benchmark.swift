@@ -114,6 +114,7 @@ struct BenchReport: Codable, Equatable {
     }
 }
 
+@MainActor
 @Observable
 final class DetectorBenchmark {
     private(set) var running = false

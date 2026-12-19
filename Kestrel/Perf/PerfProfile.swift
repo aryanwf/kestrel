@@ -1,6 +1,6 @@
 import Foundation
 
-enum PerfProfile: String, CaseIterable {
+enum PerfProfile: String, CaseIterable, Sendable {
     case fast
     case balanced
     case maximum = "max"

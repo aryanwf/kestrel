@@ -2,8 +2,9 @@ import Observation
 import ReplayKit
 import UIKit
 
+@MainActor
 @Observable
-final class ScreenRecorder: NSObject, RPPreviewViewControllerDelegate, RPScreenRecorderDelegate {
+final class ScreenRecorder: NSObject, @preconcurrency RPPreviewViewControllerDelegate, RPScreenRecorderDelegate {
     private(set) var isRecording = false
     private(set) var startDate: Date?
 
@@ -25,7 +26,7 @@ final class ScreenRecorder: NSObject, RPPreviewViewControllerDelegate, RPScreenR
         busy = true
         recorder.delegate = self
         recorder.isMicrophoneEnabled = Settings.recordMic
-        recorder.startRecording { [weak self] error in
+        recorder.startRecording { @Sendable [weak self] error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
@@ -43,7 +44,8 @@ final class ScreenRecorder: NSObject, RPPreviewViewControllerDelegate, RPScreenR
     func stop() {
         guard !busy, isRecording else { return }
         busy = true
-        RPScreenRecorder.shared().stopRecording { [weak self] preview, error in
+        RPScreenRecorder.shared().stopRecording { @Sendable [weak self] preview, error in
+            nonisolated(unsafe) let preview = preview
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
@@ -82,7 +84,8 @@ final class ScreenRecorder: NSObject, RPPreviewViewControllerDelegate, RPScreenR
         previewController.dismiss(animated: true)
     }
 
-    func screenRecorder(_ screenRecorder: RPScreenRecorder, didStopRecordingWith previewViewController: RPPreviewViewController?, error: Error?) {
+    nonisolated func screenRecorder(_ screenRecorder: RPScreenRecorder, didStopRecordingWith previewViewController: RPPreviewViewController?, error: Error?) {
+        nonisolated(unsafe) let previewViewController = previewViewController
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isRecording else { return }
             self.finish(preview: previewViewController, failed: error != nil && previewViewController == nil)

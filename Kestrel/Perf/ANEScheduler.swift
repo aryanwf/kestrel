@@ -1,7 +1,7 @@
 import Foundation
 import QuartzCore
 
-final class ANEScheduler {
+final class ANEScheduler: @unchecked Sendable {
     static let shared = ANEScheduler()
 
     enum Stage: Int, CaseIterable {

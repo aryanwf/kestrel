@@ -3,7 +3,7 @@ import CoreML
 import Vision
 import QuartzCore
 
-final class Detector {
+final class Detector: @unchecked Sendable {
     var onResult: ((DetectionResult) -> Void)?
     private(set) var loadError: String?
 

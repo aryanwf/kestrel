@@ -102,7 +102,7 @@ struct CarFusionParams {
     var backgroundIndex = 896
 }
 
-final class CarRerankerService {
+final class CarRerankerService: @unchecked Sendable {
     static let shared = CarRerankerService()
     static let modelName = "CarReranker"
 
@@ -196,44 +196,44 @@ enum CarFusion {
     }
 }
 
-final class CarIDDebug {
+final class CarIDDebug: Sendable {
     static let shared = CarIDDebug()
-    private let lock = NSLock()
-    private var classifierMs = 0.0
-    private var rerankerMs = 0.0
-    private var top: [ClassifierPrediction] = []
-    private var fused = false
+
+    private struct Readings {
+        var classifierMs = 0.0
+        var rerankerMs = 0.0
+        var top: [ClassifierPrediction] = []
+        var fused = false
+    }
+
+    private let readings = OSAllocatedUnfairLock(initialState: Readings())
 
     func record(classifierMs ms: Double) {
-        lock.lock()
-        classifierMs = classifierMs == 0 ? ms : classifierMs * 0.8 + ms * 0.2
-        lock.unlock()
+        readings.withLock { $0.classifierMs = $0.classifierMs == 0 ? ms : $0.classifierMs * 0.8 + ms * 0.2 }
     }
 
     func record(rerankerMs ms: Double) {
-        lock.lock()
-        rerankerMs = rerankerMs == 0 ? ms : rerankerMs * 0.8 + ms * 0.2
-        lock.unlock()
+        readings.withLock { $0.rerankerMs = $0.rerankerMs == 0 ? ms : $0.rerankerMs * 0.8 + ms * 0.2 }
     }
 
     func record(top predictions: [ClassifierPrediction], fused isFused: Bool) {
-        lock.lock()
-        top = Array(predictions.prefix(3))
-        fused = isFused
-        lock.unlock()
+        let top = Array(predictions.prefix(3))
+        readings.withLock {
+            $0.top = top
+            $0.fused = isFused
+        }
     }
 
     func lines() -> [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let current = readings.withLock { $0 }
         let hasC = CarClassifierService.isInstalled
         let hasR = CarRerankerService.shared.isAvailable
         guard hasC || hasR else { return ["car id: no on-device model"] }
-        var head = "car id \(fused ? "fused" : (hasR ? "reranker" : "classifier"))"
-        if hasC { head += String(format: "  CLS %.0f ms", classifierMs) }
-        if hasR { head += String(format: "  RR %.0f ms", rerankerMs) }
+        var head = "car id \(current.fused ? "fused" : (hasR ? "reranker" : "classifier"))"
+        if hasC { head += String(format: "  CLS %.0f ms", current.classifierMs) }
+        if hasR { head += String(format: "  RR %.0f ms", current.rerankerMs) }
         var out = [head]
-        for (i, p) in top.enumerated() {
+        for (i, p) in current.top.enumerated() {
             out.append(String(format: " %d. %@ %@  f %.2f  %d%%", i + 1, p.label.make, p.label.model, p.score, Int((p.probability * 100).rounded())))
         }
         return out

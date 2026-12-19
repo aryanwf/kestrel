@@ -1,7 +1,7 @@
 import AVFoundation
 import UIKit
 
-enum CameraLens: String {
+enum CameraLens: String, Sendable {
     case wide
     case ultraWide
 
@@ -14,7 +14,7 @@ enum CameraLens: String {
     }
 }
 
-enum CameraPosition: String {
+enum CameraPosition: String, Sendable {
     case back
     case front
 
@@ -30,7 +30,7 @@ struct CameraSource: Equatable {
     var sensor: DepthSensor { DepthSensor(position: position) }
 }
 
-final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureDataOutputSynchronizerDelegate {
+final class CameraService: NSObject, @unchecked Sendable, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureDataOutputSynchronizerDelegate {
     let session = AVCaptureSession()
 
     var onFrame: ((CVPixelBuffer) -> Void)?

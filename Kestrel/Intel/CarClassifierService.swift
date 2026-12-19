@@ -101,7 +101,7 @@ protocol CarClassifying: AnyObject {
     func classify(_ image: CGImage) -> [String: Float]?
 }
 
-final class CarClassifierService: CarClassifying {
+final class CarClassifierService: CarClassifying, @unchecked Sendable {
     static let shared = CarClassifierService()
     static let modelName = "CarClassifier"
 

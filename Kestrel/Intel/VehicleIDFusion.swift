@@ -177,13 +177,13 @@ enum ModelNumberParser {
         let text: String
     }
 
-    private struct Rule {
+    private struct Rule: Sendable {
         let regex: NSRegularExpression
-        let build: ([String]) -> (make: String, model: String, trim: String)?
+        let build: @Sendable ([String]) -> (make: String, model: String, trim: String)?
     }
 
     private static let rules: [Rule] = {
-        func rule(_ pattern: String, _ build: @escaping ([String]) -> (make: String, model: String, trim: String)?) -> Rule? {
+        func rule(_ pattern: String, _ build: @escaping @Sendable ([String]) -> (make: String, model: String, trim: String)?) -> Rule? {
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
             return Rule(regex: regex, build: build)
         }

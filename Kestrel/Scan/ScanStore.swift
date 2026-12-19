@@ -6,7 +6,7 @@ enum ScanKind: String, Codable {
     case clip
 }
 
-struct ScanRecord: Codable, Identifiable, Hashable {
+struct ScanRecord: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var name: String
     var date: Date
@@ -23,7 +23,7 @@ struct ScanRecord: Codable, Identifiable, Hashable {
 }
 
 @Observable
-final class ScanStore {
+final class ScanStore: @unchecked Sendable {
     static let shared = ScanStore()
     private static let texturedMeshFile = "textured.bin"
     private static let textureFile = "texture.jpg"
@@ -95,7 +95,8 @@ final class ScanStore {
         record.textured = texture != nil
         record.keyframeCount = keyframes?.keyframes.count
         try write(record)
-        DispatchQueue.main.async { self.records.insert(record, at: 0) }
+        let saved = record
+        DispatchQueue.main.async { self.records.insert(saved, at: 0) }
         return record
     }
 

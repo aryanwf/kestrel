@@ -15,6 +15,7 @@ private struct SceneItem: Decodable {
     }
 }
 
+@MainActor
 @Observable
 final class SceneCallouts {
     static let calloutLifetime: CFTimeInterval = 5
@@ -33,7 +34,7 @@ final class SceneCallouts {
         self.requests = requests
     }
 
-    func tick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
+    func tick(requestFrame: (_ deliver: @escaping SceneFrameDelivery) -> Void) {
         guard Settings.intelEnabled, Settings.sceneCalloutsEnabled, !busy, requests.isOnline else { return }
         let now = CACurrentMediaTime()
         guard now - lastSceneAt >= Self.sceneInterval, !requests.usableRoutes(kind: .scene, now: now).isEmpty,

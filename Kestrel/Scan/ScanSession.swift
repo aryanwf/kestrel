@@ -95,7 +95,7 @@ enum ScanMode: String, CaseIterable, Identifiable {
 }
 
 @Observable
-final class ScanSession {
+final class ScanSession: @unchecked Sendable {
     enum Phase: Equatable {
         case idle
         case scanning

@@ -235,16 +235,20 @@ struct GeminiClient {
     }
 
     private enum Feature: String { case media, thinking }
-    private static let disabledLock = NSLock()
-    private static var disabled: Set<String> = []
-    private static func isDisabled(_ feature: Feature, model: String) -> Bool {
-        disabledLock.lock(); defer { disabledLock.unlock() }
-        return disabled.contains("\(model)|\(feature.rawValue)")
+
+    private actor DisabledFeatures {
+        private var keys: Set<String> = []
+
+        func contains(_ feature: Feature, model: String) -> Bool {
+            keys.contains("\(model)|\(feature.rawValue)")
+        }
+
+        func insert(_ feature: Feature, model: String) {
+            keys.insert("\(model)|\(feature.rawValue)")
+        }
     }
-    private static func disable(_ feature: Feature, model: String) {
-        disabledLock.lock(); defer { disabledLock.unlock() }
-        disabled.insert("\(model)|\(feature.rawValue)")
-    }
+
+    private static let disabledFeatures = DisabledFeatures()
 
     private static func rejectedFeature(_ error: GeminiError) -> Feature? {
         guard case .http(400, let message) = error else { return nil }
@@ -302,8 +306,10 @@ struct GeminiClient {
         mediaResolution: String? = nil
     ) async throws -> (text: String, usage: VisionUsage) {
         guard !apiKey.isEmpty else { throw GeminiError.noKey }
-        var sendMedia = !jpegs.isEmpty && mediaResolution != nil && !Self.isDisabled(.media, model: model)
-        var sendThinking = !Self.isDisabled(.thinking, model: model)
+        let mediaDisabled = await Self.disabledFeatures.contains(.media, model: model)
+        let thinkingDisabled = await Self.disabledFeatures.contains(.thinking, model: model)
+        var sendMedia = !jpegs.isEmpty && mediaResolution != nil && !mediaDisabled
+        var sendThinking = !thinkingDisabled
         var failure: GeminiError?
         for _ in 0..<3 {
             do {
@@ -324,7 +330,7 @@ struct GeminiClient {
                     sendThinking = false
                 }
                 failure = error
-                Self.disable(feature, model: model)
+                await Self.disabledFeatures.insert(feature, model: model)
             }
         }
         throw GeminiError.formatError(failure?.summary ?? "")
@@ -395,7 +401,7 @@ struct GeminiClient {
         var usage = VisionUsage()
         if let meta = decoded.usageMetadata {
             usage = VisionUsage(prompt: meta.promptTokenCount ?? 0, candidates: meta.candidatesTokenCount ?? 0, thoughts: meta.thoughtsTokenCount ?? 0)
-            QuotaManager.shared.recordUsage(model: model, usage: usage)
+            await QuotaManager.shared.recordUsage(model: model, usage: usage)
         }
         if decoded.promptFeedback?.blockReason != nil { throw GeminiError.blocked }
         let text = (decoded.candidates?.first?.content?.parts ?? [])

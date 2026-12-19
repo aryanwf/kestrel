@@ -1,6 +1,7 @@
 import SwiftUI
 import QuartzCore
 
+@MainActor
 @Observable
 final class NightVisionModel {
     private(set) var source = CameraSource(position: .back, nightVision: false)
