@@ -39,25 +39,12 @@ final class VisionPipeline {
     private var choice: DetectorChoice
     private var requested: DetectorChoice
     private var fovDegrees: Double = 0
-    private var pausesVehicleJobs = false
-    private var thermal = ProcessInfo.processInfo.thermalState
-    private var thermalSince = CACurrentMediaTime()
-
-    private static let seriousGrace = 15.0
-    private static let nightHz = 10
-
-    private static func arMaxHz(thermal: ProcessInfo.ThermalState) -> Int {
-        thermal == .nominal ? 45 : 30
-    }
-
-    private static let nightLitThreshold: Float = 0.12
-    private static let nightDarkThreshold: Float = 0.08
-    private var nightActive = false
-    private var nightLit = true
-    private var arActive = false
-    private var scanActive = false
+    private var policy = PipelinePolicy(
+        profile: Settings.perfProfile,
+        thermal: ProcessInfo.processInfo.thermalState,
+        thermalSince: CACurrentMediaTime()
+    )
     private var pending = 0
-    private var profile = Settings.perfProfile
     private var adaptive = AdaptiveRate(fps: Settings.perfProfile.cameraFPS)
     private var lastFrameTime: Double = 0
     private var inputInterval: Double = 1.0 / Double(Settings.perfProfile.cameraFPS)
@@ -77,7 +64,7 @@ final class VisionPipeline {
     private lazy var plateFinder = PlateFinder()
     private var ciContext: CIContext { Imaging.context }
     private var detTick = 0
-    private var policy = DisplayPolicy.current
+    private var displayPolicy = DisplayPolicy.current
     private var lastGlobalCrop: Double = 0
     private var settingsObservation: SettingsObservation?
 
@@ -113,12 +100,11 @@ final class VisionPipeline {
             guard let self else { return }
             let state = ProcessInfo.processInfo.thermalState
             self.lock.lock()
-            if state != self.thermal { self.thermalSince = CACurrentMediaTime() }
-            self.thermal = state
+            self.policy.setThermal(state, at: CACurrentMediaTime())
             self.lock.unlock()
             self.refreshConfig()
             if state == .serious {
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + VisionPipeline.seriousGrace + 0.5) {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + PipelinePolicy.seriousGrace + 0.5) {
                     self.refreshConfig()
                 }
             }
@@ -137,51 +123,46 @@ final class VisionPipeline {
 
     func setSkipsVehicleJobs(_ value: Bool) {
         lock.lock()
-        pausesVehicleJobs = value
+        policy.pausesVehicleJobs = value
         lock.unlock()
     }
 
     func setNightVision(_ active: Bool) {
         lock.lock()
-        nightActive = active
+        policy.nightActive = active
         lock.unlock()
         refreshConfig()
     }
 
     func setARMode(_ active: Bool) {
         lock.lock()
-        arActive = active
+        policy.arActive = active
         detCredit = 1
         lock.unlock()
     }
 
     func setScanActive(_ active: Bool) {
         lock.lock()
-        scanActive = active
+        policy.scanActive = active
         lock.unlock()
     }
 
     func setSceneLight(_ value: Float) {
         lock.lock()
-        if value > Self.nightLitThreshold {
-            nightLit = true
-        } else if value < Self.nightDarkThreshold {
-            nightLit = false
-        }
+        policy.setSceneLight(value)
         lock.unlock()
     }
 
     var nightStatus: String? {
         lock.lock()
         defer { lock.unlock() }
-        guard nightActive else { return nil }
-        return nightLit ? "DET \(choice.letter) NIGHT \(Self.nightHz)HZ" : "DET PAUSED DARK"
+        return policy.nightStatus(model: choice)
     }
 
     private var skipsVehicleJobs: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return pausesVehicleJobs
+        return policy.pausesVehicleJobs
     }
 
     func setFieldOfView(_ degrees: Double) {
@@ -196,7 +177,7 @@ final class VisionPipeline {
         let det = detector
         let state = effectiveThermal()
         let halved = adaptive.halved
-        let current = profile
+        let current = policy.profile
         let benchRun = bench
         let now = CACurrentMediaTime()
         if lastFrameTime > 0, now - lastFrameTime < 0.5 {
@@ -204,16 +185,13 @@ final class VisionPipeline {
         }
         lastFrameTime = now
 
-        let night = nightActive
-        let nightPaused = night && !nightLit
-        let profileHz = current.detectHz(thermal: state, adaptiveHalved: halved)
-        let hz = night ? Self.nightHz : (arActive ? min(profileHz, Self.arMaxHz(thermal: state)) : profileHz)
+        let hz = policy.detectHz(thermal: state, adaptiveHalved: halved)
         let cameraHz = inputInterval > 0 ? min(Double(current.cameraFPS), 1 / inputInterval) : Double(current.cameraFPS)
         detCredit = min(detCredit + Double(hz) / max(cameraHz, 1), 2)
         var runDetector = false
         if detCredit >= 1 {
             detCredit -= 1
-            runDetector = !nightPaused && !scanActive
+            runDetector = policy.allowsDetector
         }
         lock.unlock()
 
@@ -233,8 +211,7 @@ final class VisionPipeline {
     }
 
     private func effectiveThermal() -> ProcessInfo.ThermalState {
-        if thermal == .serious, CACurrentMediaTime() - thermalSince < Self.seriousGrace { return .fair }
-        return thermal
+        policy.effectiveThermal(at: CACurrentMediaTime())
     }
 
     var measuredCameraFPS: Double {
@@ -267,15 +244,15 @@ final class VisionPipeline {
     private func refreshConfig() {
         let wantedProfile = Settings.perfProfile
         lock.lock()
-        if wantedProfile != profile {
-            profile = wantedProfile
+        if wantedProfile != policy.profile {
+            policy.profile = wantedProfile
             adaptive = AdaptiveRate(fps: wantedProfile.cameraFPS)
             inputInterval = 1.0 / Double(wantedProfile.cameraFPS)
             detCredit = 1
             failedChoice = nil
             budget.reset()
         }
-        let state = thermal
+        let state = policy.thermal
         let effective = effectiveThermal()
         lock.unlock()
 
@@ -288,7 +265,7 @@ final class VisionPipeline {
 
     private func reloadModelIfNeeded() {
         lock.lock()
-        let wanted = nightActive ? DetectorChoice.s : profile.detector(thermal: thermal)
+        let wanted = policy.wantedDetector
         if wanted == choice || wanted == requested || wanted == failedChoice {
             lock.unlock()
             return
@@ -342,9 +319,9 @@ final class VisionPipeline {
         lock.lock()
 
         adaptive.record(ms: result.inferenceMs, at: CACurrentMediaTime(),
-                        eligible: profile != .maximum && profile != .ultra && inputInterval < 1.0 / (Double(profile.cameraFPS) * 0.75))
+                        eligible: policy.allowsAdaptiveRate(inputInterval: inputInterval))
         let reduced = adaptive.halved
-        if profile == .ultra {
+        if policy.tracksDetectorBudget {
             budget.record(ms: result.inferenceMs, at: CACurrentMediaTime())
         }
         if pending >= 2 {
@@ -355,7 +332,7 @@ final class VisionPipeline {
         let fov = fovDegrees
         let thermalState = effectiveThermal()
         let frameIndex = frameCounter
-        let current = profile
+        let current = policy.profile
         let active = choice
         lock.unlock()
 
@@ -385,8 +362,8 @@ final class VisionPipeline {
             allowVisual: thermal.rawValue < ProcessInfo.ThermalState.serious.rawValue || detTick % 2 == 0)
         stats.end(motionToken)
         let trackerToken = stats.begin(.tracker)
-        policy = DisplayPolicy.current
-        tracker.policy = policy
+        displayPolicy = DisplayPolicy.current
+        tracker.policy = displayPolicy
         tracker.update(result.detections, time: time, pts: pts, motion: motion, egoSpeed: egoSpeed?())
         stats.end(trackerToken)
 
@@ -422,10 +399,9 @@ final class VisionPipeline {
         targetLock.fuse(tracks: tracker.confirmedTracks, detections: result.detections, time: time)
 
         lock.lock()
-        let capped = arActive
+        let capped = policy.arActive
         lock.unlock()
-        let profileHz = profile.detectHz(thermal: thermal, adaptiveHalved: reduced)
-        let hz = capped ? min(profileHz, Self.arMaxHz(thermal: thermal)) : profileHz
+        let hz = PipelinePolicy.cappedHz(profile: profile, arActive: capped, thermal: thermal, adaptiveHalved: reduced)
         var mode = "DET \(model.letter) \(hz)HZ"
         if let night = nightStatus {
             mode = night
@@ -482,7 +458,7 @@ final class VisionPipeline {
                     var counts = [Int](repeating: 0, count: VehicleColour.allCases.count)
                     for v in s.colourVotes { counts[v] += 1 }
                     if let best = counts.indices.max(by: { counts[$0] < counts[$1] }) {
-                        if !policy.strict || DisplayPolicy.decisive(best: counts[best], total: s.colourVotes.count, minVotes: 3) {
+                        if !displayPolicy.strict || DisplayPolicy.decisive(best: counts[best], total: s.colourVotes.count, minVotes: 3) {
                             s.track.colour = VehicleColour.allCases[best]
                         } else {
                             s.track.colour = nil
@@ -500,7 +476,7 @@ final class VisionPipeline {
                 var counts: [SignalState: Int] = [:]
                 for v in s.signalVotes where v != .unknown { counts[v, default: 0] += 1 }
                 let best = counts.max(by: { $0.value < $1.value })
-                if let best, policy.strict,
+                if let best, displayPolicy.strict,
                    !DisplayPolicy.decisive(best: best.value, total: counts.values.reduce(0, +), minVotes: 2) {
                     s.track.signal = .unknown
                 } else {
