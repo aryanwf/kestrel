@@ -38,6 +38,9 @@ final class AppModel {
     let nightVision = NightVisionModel()
     let ar = ARModel()
 
+    @ObservationIgnored private lazy var coordinator = CaptureCoordinator(
+        camera: camera, ar: ar, nightVision: nightVision, context: context, pipeline: pipeline
+    )
     @ObservationIgnored private var started = false
     @ObservationIgnored private var modelError: String?
     @ObservationIgnored private var detCount = 0
@@ -47,94 +50,9 @@ final class AppModel {
         guard !started else { return }
         started = true
 
-        pipeline.onLoadError = { [weak self] error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                let previous = self.modelError
-                self.modelError = error
-                if let error {
-                    self.statusMessage = error
-                } else if previous != nil, self.statusMessage == previous {
-                    self.statusMessage = nil
-                }
-            }
-        }
-        DetectorBenchmark.shared.pipeline = pipeline
-        pipeline.egoSpeed = { [context] in context.egoSpeedMps }
-        pipeline.targetLock.onChange = { [weak self] state in
-            DispatchQueue.main.async { self?.applyLock(state) }
-        }
         intel.lockDriver = self
-        camera.egoSpeed = { [context] in context.egoSpeedMps }
-        camera.onFrame = { [pipeline, weak self] buffer in
-            self?.serviceSceneRequest(buffer)
-            pipeline.process(buffer, captureTime: self?.camera.lastCaptureTime ?? 0)
-        }
-        nightVision.scan.onActiveChange = { [pipeline] active in
-            pipeline.setScanActive(active)
-        }
-        nightVision.scan.onCameraRelease = { [camera] released in
-            if released { camera.stop() } else { camera.resume() }
-        }
-        nightVision.scan.onCaptureLock = { [camera] locked in
-            camera.setScanLock(locked)
-        }
-        camera.onDepth = { [nightVision] frame in
-            nightVision.engine?.ingest(frame)
-        }
-        camera.onAmbientLight = { [nightVision, pipeline, weak self] value in
-            pipeline.setSceneLight(value)
-            DispatchQueue.main.async {
-                nightVision.receiveAmbient(value)
-                if let status = pipeline.nightStatus, self?.pipelineMode != status { self?.pipelineMode = status }
-            }
-        }
-        camera.onSource = { [weak self] source in
-            DispatchQueue.main.async { self?.applySource(source) }
-        }
-        camera.onFieldOfView = { [pipeline] degrees in
-            pipeline.setFieldOfView(degrees)
-        }
-        camera.onFPS = { [weak self] value in
-            DispatchQueue.main.async { self?.live.fps = value }
-        }
-        camera.onInfo = { [weak self] text in
-            DispatchQueue.main.async {
-                self?.cameraInfo = text
-                self?.statusMessage = self?.modelError
-            }
-        }
-        camera.onError = { [weak self] text in
-            DispatchQueue.main.async { self?.statusMessage = text }
-        }
-        pipeline.onSnapshot = { [weak self] snapshot in
-            DispatchQueue.main.async { self?.handle(snapshot) }
-        }
-        ar.controller.onFrame = { [pipeline, weak self] buffer, captureTime in
-            self?.serviceSceneRequest(buffer)
-            pipeline.process(buffer, captureTime: captureTime)
-        }
-        ar.controller.onFieldOfView = { [pipeline] degrees in
-            pipeline.setFieldOfView(degrees)
-        }
-        ar.controller.onFPS = { [weak self] value in
-            DispatchQueue.main.async { self?.live.fps = value }
-        }
-        ar.controller.onInfo = { [weak self] text in
-            DispatchQueue.main.async { self?.cameraInfo = text }
-        }
-        ar.onActiveChange = { [weak self] active in
-            self?.applyAR(active)
-        }
-        ar.onFailure = { [weak self] text in
-            self?.statusMessage = text
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-                if self?.statusMessage == text { self?.statusMessage = nil }
-            }
-        }
-        context.start(camera: camera)
-        camera.start()
-        ar.start()
+        coordinator.connect(to: self)
+        coordinator.start()
     }
 
     private func applyAR(_ active: Bool) {
@@ -317,5 +235,66 @@ extension AppModel: TargetLockDriving {
 
     func unlockTarget() {
         pipeline.targetLock.unlock()
+    }
+}
+
+extension AppModel: CaptureEventSink {
+    func tap(_ buffer: CVPixelBuffer) {
+        serviceSceneRequest(buffer)
+    }
+
+    func captureFPSChanged(_ fps: Double) {
+        live.fps = fps
+    }
+
+    func cameraInfoChanged(_ text: String) {
+        cameraInfo = text
+        statusMessage = modelError
+    }
+
+    func arInfoChanged(_ text: String) {
+        cameraInfo = text
+    }
+
+    func captureFailed(_ text: String) {
+        statusMessage = text
+    }
+
+    func cameraSourceChanged(_ source: CameraSource) {
+        applySource(source)
+    }
+
+    func ambientLightChanged(_ value: Float) {
+        nightVision.receiveAmbient(value)
+        if let status = pipeline.nightStatus, pipelineMode != status { pipelineMode = status }
+    }
+
+    func arActiveChanged(_ active: Bool) {
+        applyAR(active)
+    }
+
+    func arFailed(_ text: String) {
+        statusMessage = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.statusMessage == text { self?.statusMessage = nil }
+        }
+    }
+
+    func pipelineProduced(_ snapshot: PipelineSnapshot) {
+        handle(snapshot)
+    }
+
+    func pipelineLockChanged(_ state: TargetLockState?) {
+        applyLock(state)
+    }
+
+    func pipelineLoadErrorChanged(_ error: String?) {
+        let previous = modelError
+        modelError = error
+        if let error {
+            statusMessage = error
+        } else if previous != nil, statusMessage == previous {
+            statusMessage = nil
+        }
     }
 }
