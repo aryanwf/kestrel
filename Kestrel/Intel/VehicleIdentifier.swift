@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 import QuartzCore
 import Vision
+import Observation
 
 final class VehicleDossier {
     var evidence: [VehicleEvidence] = []
@@ -75,11 +76,25 @@ enum BadgeOCR {
     }
 }
 
-extension IntelService {
+@Observable
+final class VehicleIdentifier {
     static let maxVehicleCalls = 3
     static let maxPriorityVehicleCalls = 4
 
-    func updateVehicle(trackID: String, gallery: GallerySnapshot, colour: String?) {
+    private(set) var vehicles: [String: VehicleIntel] = [:]
+
+    @ObservationIgnored private var dossiers: [String: VehicleDossier] = [:]
+
+    private let requests: IntelRequestQueue
+    private let watch: TargetWatch
+    private var quota: QuotaManager { requests.quota }
+
+    init(requests: IntelRequestQueue, watch: TargetWatch) {
+        self.requests = requests
+        self.watch = watch
+    }
+
+    func update(trackID: String, gallery: GallerySnapshot, colour: String?) {
         guard Settings.intelEnabled, !gallery.shots.isEmpty else { return }
         let d: VehicleDossier
         if let existing = dossiers[trackID] {
@@ -113,13 +128,13 @@ extension IntelService {
         considerQuery(trackID: trackID, d: d)
     }
 
-    func finishVehicle(_ trackID: String) {
+    func finish(_ trackID: String) {
         guard let d = dossiers[trackID] else { return }
         d.endedAt = CACurrentMediaTime()
         d.gallery = nil
     }
 
-    func reconsiderVehicles() {
+    func reconsider() {
         guard !dossiers.isEmpty else { return }
         let now = CACurrentMediaTime()
         var waiting: [(String, VehicleDossier)] = []
@@ -187,7 +202,7 @@ extension IntelService {
         guard !d.onDeviceTried, OnDeviceVehicleID.isAvailable, let best = gallery.shots.first else { return }
 
         let now = CACurrentMediaTime()
-        let cloudOff = !online || VisionRouting.routes().allSatisfy { $0.key.isEmpty || quota.isThrottled($0.quotaKey, now: now) }
+        let cloudOff = !requests.isOnline || VisionRouting.routes().allSatisfy { $0.key.isEmpty || quota.isThrottled($0.quotaKey, now: now) }
         let starved = quota.isFree && d.calls == 0 && now - d.created > 6
         guard cloudOff || starved else { return }
         d.onDeviceTried = true
@@ -200,11 +215,11 @@ extension IntelService {
 
     private func applyOnDevice(trackID: String, guess: HostGuess?) {
         guard let d = dossiers[trackID], let guess else { return }
-        let make = BadgeTable.normalizeMake(IntelService.clean(guess.make))
+        let make = BadgeTable.normalizeMake(IntelText.clean(guess.make))
         guard !make.isEmpty else { return }
-        let canon = ModelCanon.canonical(make: make, model: IntelService.clean(guess.model))
+        let canon = ModelCanon.canonical(make: make, model: IntelText.clean(guess.model))
         var e = VehicleEvidence(source: .onDevice, make: make, model: canon.model, confidence: min(max(guess.confidence ?? 0, 0), 1))
-        let years = CarLabel.parseYears(IntelService.clean(guess.generation))
+        let years = CarLabel.parseYears(IntelText.clean(guess.generation))
         if let start = years.0 { e.years = start...(years.1 ?? start) }
         d.evidence.removeAll { $0.source == .onDevice }
         d.evidence.append(e)
@@ -212,7 +227,7 @@ extension IntelService {
     }
 
     private func isPriorityVehicle(_ trackID: String, _ d: VehicleDossier) -> Bool {
-        lockedTrackID == trackID || watchHits[trackID] != nil || d.watchCandidate
+        watch.isLocked(trackID) || watch.isWatched(trackID) || d.watchCandidate
     }
 
     private func wantsEscalation(_ d: VehicleDossier, priority: Bool) -> Bool {
@@ -242,14 +257,14 @@ extension IntelService {
         return chosen
     }
 
-    func considerQuery(trackID: String, d: VehicleDossier, ranked: Bool = false) {
-        guard online, !d.busy, d.endedAt == nil, let gallery = d.gallery, let best = gallery.shots.first else { return }
+    private func considerQuery(trackID: String, d: VehicleDossier, ranked: Bool = false) {
+        guard requests.isOnline, !d.busy, d.endedAt == nil, let gallery = d.gallery, let best = gallery.shots.first else { return }
         let now = CACurrentMediaTime()
         let free = quota.isFree
-        let locked = lockedTrackID == trackID
+        let locked = watch.isLocked(trackID)
         let priority = isPriorityVehicle(trackID, d)
         let maxCalls = free ? (priority ? 3 : 2) : (priority ? Self.maxPriorityVehicleCalls : Self.maxVehicleCalls)
-        guard d.calls < maxCalls, now >= netBlockedUntil else { return }
+        guard d.calls < maxCalls, now >= requests.netBlockedUntil else { return }
         if d.calls > 0, now - d.lastCallEnd < 1.2 { return }
         if free, d.calls == 0, !priority, !ranked { return }
 
@@ -268,7 +283,7 @@ extension IntelService {
         guard let tier = chosen else { return }
 
         let kind: IntelKind = locked ? .locked : priority ? .watch : d.calls == 0 ? .firstPass : .escalation
-        let routes = usableRoutes(kind: kind, strong: tier == .strong, now: now)
+        let routes = requests.usableRoutes(kind: kind, strong: tier == .strong, now: now)
         guard let primary = routes.first else { return }
         if kind == .firstPass {
             guard quota.firstPassAvailable(now: now) else { return }
@@ -285,7 +300,7 @@ extension IntelService {
         let hinted = !gallery.classifier.isEmpty
         let thinking: String? = tier == .lite ? nil : (priority && d.strongCalls >= 1 ? "medium" : "low")
         let images = shots.map { $0.image }
-        let watch = context.watch
+        let watchlist = context.watch
         let answerID = d.nextAnswer
         var media: String?
         if free {
@@ -303,7 +318,7 @@ extension IntelService {
         d.lastTier = tier
         d.sentBestScore = best.score
 
-        enqueue(Job(kind: kind, routes: routes, ttl: free ? 20 : 25, isStale: { [weak self] in
+        requests.enqueue(IntelJob(kind: kind, routes: routes, ttl: free ? 20 : 25, isStale: { [weak self] in
             guard let d = self?.dossiers[trackID] else { return true }
             return d.endedAt != nil || (kind == .escalation && !priority && d.fused.confirmed)
         }, onStale: { [weak self] in
@@ -316,7 +331,7 @@ extension IntelService {
                                                     images: images, context: context, media: media)
             await MainActor.run {
                 self?.applyAnswer(trackID: trackID, answer: answer, tier: tier, provider: route.provider, hinted: hinted,
-                                  answerID: answerID, watch: watch)
+                                  answerID: answerID, watchlist: watchlist)
             }
         }, onFail: { [weak self] in
             guard let d = self?.dossiers[trackID] else { return }
@@ -324,8 +339,9 @@ extension IntelService {
             d.lastCallEnd = CACurrentMediaTime()
         }))
     }
+
     private func applyAnswer(trackID: String, answer: GeminiVehicleAnswer, tier: VehicleTier, provider: VisionProviderID,
-                             hinted: Bool, answerID: Int, watch: [WatchItem]) {
+                             hinted: Bool, answerID: Int, watchlist: [WatchItem]) {
         guard let d = dossiers[trackID] else { return }
         d.busy = false
         d.lastCallEnd = CACurrentMediaTime()
@@ -339,26 +355,15 @@ extension IntelService {
         refuse(trackID)
 
         if let index = answer.watchlistMatch, index >= 0 { d.watchCandidate = true }
-        if let index = answer.watchlistMatch, watch.indices.contains(index), answer.reportedConfidence >= 0.5 {
-            let item = watch[index]
-            watchHits[trackID] = IntelTarget(
-                trackID: trackID,
-                label: item.label.isEmpty ? "WATCHLIST" : item.label.uppercased(),
-                description: item.description,
-                manual: false
-            )
-            lastWatchHit = trackID
-
-            if let driver = lockDriver, !driver.hasActiveLock {
-                driver.lockTrack(displayID: trackID, watchLabel: watchHits[trackID]?.label)
-            }
+        if let index = answer.watchlistMatch, watchlist.indices.contains(index), answer.reportedConfidence >= 0.5 {
+            watch.recordWatchMatch(trackID: trackID, item: watchlist[index])
         } else if (answer.watchlistMatch ?? -1) < 0 {
-            watchHits[trackID] = nil
+            watch.clearWatchMatch(trackID: trackID)
         }
-        refreshTarget()
+        watch.refreshTarget()
     }
 
-    func refuse(_ trackID: String) {
+    private func refuse(_ trackID: String) {
         guard let d = dossiers[trackID] else { return }
         let fused = VehicleIDFusion.fuse(d.evidence, geminiAnswers: d.geminiAnswers)
         d.fused = fused
@@ -373,6 +378,6 @@ extension IntelService {
                 trim: fused.trim, confidence: fused.confidence
             ))
         }
-        if lockedTrackID == trackID || watchHits[trackID] != nil { refreshTarget() }
+        if watch.isLocked(trackID) || watch.isWatched(trackID) { watch.refreshTarget() }
     }
 }
