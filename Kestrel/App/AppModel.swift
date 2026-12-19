@@ -5,6 +5,7 @@ import QuartzCore
 import CoreImage
 import CoreVideo
 
+@MainActor
 @Observable
 final class LiveDetections {
     var detections: [Detection] = []
@@ -19,6 +20,7 @@ final class LiveDetections {
     var debugTracks: [Track] = []
 }
 
+@MainActor
 @Observable
 final class AppModel {
     var cameraInfo = ""
@@ -38,10 +40,10 @@ final class AppModel {
     let nightVision = NightVisionModel()
     let ar = ARModel()
     let benchmark = DetectorBenchmark()
+    @ObservationIgnored private let sceneFrames = SceneFrameGrabber()
 
     @ObservationIgnored private lazy var coordinator = CaptureCoordinator(
-        camera: camera, ar: ar, nightVision: nightVision, context: context, pipeline: pipeline,
-        benchmark: benchmark
+        camera: camera, ar: ar, nightVision: nightVision, context: context, pipeline: pipeline
     )
     @ObservationIgnored private var started = false
     @ObservationIgnored private var modelError: String?
@@ -53,7 +55,8 @@ final class AppModel {
         started = true
 
         intel.lockDriver = self
-        coordinator.connect(to: self)
+        benchmark.pipeline = pipeline
+        coordinator.connect(to: self, frameTap: sceneFrames)
         coordinator.start()
     }
 
@@ -163,37 +166,10 @@ final class AppModel {
         if intel.identifyTarget(lockID: state.id, crop: crop) { identRequested.insert(state.id) }
     }
 
-    private let sceneLock = NSLock()
-    private var sceneContext: CIContext { Imaging.context }
-
-    @ObservationIgnored private var sceneGrabs: [(CGImage?) -> Void] = []
 
     @ObservationIgnored private var gallerySeen: [Int: Int] = [:]
     @ObservationIgnored private var liveVehicleIDs: [Int: String] = [:]
 
-    private func requestSceneFrame(_ deliver: @escaping (CGImage?) -> Void) {
-        sceneLock.lock()
-        sceneGrabs.append(deliver)
-        sceneLock.unlock()
-    }
-
-    private func serviceSceneRequest(_ buffer: CVPixelBuffer) {
-        sceneLock.lock()
-        let grabs = sceneGrabs
-        sceneGrabs = []
-        sceneLock.unlock()
-        guard !grabs.isEmpty else { return }
-        grabs.forEach { $0(renderSceneFrame(buffer)) }
-    }
-
-    private func renderSceneFrame(_ buffer: CVPixelBuffer) -> CGImage? {
-        let w = CGFloat(CVPixelBufferGetWidth(buffer))
-        let h = CGFloat(CVPixelBufferGetHeight(buffer))
-        let image = CIImage(cvPixelBuffer: buffer)
-        let scale = min(1, 768 / max(w, h))
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        return sceneContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: floor(w * scale), height: floor(h * scale)))
-    }
 
     private var pausesVehicleIntel: Bool { cameraSource.position == .front || cameraSource.nightVision }
 
@@ -217,8 +193,8 @@ final class AppModel {
         liveVehicleIDs = live
 
         guard !pausesVehicleIntel else { return }
-        intel.sceneTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
-        intel.hostTick(requestFrame: { [weak self] deliver in self?.requestSceneFrame(deliver) })
+        intel.sceneTick(requestFrame: { [sceneFrames] deliver in sceneFrames.request(deliver) })
+        intel.hostTick(requestFrame: { [sceneFrames] deliver in sceneFrames.request(deliver) })
     }
 }
 
@@ -240,11 +216,7 @@ extension AppModel: TargetLockDriving {
     }
 }
 
-extension AppModel: CaptureEventSink {
-    func tap(_ buffer: CVPixelBuffer) {
-        serviceSceneRequest(buffer)
-    }
-
+extension AppModel: CaptureEventHandling, PipelineEventHandling {
     func captureFPSChanged(_ fps: Double) {
         live.fps = fps
     }

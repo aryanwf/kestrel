@@ -3,6 +3,7 @@ import CoreGraphics
 import QuartzCore
 import Observation
 
+@MainActor
 @Observable
 final class HostVehicleIdentifier {
     private static var hostInterval: CFTimeInterval { QuotaManager.shared.isFree ? 12 : 4 }
@@ -24,7 +25,7 @@ final class HostVehicleIdentifier {
         self.requests = requests
     }
 
-    func tick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
+    func tick(requestFrame: (_ deliver: @escaping SceneFrameDelivery) -> Void) {
         guard Settings.hostVehicleMode else {
             if active { reset() }
             return

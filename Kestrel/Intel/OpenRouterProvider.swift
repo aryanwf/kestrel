@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct OpenRouterProvider: VisionLLMProvider {
     static let endpoint = "https://openrouter.ai/api/v1/chat/completions"
@@ -31,28 +32,27 @@ struct OpenRouterProvider: VisionLLMProvider {
         var next: Mode { Mode(rawValue: rawValue + 1) ?? .prompt }
     }
 
-    private static let stateLock = NSLock()
-    private static var modes: [String: Mode] = [:]
-    private static var reasoningRejected: Set<String> = []
+    private struct ModelState {
+        var modes: [String: Mode] = [:]
+        var reasoningRejected: Set<String> = []
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: ModelState())
 
     private static func mode(for model: String) -> Mode {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return modes[model] ?? .schema
+        state.withLock { $0.modes[model] ?? .schema }
     }
 
     private static func setMode(_ mode: Mode, for model: String) {
-        stateLock.lock(); defer { stateLock.unlock() }
-        modes[model] = mode
+        state.withLock { $0.modes[model] = mode }
     }
 
     private static func sendsReasoning(for model: String) -> Bool {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return !reasoningRejected.contains(model)
+        state.withLock { !$0.reasoningRejected.contains(model) }
     }
 
     private static func rejectReasoning(for model: String) {
-        stateLock.lock(); defer { stateLock.unlock() }
-        reasoningRejected.insert(model)
+        _ = state.withLock { $0.reasoningRejected.insert(model) }
     }
 
     func generate(_ request: VisionRequest, model: String, apiKey: String) async throws -> VisionResponse {

@@ -4,6 +4,7 @@ import CoreGraphics
 import QuartzCore
 import Network
 
+@MainActor
 @Observable
 final class IntelService {
     private(set) var intelIssue: String? = "No Gemini API key"
@@ -85,11 +86,11 @@ final class IntelService {
         watch.trackEnded(trackID)
     }
 
-    func sceneTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
+    func sceneTick(requestFrame: (_ deliver: @escaping SceneFrameDelivery) -> Void) {
         scene.tick(requestFrame: requestFrame)
     }
 
-    func hostTick(requestFrame: (_ deliver: @escaping (CGImage?) -> Void) -> Void) {
+    func hostTick(requestFrame: (_ deliver: @escaping SceneFrameDelivery) -> Void) {
         hostVehicle.tick(requestFrame: requestFrame)
     }
 

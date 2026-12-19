@@ -1,6 +1,7 @@
 import Foundation
 import QuartzCore
 
+@MainActor
 final class IntelRequestQueue {
     private static let minRequestGap: CFTimeInterval = 0.34
     private static let maxInFlight = 2

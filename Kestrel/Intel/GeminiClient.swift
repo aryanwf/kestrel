@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import os
 
 enum JSONValue: Codable, Equatable {
     case string(String)
@@ -235,15 +236,12 @@ struct GeminiClient {
     }
 
     private enum Feature: String { case media, thinking }
-    private static let disabledLock = NSLock()
-    private static var disabled: Set<String> = []
+    private static let disabled = OSAllocatedUnfairLock(initialState: Set<String>())
     private static func isDisabled(_ feature: Feature, model: String) -> Bool {
-        disabledLock.lock(); defer { disabledLock.unlock() }
-        return disabled.contains("\(model)|\(feature.rawValue)")
+        disabled.withLock { $0.contains("\(model)|\(feature.rawValue)") }
     }
     private static func disable(_ feature: Feature, model: String) {
-        disabledLock.lock(); defer { disabledLock.unlock() }
-        disabled.insert("\(model)|\(feature.rawValue)")
+        _ = disabled.withLock { $0.insert("\(model)|\(feature.rawValue)") }
     }
 
     private static func rejectedFeature(_ error: GeminiError) -> Feature? {

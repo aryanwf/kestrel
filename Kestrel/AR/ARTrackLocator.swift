@@ -2,7 +2,7 @@ import ARKit
 import QuartzCore
 import simd
 
-final class ARTrackLocator {
+final class ARTrackLocator: @unchecked Sendable {
     struct Placement {
         let rect: CGRect
         let distance: Float

@@ -3,7 +3,7 @@ import CoreImage
 import CoreVideo
 import QuartzCore
 
-final class VisionPipeline {
+final class VisionPipeline: @unchecked Sendable {
     var onSnapshot: ((PipelineSnapshot) -> Void)?
 
     var loadError: String? {

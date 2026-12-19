@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import os
 
 struct DepthOrientation: Equatable {
     let quarterTurns: Int
@@ -54,21 +55,16 @@ struct DepthOrientation: Equatable {
 }
 
 enum NightVisionDiagnostics {
-    private static let lock = NSLock()
-    private static var current = ""
+    private static let current = OSAllocatedUnfairLock(initialState: "")
 
     static var line: String {
-        lock.lock()
-        defer { lock.unlock() }
-        return current
+        current.withLock { $0 }
     }
 
     static func publish(position: CameraPosition, shown: DepthOrientation, automatic: DepthOrientation,
                         connectionAngle: Double, width: Int, height: Int) {
         let text = "NV \(position.rawValue) rot \(shown.quarterTurns * 90) mir \(shown.mirrored ? 1 : 0) "
             + "auto \(automatic.quarterTurns * 90) conn \(Int(connectionAngle.rounded())) depth \(width)x\(height)"
-        lock.lock()
-        current = text
-        lock.unlock()
+        current.withLock { $0 = text }
     }
 }

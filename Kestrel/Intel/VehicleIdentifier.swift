@@ -76,6 +76,7 @@ enum BadgeOCR {
     }
 }
 
+@MainActor
 @Observable
 final class VehicleIdentifier {
     static let maxVehicleCalls = 3

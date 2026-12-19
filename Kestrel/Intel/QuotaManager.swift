@@ -33,6 +33,7 @@ enum Admission {
     case deny
 }
 
+@MainActor
 @Observable
 final class QuotaManager {
     static let shared = QuotaManager()

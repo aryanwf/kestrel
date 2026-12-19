@@ -30,7 +30,7 @@ final class UpdateChecker {
     static let versionURL = URL(string: "https://github.com/aryanwf/kestrel/releases/download/latest/version.json")!
     static let ipaURL = URL(string: "https://github.com/aryanwf/kestrel/releases/download/latest/Kestrel.ipa")!
     static let installURL = URL(string: "livecontainer://install?url=https%3A%2F%2Fgithub.com%2Faryanwf%2Fkestrel%2Freleases%2Fdownload%2Flatest%2FKestrel.ipa")!
-    static let launcherURL = URL(string: "livecontainer://livecontainer-launch?bundle-name=ui")!
+    nonisolated static let launcherURL = URL(string: "livecontainer://livecontainer-launch?bundle-name=ui")!
     static let minInterval: TimeInterval = 30 * 60
 
     private(set) var updateAvailable: UpdateInfo?

@@ -107,6 +107,7 @@ struct TargetIdent: Equatable {
     var confidence: Double
 }
 
+@MainActor
 protocol TargetLockDriving: AnyObject {
     var hasActiveLock: Bool { get }
 

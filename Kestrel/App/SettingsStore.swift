@@ -78,7 +78,7 @@ extension SettingKey where Value == Double {
 final class SettingsStore: Sendable {
     static let standard = SettingsStore(defaults: .standard)
 
-    let defaults: UserDefaults
+    nonisolated(unsafe) let defaults: UserDefaults
 
     init(defaults: UserDefaults) {
         self.defaults = defaults

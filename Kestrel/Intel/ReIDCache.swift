@@ -10,7 +10,7 @@ struct CachedVehicleID: Equatable {
     var confidence: Double
 }
 
-final class ReIDCache {
+final class ReIDCache: @unchecked Sendable {
     static let shared = ReIDCache()
 
     static let threshold: Float = 0.40
