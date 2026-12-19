@@ -1,3 +1,4 @@
+import Observation
 import UIKit
 
 enum ScanKind: String, Codable {
@@ -21,13 +22,15 @@ struct ScanRecord: Codable, Identifiable, Hashable {
     var keyframeCount: Int?
 }
 
-final class ScanStore: ObservableObject {
+@Observable
+final class ScanStore {
     static let shared = ScanStore()
     private static let texturedMeshFile = "textured.bin"
     private static let textureFile = "texture.jpg"
     private static let keyframeFile = "keyframes.bin"
 
-    @Published private(set) var records: [ScanRecord] = []
+    private(set) var records: [ScanRecord] = []
+    private(set) var thumbnailRevision = 0
 
     private let root: URL
     private let ioQueue = DispatchQueue(label: "kestrel.scan.store", qos: .utility)
@@ -145,7 +148,7 @@ final class ScanStore: ObservableObject {
     func saveThumbnail(_ image: UIImage, for id: UUID) {
         guard let jpeg = image.jpegData(compressionQuality: 0.8) else { return }
         try? jpeg.write(to: folder(for: id).appendingPathComponent("thumb.jpg"))
-        DispatchQueue.main.async { self.objectWillChange.send() }
+        DispatchQueue.main.async { self.thumbnailRevision += 1 }
     }
 
     func mesh(for record: ScanRecord) -> ScanMesh? {
@@ -154,7 +157,8 @@ final class ScanStore: ObservableObject {
     }
 
     func thumbnail(for record: ScanRecord) -> UIImage? {
-        UIImage(contentsOfFile: folder(for: record.id).appendingPathComponent("thumb.jpg").path)
+        _ = thumbnailRevision
+        return UIImage(contentsOfFile: folder(for: record.id).appendingPathComponent("thumb.jpg").path)
     }
 
     func rename(_ record: ScanRecord, to name: String) {

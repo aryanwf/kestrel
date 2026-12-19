@@ -7,7 +7,7 @@ extension View {
 }
 
 struct UpdateSheet: View {
-    @EnvironmentObject private var updater: UpdateChecker
+    @Environment(UpdateChecker.self) private var updater
 
     var body: some View {
         UpdateSheetContent(installer: updater.installer, update: updater.updateAvailable)
@@ -15,7 +15,7 @@ struct UpdateSheet: View {
 }
 
 private struct UpdateSheetContent: View {
-    @ObservedObject var installer: UpdateInstaller
+    let installer: UpdateInstaller
     let update: UpdateInfo?
     @State private var confirmRestart = false
     @State private var showManualSteps = false

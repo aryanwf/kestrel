@@ -78,7 +78,7 @@ private struct ARFile: Identifiable {
 
 struct ScanViewerView: View {
     let record: ScanRecord
-    @ObservedObject private var store = ScanStore.shared
+    private var store: ScanStore { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var mesh: ScanMesh?
     @State private var textured: ScanTexturedModel?
@@ -94,7 +94,7 @@ struct ScanViewerView: View {
     @State private var confirmDelete = false
     @State private var failed = false
     @State private var exportFailed = false
-    @StateObject private var html = ScanHTMLController()
+    @State private var html = ScanHTMLController()
 
     private var current: ScanRecord {
         store.records.first { $0.id == record.id } ?? record

@@ -25,20 +25,21 @@ struct UpdateInfo: Decodable, Equatable {
 }
 
 @MainActor
-final class UpdateChecker: ObservableObject {
+@Observable
+final class UpdateChecker {
     static let versionURL = URL(string: "https://github.com/aryanwf/kestrel/releases/download/latest/version.json")!
     static let ipaURL = URL(string: "https://github.com/aryanwf/kestrel/releases/download/latest/Kestrel.ipa")!
     static let installURL = URL(string: "livecontainer://install?url=https%3A%2F%2Fgithub.com%2Faryanwf%2Fkestrel%2Freleases%2Fdownload%2Flatest%2FKestrel.ipa")!
     static let launcherURL = URL(string: "livecontainer://livecontainer-launch?bundle-name=ui")!
     static let minInterval: TimeInterval = 30 * 60
 
-    @Published private(set) var updateAvailable: UpdateInfo?
-    @Published private(set) var checking = false
-    @Published private(set) var checkedOnce = false
+    private(set) var updateAvailable: UpdateInfo?
+    private(set) var checking = false
+    private(set) var checkedOnce = false
 
     let installer = UpdateInstaller()
 
-    private var lastCheck: Date?
+    @ObservationIgnored private var lastCheck: Date?
 
     func checkIfDue() {
         guard Settings.autoUpdateCheck else { return }
@@ -84,7 +85,7 @@ final class UpdateChecker: ObservableObject {
 }
 
 struct UpdateBanner: View {
-    @EnvironmentObject var updater: UpdateChecker
+    @Environment(UpdateChecker.self) private var updater
     @State private var showInstallSheet = false
     @AppStorage(SettingsKey.showUpdateBanner) private var showBanner: Bool
     @AppStorage(SettingsKey.dismissedUpdateBuild) private var dismissedBuild: Int

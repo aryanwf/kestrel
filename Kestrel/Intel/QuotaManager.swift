@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import QuartzCore
 
 enum IntelKind: Int, Comparable {
@@ -32,7 +33,8 @@ enum Admission {
     case deny
 }
 
-final class QuotaManager: ObservableObject {
+@Observable
+final class QuotaManager {
     static let shared = QuotaManager()
     static let pacific = TimeZone(identifier: "America/Los_Angeles") ?? TimeZone(secondsFromGMT: -8 * 3600)!
 
@@ -50,8 +52,8 @@ final class QuotaManager: ObservableObject {
     static let reserve = 0.2
     static let firstPassPerMinute = 8
 
-    @Published private(set) var revision = 0
-    private(set) var verifyRequired = false
+    private(set) var revision = 0
+    @ObservationIgnored private(set) var verifyRequired = false
 
     private struct Runtime {
         var tokens = 1.0
@@ -62,11 +64,11 @@ final class QuotaManager: ObservableObject {
         var tokenLog: [(CFTimeInterval, Int)] = []
     }
 
-    private var usage: [String: DayUsage] = [:]
-    private var runtime: [String: Runtime] = [:]
-    private var verifyUntil: CFTimeInterval = 0
-    private var firstPassTimes: [CFTimeInterval] = []
-    private var nextRoll = Date.distantPast
+    @ObservationIgnored private var usage: [String: DayUsage] = [:]
+    @ObservationIgnored private var runtime: [String: Runtime] = [:]
+    @ObservationIgnored private var verifyUntil: CFTimeInterval = 0
+    @ObservationIgnored private var firstPassTimes: [CFTimeInterval] = []
+    @ObservationIgnored private var nextRoll = Date.distantPast
 
     private init() {
         if let text = SettingsStore.standard.storedValue(SettingsKey.quotaUsage), let data = text.data(using: .utf8),

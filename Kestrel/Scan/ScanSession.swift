@@ -1,3 +1,4 @@
+import Observation
 import Metal
 import UIKit
 import QuartzCore
@@ -93,7 +94,8 @@ enum ScanMode: String, CaseIterable, Identifiable {
     }
 }
 
-final class ScanSession: ObservableObject {
+@Observable
+final class ScanSession {
     enum Phase: Equatable {
         case idle
         case scanning
@@ -109,30 +111,30 @@ final class ScanSession: ObservableObject {
     private static let cameraHandoverDelay = 0.35
     private static let cameraReturnDelay = 0.25
 
-    @Published private(set) var phase: Phase = .idle
-    @Published private(set) var segments = [Bool](repeating: false, count: ScanSession.segmentCount)
-    @Published private(set) var bins = [Bool](repeating: false, count: HeadCoverage.binCount)
-    @Published private(set) var target: HeadCoverage.Target?
-    @Published private(set) var coverage = 0
-    @Published private(set) var distance: Float?
-    @Published private(set) var tracking = true
-    @Published private(set) var faceVisible = true
-    @Published private(set) var suggestFinish = false
-    @Published private(set) var startHint: String?
-    @Published private(set) var notice: String?
-    @Published private(set) var failure: String?
-    @Published private(set) var reducedDetail = false
-    @Published private(set) var logCount = 0
-    @Published private(set) var textureProgress: Double?
-    @Published private(set) var finishingNote: String?
-    @Published private(set) var loopClosed: String?
-    @Published var preset: ScanPreset = .face
-    @Published var mode: ScanMode = .head
-    @Published var finished: ScanRecord?
+    private(set) var phase: Phase = .idle
+    private(set) var segments = [Bool](repeating: false, count: ScanSession.segmentCount)
+    private(set) var bins = [Bool](repeating: false, count: HeadCoverage.binCount)
+    private(set) var target: HeadCoverage.Target?
+    private(set) var coverage = 0
+    private(set) var distance: Float?
+    private(set) var tracking = true
+    private(set) var faceVisible = true
+    private(set) var suggestFinish = false
+    private(set) var startHint: String?
+    private(set) var notice: String?
+    private(set) var failure: String?
+    private(set) var reducedDetail = false
+    private(set) var logCount = 0
+    private(set) var textureProgress: Double?
+    private(set) var finishingNote: String?
+    private(set) var loopClosed: String?
+    var preset: ScanPreset = .face
+    var mode: ScanMode = .head
+    var finished: ScanRecord?
 
-    var onActiveChange: ((Bool) -> Void)?
-    var onCameraRelease: ((Bool) -> Void)?
-    var onCaptureLock: ((Bool) -> Void)?
+    @ObservationIgnored var onActiveChange: ((Bool) -> Void)?
+    @ObservationIgnored var onCameraRelease: ((Bool) -> Void)?
+    @ObservationIgnored var onCaptureLock: ((Bool) -> Void)?
     var isScanning: Bool { phase == .scanning }
     var isHeadScan: Bool { phase == .scanning && activeMode == .head }
     var previewMirrored: Bool { NightVisionSettings.orientation(for: position).mirrored }
@@ -141,27 +143,27 @@ final class ScanSession: ObservableObject {
     private let fusion: ScanFusion?
     private let motion = ScanMotion()
     private let keyframes = ScanKeyframeRecorder()
-    private lazy var faceSession = FaceTrackingSession()
-    private var preview: ScanPreview?
-    private var position = CameraPosition.front
-    private var activeMode = ScanMode.head
-    private var gravityDown: SIMD3<Float>?
-    private var azimuthReference = SIMD3<Float>(0, 0, -1)
-    private var frameCount = 0
-    private var encodedFrames = 0
-    private var startTime = 0.0
-    private var thermalObserver: NSObjectProtocol?
-    private var hintToken = 0
-    private var loopToken = 0
-    private var headDistance: Float = 0.4
-    private var coverageModel = HeadCoverage()
-    private var baselineYaw: Float = 0
-    private var baselinePitch: Float = 0
-    private var baselineCount = 0
-    private var integratedFrames = 0
-    private var matching = true
-    private var lastSummary = 0.0
-    private var lastDiagnostics = 0.0
+    @ObservationIgnored private lazy var faceSession = FaceTrackingSession()
+    @ObservationIgnored private var preview: ScanPreview?
+    @ObservationIgnored private var position = CameraPosition.front
+    @ObservationIgnored private var activeMode = ScanMode.head
+    @ObservationIgnored private var gravityDown: SIMD3<Float>?
+    @ObservationIgnored private var azimuthReference = SIMD3<Float>(0, 0, -1)
+    @ObservationIgnored private var frameCount = 0
+    @ObservationIgnored private var encodedFrames = 0
+    @ObservationIgnored private var startTime = 0.0
+    @ObservationIgnored private var thermalObserver: NSObjectProtocol?
+    @ObservationIgnored private var hintToken = 0
+    @ObservationIgnored private var loopToken = 0
+    @ObservationIgnored private var headDistance: Float = 0.4
+    @ObservationIgnored private var coverageModel = HeadCoverage()
+    @ObservationIgnored private var baselineYaw: Float = 0
+    @ObservationIgnored private var baselinePitch: Float = 0
+    @ObservationIgnored private var baselineCount = 0
+    @ObservationIgnored private var integratedFrames = 0
+    @ObservationIgnored private var matching = true
+    @ObservationIgnored private var lastSummary = 0.0
+    @ObservationIgnored private var lastDiagnostics = 0.0
 
     init(engine: NightVisionEngine?) {
         self.engine = engine

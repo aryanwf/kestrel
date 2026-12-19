@@ -2,10 +2,10 @@ import SwiftUI
 import QuartzCore
 
 struct HUDRootView: View {
-    @EnvironmentObject var model: AppModel
-    @EnvironmentObject var intel: IntelService
-    @EnvironmentObject var updater: UpdateChecker
-    @EnvironmentObject var ar: ARModel
+    @Environment(AppModel.self) private var model
+    @Environment(IntelService.self) private var intel
+    @Environment(UpdateChecker.self) private var updater
+    @Environment(ARModel.self) private var ar
     @State private var showSettings = false
     @AppStorage(SettingsKey.trackerDebug) private var trackerDebug: Bool
     @AppStorage(SettingsKey.perfDebug) private var perfDebug: Bool
@@ -23,7 +23,7 @@ struct HUDRootView: View {
 
     private var tapTargets: [(id: String, rect: CGRect)] {
         let now = CACurrentMediaTime()
-        return model.tracks.filter { $0.isVisible(at: now) }.map {
+        return model.live.tracks.filter { $0.isVisible(at: now) }.map {
             (id: String($0.id), rect: ar.anchoredRect(of: $0.id, now: now) ?? $0.predictedRect(at: now))
         }
     }
@@ -38,15 +38,12 @@ struct HUDRootView: View {
                     .ignoresSafeArea()
             }
             if !model.cameraSource.nightVision {
-                OverlayLayer(tracks: model.tracks, frameSize: model.frameSize,
-                             intel: intel.vehicles, callouts: intel.callouts,
-                             lockSource: { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() },
-                             follow: ar.isActive ? nil : follow,
-                             ar: ar.isActive ? ar : nil)
+                DetectionOverlay(live: model.live, intel: intel, pipeline: model.pipeline,
+                                 follow: ar.isActive ? nil : follow, ar: ar.isActive ? ar : nil)
                     .ignoresSafeArea()
             }
             if trackerDebug {
-                TrackerDebugLayer(tracks: model.tracks, debugTracks: model.debugTracks, frameSize: model.frameSize)
+                LiveTrackerDebugLayer(live: model.live)
                     .ignoresSafeArea()
             }
 
@@ -83,7 +80,7 @@ struct HUDRootView: View {
                 NightVisionView(model: model.nightVision)
                     .ignoresSafeArea()
             }
-            NightVisionOverlay(night: model.nightVision, tracks: model.tracks, frameSize: model.frameSize)
+            LiveNightVisionOverlay(night: model.nightVision, live: model.live)
 
             VStack(spacing: 0) {
                 TopBar(onSettings: { showSettings = true }, clips: model.nightVision.clips)
@@ -112,11 +109,11 @@ struct HUDRootView: View {
                     .allowsHitTesting(false)
             }
         }
-        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(intel).environmentObject(updater) }
+        .sheet(isPresented: $showSettings) { SettingsView().environment(intel).environment(updater) }
         .animation(.easeInOut(duration: 0.25), value: ar.status)
         .onAppear {
             follow.lockSource = { [pipeline = model.pipeline] in pipeline.targetLock.snapshot() }
-            follow.frameSize = { [model] in model.frameSize }
+            follow.frameSize = { [live = model.live] in live.frameSize }
         }
         .onChange(of: ar.isActive) { _, active in
             if active {
@@ -140,7 +137,7 @@ struct HUDRootView: View {
         let moved = hypot(screenEnd.x - screenStart.x, screenEnd.y - screenStart.y)
         let start = follow.original(screenStart)
         let end = follow.original(screenEnd)
-        let frameSize = model.frameSize
+        let frameSize = model.live.frameSize
 
         if moved > Self.dragThreshold {
             let rect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(start.x - end.x), height: abs(start.y - end.y))
@@ -181,7 +178,7 @@ struct HUDRootView: View {
     private var bottomStack: some View {
         VStack(alignment: .leading, spacing: 8) {
             HostVehicleCard(intel: intel)
-            LockCard(model: model, intel: intel, lock: model.lock)
+            LockCard(model: model, intel: intel)
             if trackerDebug || perfDebug {
                 DebugInfoView(model: model, tracker: trackerDebug, perf: perfDebug)
             }
@@ -189,6 +186,38 @@ struct HUDRootView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
+    }
+}
+
+private struct DetectionOverlay: View {
+    let live: LiveDetections
+    let intel: IntelService
+    let pipeline: VisionPipeline
+    let follow: FollowCamera?
+    let ar: ARModel?
+
+    var body: some View {
+        OverlayLayer(tracks: live.tracks, frameSize: live.frameSize,
+                     intel: intel.vehicles, callouts: intel.callouts,
+                     lockSource: { [pipeline] in pipeline.targetLock.snapshot() },
+                     follow: follow, ar: ar)
+    }
+}
+
+private struct LiveTrackerDebugLayer: View {
+    let live: LiveDetections
+
+    var body: some View {
+        TrackerDebugLayer(tracks: live.tracks, debugTracks: live.debugTracks, frameSize: live.frameSize)
+    }
+}
+
+private struct LiveNightVisionOverlay: View {
+    let night: NightVisionModel
+    let live: LiveDetections
+
+    var body: some View {
+        NightVisionOverlay(night: night, tracks: live.tracks, frameSize: live.frameSize)
     }
 }
 

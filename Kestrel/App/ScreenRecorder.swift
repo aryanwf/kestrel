@@ -1,13 +1,15 @@
+import Observation
 import ReplayKit
 import UIKit
 
-final class ScreenRecorder: NSObject, ObservableObject, RPPreviewViewControllerDelegate, RPScreenRecorderDelegate {
-    @Published private(set) var isRecording = false
-    @Published private(set) var startDate: Date?
+@Observable
+final class ScreenRecorder: NSObject, RPPreviewViewControllerDelegate, RPScreenRecorderDelegate {
+    private(set) var isRecording = false
+    private(set) var startDate: Date?
 
-    @Published private(set) var message: String?
+    private(set) var message: String?
 
-    private var busy = false
+    @ObservationIgnored private var busy = false
 
     func toggle() {
         if isRecording { stop() } else { start() }

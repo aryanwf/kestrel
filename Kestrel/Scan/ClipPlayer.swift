@@ -1,3 +1,4 @@
+import Observation
 import AVFoundation
 import Metal
 import MetalKit
@@ -58,32 +59,33 @@ struct ClipFrame {
     let index: Int
 }
 
-final class ClipPlayer: ObservableObject {
-    @Published private(set) var isPlaying = true
-    @Published private(set) var position = 0.0
-    @Published var showsColour = true
+@Observable
+final class ClipPlayer {
+    private(set) var isPlaying = true
+    private(set) var position = 0.0
+    var showsColour = true
 
     let record: ScanRecord
     let index: ClipIndex
     let device: MTLDevice
-    private(set) var pivotDepth: Float = 0.6
+    @ObservationIgnored private(set) var pivotDepth: Float = 0.6
 
     private let queue = DispatchQueue(label: "kestrel.clip.decode", qos: .userInitiated)
     private let lock = NSLock()
     private let handle: FileHandle
     private let colourStream: ClipColourStream?
-    private var textureCache: CVMetalTextureCache?
-    private var depthTextures: [MTLTexture] = []
-    private var nextTexture = 0
-    private var scratch: UnsafeMutablePointer<UInt16>
-    private var frame: ClipFrame?
-    private var wantedIndex = -1
-    private var shownIndex = -1
-    private var decoding = false
-    private var clock = 0.0
-    private var lastPublish = 0.0
-    private var exportDepth: [UInt16]
-    private var exportColour: CVPixelBuffer?
+    @ObservationIgnored private var textureCache: CVMetalTextureCache?
+    @ObservationIgnored private var depthTextures: [MTLTexture] = []
+    @ObservationIgnored private var nextTexture = 0
+    @ObservationIgnored private var scratch: UnsafeMutablePointer<UInt16>
+    @ObservationIgnored private var frame: ClipFrame?
+    @ObservationIgnored private var wantedIndex = -1
+    @ObservationIgnored private var shownIndex = -1
+    @ObservationIgnored private var decoding = false
+    @ObservationIgnored private var clock = 0.0
+    @ObservationIgnored private var lastPublish = 0.0
+    @ObservationIgnored private var exportDepth: [UInt16]
+    @ObservationIgnored private var exportColour: CVPixelBuffer?
 
     init?(record: ScanRecord) {
         let folder = ScanStore.shared.folder(for: record.id)

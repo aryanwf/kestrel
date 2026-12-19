@@ -6,21 +6,22 @@ struct AROverlayContext {
     let blend: Double
 }
 
-final class ARModel: ObservableObject {
-    @Published private(set) var isActive = false
-    @Published private(set) var status = ARTrackingStatus.starting
+@Observable
+final class ARModel {
+    private(set) var isActive = false
+    private(set) var status = ARTrackingStatus.starting
 
     let world: ARWorldState
     let controller: ARSessionController
     let locator: ARTrackLocator
     let scene = ARScene()
 
-    var onActiveChange: ((Bool) -> Void)?
-    var onFailure: ((String) -> Void)?
+    @ObservationIgnored var onActiveChange: ((Bool) -> Void)?
+    @ObservationIgnored var onFailure: ((String) -> Void)?
 
-    private var started = false
-    private var boxesEnabled = true
-    private var settingsObservation: SettingsObservation?
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var boxesEnabled = true
+    @ObservationIgnored private var settingsObservation: SettingsObservation?
 
     init() {
         let world = ARWorldState()

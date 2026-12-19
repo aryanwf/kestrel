@@ -5,8 +5,8 @@ enum NightVisionStyle {
 }
 
 struct NightVisionOverlay: View {
-    @ObservedObject var night: NightVisionModel
-    @ObservedObject private var scan: ScanSession
+    let night: NightVisionModel
+    private let scan: ScanSession
     @AppStorage(NightVisionKey.nightStabilised) private var stabilised: Bool
     let tracks: [Track]
     let frameSize: CGSize
@@ -15,7 +15,7 @@ struct NightVisionOverlay: View {
         self.night = night
         self.tracks = tracks
         self.frameSize = frameSize
-        _scan = ObservedObject(wrappedValue: night.scan)
+        scan = night.scan
     }
 
     private static let labelLight: Float = 0.15

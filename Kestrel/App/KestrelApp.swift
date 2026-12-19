@@ -2,19 +2,19 @@ import SwiftUI
 
 @main
 struct KestrelApp: App {
-    @StateObject private var model = AppModel()
-    @StateObject private var updater = UpdateChecker()
+    @State private var model = AppModel()
+    @State private var updater = UpdateChecker()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             HUDRootView()
-                .environmentObject(model)
-                .environmentObject(model.context)
-                .environmentObject(model.intel)
-                .environmentObject(model.recorder)
-                .environmentObject(model.ar)
-                .environmentObject(updater)
+                .environment(model)
+                .environment(model.context)
+                .environment(model.intel)
+                .environment(model.recorder)
+                .environment(model.ar)
+                .environment(updater)
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)
                 .persistentSystemOverlays(.hidden)

@@ -202,16 +202,17 @@ struct HTMLFile: Identifiable {
 }
 
 @MainActor
-final class ScanHTMLController: ObservableObject {
+@Observable
+final class ScanHTMLController {
     enum Outcome {
         case share
         case preview
     }
 
-    @Published var shared: HTMLFile?
-    @Published var preview: HTMLFile?
-    @Published var failed = false
-    @Published private(set) var busy = false
+    var shared: HTMLFile?
+    var preview: HTMLFile?
+    var failed = false
+    private(set) var busy = false
 
     func exportModel(_ record: ScanRecord, mesh: ScanMesh? = nil, detail: ScanHTMLDetail, outcome: Outcome) {
         run(outcome) {
@@ -248,7 +249,7 @@ final class ScanHTMLController: ObservableObject {
 }
 
 private struct ScanHTMLPresentation: ViewModifier {
-    @ObservedObject var controller: ScanHTMLController
+    @Bindable var controller: ScanHTMLController
 
     func body(content: Content) -> some View {
         content
