@@ -95,7 +95,8 @@ final class ScanStore: @unchecked Sendable {
         record.textured = texture != nil
         record.keyframeCount = keyframes?.keyframes.count
         try write(record)
-        DispatchQueue.main.async { self.records.insert(record, at: 0) }
+        let saved = record
+        DispatchQueue.main.async { self.records.insert(saved, at: 0) }
         return record
     }
 
