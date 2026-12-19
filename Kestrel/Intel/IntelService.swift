@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import CoreGraphics
 import QuartzCore
 import Network
@@ -134,22 +135,23 @@ private struct SceneItem: Decodable {
     }
 }
 
-final class IntelService: ObservableObject {
-    @Published var vehicles: [String: VehicleIntel] = [:]
-    @Published private(set) var target: IntelTarget?
-    @Published private(set) var callouts: [SceneCallout] = []
+@Observable
+final class IntelService {
+    var vehicles: [String: VehicleIntel] = [:]
+    private(set) var target: IntelTarget?
+    private(set) var callouts: [SceneCallout] = []
 
-    @Published private(set) var intelIssue: String? = "No Gemini API key"
+    private(set) var intelIssue: String? = "No Gemini API key"
 
-    @Published private(set) var quotaBadge = ""
+    private(set) var quotaBadge = ""
 
-    @Published private(set) var quotaFraction = 1.0
-    @Published private(set) var lockedTrackID: String?
+    private(set) var quotaFraction = 1.0
+    private(set) var lockedTrackID: String?
 
-    @Published private(set) var targetIdents: [Int: TargetIdent] = [:]
-    weak var lockDriver: TargetLockDriving?
+    private(set) var targetIdents: [Int: TargetIdent] = [:]
+    @ObservationIgnored weak var lockDriver: TargetLockDriving?
 
-    @Published private(set) var host = HostVehicleState()
+    private(set) var host = HostVehicleState()
 
     static let calloutLifetime: CFTimeInterval = 5
     private static var sceneInterval: CFTimeInterval { QuotaManager.shared.isFree ? 18 : 5 }
@@ -182,37 +184,37 @@ final class IntelService: ObservableObject {
     }
 
     let quota = QuotaManager.shared
-    private var queue: [Job] = []
-    private var inFlight = 0
-    private var lastStart: CFTimeInterval = 0
+    @ObservationIgnored private var queue: [Job] = []
+    @ObservationIgnored private var inFlight = 0
+    @ObservationIgnored private var lastStart: CFTimeInterval = 0
 
-    var netBlockedUntil: CFTimeInterval = 0
-    private var pumpScheduled = false
-    private var lastErrors: [VisionProviderID: String] = [:]
-    var online = true
+    @ObservationIgnored var netBlockedUntil: CFTimeInterval = 0
+    @ObservationIgnored private var pumpScheduled = false
+    @ObservationIgnored private var lastErrors: [VisionProviderID: String] = [:]
+    @ObservationIgnored var online = true
 
-    var dossiers: [String: VehicleDossier] = [:]
-    var watchHits: [String: IntelTarget] = [:]
-    var lastWatchHit: String?
-    private var identifiedLocks: Set<Int> = []
+    @ObservationIgnored var dossiers: [String: VehicleDossier] = [:]
+    @ObservationIgnored var watchHits: [String: IntelTarget] = [:]
+    @ObservationIgnored var lastWatchHit: String?
+    @ObservationIgnored private var identifiedLocks: Set<Int> = []
 
-    private var sceneBusy = false
-    private var sceneQueued = false
-    private var sceneGrabID = 0
-    private var lastSceneAt: CFTimeInterval = 0
+    @ObservationIgnored private var sceneBusy = false
+    @ObservationIgnored private var sceneQueued = false
+    @ObservationIgnored private var sceneGrabID = 0
+    @ObservationIgnored private var lastSceneAt: CFTimeInterval = 0
 
-    private var evidence = HostEvidence()
-    private var hostActive = false
-    private var hostBusy = false
-    private var hostQueued = false
-    private var hostGrabID = 0
-    private var lastHostAt: CFTimeInterval = 0
-    private var hostStart: CFTimeInterval = 0
+    @ObservationIgnored private var evidence = HostEvidence()
+    @ObservationIgnored private var hostActive = false
+    @ObservationIgnored private var hostBusy = false
+    @ObservationIgnored private var hostQueued = false
+    @ObservationIgnored private var hostGrabID = 0
+    @ObservationIgnored private var lastHostAt: CFTimeInterval = 0
+    @ObservationIgnored private var hostStart: CFTimeInterval = 0
     private static var hostInterval: CFTimeInterval { QuotaManager.shared.isFree ? 12 : 4 }
     private static var hostConfirmedInterval: CFTimeInterval { QuotaManager.shared.isFree ? 60 : 20 }
 
     private let monitor = NWPathMonitor()
-    private var timer: Timer?
+    @ObservationIgnored private var timer: Timer?
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in

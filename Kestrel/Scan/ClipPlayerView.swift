@@ -54,7 +54,7 @@ struct ClipCanvas: UIViewRepresentable {
 
 struct ClipPlayerView: View {
     let record: ScanRecord
-    @ObservedObject private var store = ScanStore.shared
+    private var store: ScanStore { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var player: ClipPlayer?
     @State private var loadFailed = false
@@ -64,7 +64,7 @@ struct ClipPlayerView: View {
     @State private var renaming = false
     @State private var draftName = ""
     @State private var confirmDelete = false
-    @StateObject private var html = ScanHTMLController()
+    @State private var html = ScanHTMLController()
 
     private var current: ScanRecord {
         store.records.first { $0.id == record.id } ?? record
@@ -174,7 +174,7 @@ private struct SharedURL: Identifiable, Equatable {
 }
 
 private struct ClipControls: View {
-    @ObservedObject var player: ClipPlayer
+    @Bindable var player: ClipPlayer
     let exporting: Bool
     let onExport: () -> Void
     let onHTML: (ScanHTMLController.Outcome) -> Void

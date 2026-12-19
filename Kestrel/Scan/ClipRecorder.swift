@@ -1,13 +1,15 @@
+import Observation
 import AVFoundation
 import CoreImage
 import UIKit
 import VideoToolbox
 
-final class ClipRecorder: ObservableObject {
-    @Published private(set) var isRecording = false
-    @Published private(set) var isEnabled = false
-    @Published private(set) var startDate: Date?
-    @Published private(set) var message: String?
+@Observable
+final class ClipRecorder {
+    private(set) var isRecording = false
+    private(set) var isEnabled = false
+    private(set) var startDate: Date?
+    private(set) var message: String?
 
     private static let longestSide: CGFloat = 480
     private static let maximumBacklog = 4
@@ -15,25 +17,25 @@ final class ClipRecorder: ObservableObject {
     private let engine: NightVisionEngine?
     private let writerQueue = DispatchQueue(label: "kestrel.clip.writer", qos: .userInitiated)
     private let stateLock = NSLock()
-    private var backlog = 0
-    private var active = false
-    private var recordingID = UUID()
+    @ObservationIgnored private var backlog = 0
+    @ObservationIgnored private var active = false
+    @ObservationIgnored private var recordingID = UUID()
 
-    private var folder: URL?
-    private var depthHandle: FileHandle?
-    private var offset: UInt64 = 0
-    private var frames: [ClipFrameInfo] = []
-    private var colourTimes: [Double] = []
-    private var firstTime: Double?
-    private var width = 0
-    private var height = 0
-    private var header: ClipIndex?
-    private var writer: AVAssetWriter?
-    private var writerInput: AVAssetWriterInput?
-    private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
-    private var transfer: VTPixelTransferSession?
-    private var thumbnail: UIImage?
-    private var lastWrittenTime = -1.0
+    @ObservationIgnored private var folder: URL?
+    @ObservationIgnored private var depthHandle: FileHandle?
+    @ObservationIgnored private var offset: UInt64 = 0
+    @ObservationIgnored private var frames: [ClipFrameInfo] = []
+    @ObservationIgnored private var colourTimes: [Double] = []
+    @ObservationIgnored private var firstTime: Double?
+    @ObservationIgnored private var width = 0
+    @ObservationIgnored private var height = 0
+    @ObservationIgnored private var header: ClipIndex?
+    @ObservationIgnored private var writer: AVAssetWriter?
+    @ObservationIgnored private var writerInput: AVAssetWriterInput?
+    @ObservationIgnored private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    @ObservationIgnored private var transfer: VTPixelTransferSession?
+    @ObservationIgnored private var thumbnail: UIImage?
+    @ObservationIgnored private var lastWrittenTime = -1.0
 
     init(engine: NightVisionEngine?) {
         self.engine = engine

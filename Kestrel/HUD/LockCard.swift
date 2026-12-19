@@ -47,14 +47,12 @@ struct LockSummary {
 
 struct LockCard: View {
     let model: AppModel
-    @ObservedObject var intel: IntelService
-
-    var lock: TargetLockState?
+    let intel: IntelService
 
     @AppStorage(SettingsKey.followLock) private var followLock: Bool
 
     var body: some View {
-        if lock != nil {
+        if model.lock != nil {
             TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { _ in
                 card(now: CACurrentMediaTime())
             }
@@ -63,8 +61,8 @@ struct LockCard: View {
 
     @ViewBuilder
     private func card(now: Double) -> some View {
-        if let s = model.pipeline.targetLock.snapshot() ?? lock {
-            let summary = LockSummary(lock: s, tracks: model.tracks, intel: intel.vehicles, idents: intel.targetIdents, now: now)
+        if let s = model.pipeline.targetLock.snapshot() ?? model.lock {
+            let summary = LockSummary(lock: s, tracks: model.live.tracks, intel: intel.vehicles, idents: intel.targetIdents, now: now)
             HStack(spacing: 10) {
                 thumbnail(summary.crop)
                 VStack(alignment: .leading, spacing: 2) {

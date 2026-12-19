@@ -2,11 +2,11 @@ import SwiftUI
 
 struct TopBar: View {
     let onSettings: () -> Void
-    @ObservedObject var clips: ClipRecorder
+    let clips: ClipRecorder
 
-    @EnvironmentObject var context: ContextModel
-    @EnvironmentObject var intel: IntelService
-    @EnvironmentObject var recorder: ScreenRecorder
+    @Environment(ContextModel.self) private var context
+    @Environment(IntelService.self) private var intel
+    @Environment(ScreenRecorder.self) private var recorder
     @AppStorage(SettingsKey.cleanRecording) private var cleanRecording: Bool
     @AppStorage(SettingsKey.units) private var units: MeasurementUnits
     @AppStorage(NightVisionKey.cameraPosition) private var cameraPosition: CameraPosition

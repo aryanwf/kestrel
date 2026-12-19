@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import UIKit
 
 enum UpdateSupport: Equatable {
@@ -18,7 +19,8 @@ enum UpdateSupport: Equatable {
 }
 
 @MainActor
-final class UpdateInstaller: ObservableObject {
+@Observable
+final class UpdateInstaller {
     enum Phase: Equatable {
         case idle
         case downloading(received: Int64, total: Int64)
@@ -30,15 +32,15 @@ final class UpdateInstaller: ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var phase: Phase = .idle
-    @Published private(set) var diagnostics = ""
+    private(set) var phase: Phase = .idle
+    private(set) var diagnostics = ""
 
     let support: UpdateSupport
 
-    private var update: UpdateInfo?
-    private var download: UpdateDownload?
-    private var staged: StagedUpdate?
-    private var continuesToInstall = false
+    @ObservationIgnored private var update: UpdateInfo?
+    @ObservationIgnored private var download: UpdateDownload?
+    @ObservationIgnored private var staged: StagedUpdate?
+    @ObservationIgnored private var continuesToInstall = false
 
     var isBusy: Bool {
         switch phase {

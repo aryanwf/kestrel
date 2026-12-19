@@ -1,5 +1,5 @@
 import Foundation
-import Combine
+import Observation
 import CoreVideo
 import QuartzCore
 
@@ -114,14 +114,15 @@ struct BenchReport: Codable, Equatable {
     }
 }
 
-final class DetectorBenchmark: ObservableObject {
+@Observable
+final class DetectorBenchmark {
     static let shared = DetectorBenchmark()
 
-    @Published private(set) var running = false
-    @Published private(set) var status = ""
-    @Published private(set) var report: BenchReport?
+    private(set) var running = false
+    private(set) var status = ""
+    private(set) var report: BenchReport?
 
-    weak var pipeline: VisionPipeline?
+    @ObservationIgnored weak var pipeline: VisionPipeline?
 
     private static let seconds = 3.0
 

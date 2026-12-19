@@ -9,9 +9,9 @@ struct DebugInfoView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: HUDStyle.panelRefresh)) { _ in
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(model.pipelineMode)  \(String(format: "%.1f", model.inferenceMs)) ms  \(Int(model.fps.rounded())) fps")
+                Text("\(model.pipelineMode)  \(String(format: "%.1f", model.live.inferenceMs)) ms  \(Int(model.live.fps.rounded())) fps")
                 if tracker {
-                    let t = model.trackerInfo
+                    let t = model.live.trackerInfo
                     Text(String(format: "tracks %d (+%d tentative, %d lost)  motion %+.1f,%+.1f scale %+.1f%%  %@%@ gain %.2f  vis %.1f ms",
                                 t.confirmed, t.tentative, t.lost, t.cmcDX, t.cmcDY, t.cmcScale * 100,
                                 t.gyroOK ? "gyro " : "no gyro ", t.visualOK ? "img" : "no img", t.gyroGain, t.visualMs))
@@ -24,7 +24,7 @@ struct DebugInfoView: View {
                 if tracker || perf {
                     Text(PerfStats.shared.line(profile: Settings.perfProfile.title,
                                                mode: model.ar.isActive ? "AR \(model.ar.statusTag) \(model.pipelineMode)" : model.pipelineMode,
-                                               fps: model.fps, thermal: ProcessInfo.processInfo.thermalState))
+                                               fps: model.live.fps, thermal: ProcessInfo.processInfo.thermalState))
                 }
                 if model.nightVision.isActive {
                     Text(NightVisionDiagnostics.line)

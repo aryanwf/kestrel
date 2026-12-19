@@ -1,11 +1,11 @@
 import SwiftUI
 
 struct ScanLibraryView: View {
-    @ObservedObject private var store = ScanStore.shared
+    private var store: ScanStore { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var renaming: ScanRecord?
     @State private var draftName = ""
-    @StateObject private var html = ScanHTMLController()
+    @State private var html = ScanHTMLController()
 
     var body: some View {
         NavigationStack {

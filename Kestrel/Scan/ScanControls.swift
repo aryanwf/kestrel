@@ -1,11 +1,11 @@
 import SwiftUI
 
 struct ScanControls: View {
-    @ObservedObject var scan: ScanSession
+    @Bindable var scan: ScanSession
     let position: CameraPosition
     @State private var showLibrary = false
     @State private var copiedLog = false
-    @ObservedObject private var store = ScanStore.shared
+    private var store: ScanStore { .shared }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -192,7 +192,7 @@ struct ScanControls: View {
 }
 
 struct ScanStatusPill: View {
-    @ObservedObject var scan: ScanSession
+    let scan: ScanSession
 
     var body: some View {
         var text = "Scanning \u{00B7} \(scan.coverage)% coverage"
@@ -209,7 +209,7 @@ struct ScanStatusPill: View {
 }
 
 struct ScanRing: View {
-    @ObservedObject var scan: ScanSession
+    let scan: ScanSession
 
     var body: some View {
         if scan.isHeadScan {
@@ -221,7 +221,7 @@ struct ScanRing: View {
 }
 
 struct HeadCoverageRing: View {
-    @ObservedObject var scan: ScanSession
+    let scan: ScanSession
 
     private static let rowScale: [CGFloat] = [0.88, 0.94, 0.82]
     private static let arrowGap: CGFloat = 16
@@ -283,7 +283,7 @@ struct HeadCoverageRing: View {
 }
 
 struct SegmentRing: View {
-    @ObservedObject var scan: ScanSession
+    let scan: ScanSession
 
     var body: some View {
         GeometryReader { geo in

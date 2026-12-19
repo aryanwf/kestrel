@@ -1,44 +1,35 @@
 import Foundation
+import Observation
 import CoreGraphics
 import QuartzCore
 import CoreImage
 import CoreVideo
 
-final class AppModel: ObservableObject {
-    @Published var detections: [Detection] = []
+@Observable
+final class LiveDetections {
+    var detections: [Detection] = []
+    var frameSize = CGSize(width: 1080, height: 1920)
+    var fps: Double = 0
+    var detectFPS: Double = 0
+    var inferenceMs: Double = 0
+    var tracks: [Track] = []
+    var totals = SessionTotals()
+    var frameIndex = 0
+    var trackerInfo = TrackerInfo()
+    var debugTracks: [Track] = []
+}
 
-    @Published var frameSize = CGSize(width: 1080, height: 1920)
+@Observable
+final class AppModel {
+    var cameraInfo = ""
+    var statusMessage: String?
+    var pipelineMode = "DET --"
+    var plateStatus: String?
+    var rateNotice: String?
+    var lock: TargetLockState?
+    var cameraSource = CameraSource(position: CameraPosition.stored, nightVision: false)
 
-    @Published var fps: Double = 0
-
-    @Published var detectFPS: Double = 0
-
-    @Published var inferenceMs: Double = 0
-
-    @Published var cameraInfo: String = ""
-
-    @Published var statusMessage: String?
-
-    @Published var tracks: [Track] = []
-
-    @Published var totals = SessionTotals()
-
-    @Published var frameIndex: Int = 0
-
-    @Published var pipelineMode: String = "DET --"
-
-    @Published var plateStatus: String?
-
-    @Published var rateNotice: String?
-
-    @Published var trackerInfo = TrackerInfo()
-
-    @Published var debugTracks: [Track] = []
-
-    @Published var lock: TargetLockState?
-
-    @Published var cameraSource = CameraSource(position: CameraPosition.stored, nightVision: false)
-
+    let live = LiveDetections()
     let camera = CameraService()
     let context = ContextModel()
     let intel = IntelService()
@@ -47,10 +38,10 @@ final class AppModel: ObservableObject {
     let nightVision = NightVisionModel()
     let ar = ARModel()
 
-    private var started = false
-    private var modelError: String?
-    private var detCount = 0
-    private var detWindowStart = CACurrentMediaTime()
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var modelError: String?
+    @ObservationIgnored private var detCount = 0
+    @ObservationIgnored private var detWindowStart = CACurrentMediaTime()
 
     func start() {
         guard !started else { return }
@@ -95,7 +86,7 @@ final class AppModel: ObservableObject {
             pipeline.setSceneLight(value)
             DispatchQueue.main.async {
                 nightVision.receiveAmbient(value)
-                if let status = pipeline.nightStatus { self?.pipelineMode = status }
+                if let status = pipeline.nightStatus, self?.pipelineMode != status { self?.pipelineMode = status }
             }
         }
         camera.onSource = { [weak self] source in
@@ -105,7 +96,7 @@ final class AppModel: ObservableObject {
             pipeline.setFieldOfView(degrees)
         }
         camera.onFPS = { [weak self] value in
-            DispatchQueue.main.async { self?.fps = value }
+            DispatchQueue.main.async { self?.live.fps = value }
         }
         camera.onInfo = { [weak self] text in
             DispatchQueue.main.async {
@@ -127,7 +118,7 @@ final class AppModel: ObservableObject {
             pipeline.setFieldOfView(degrees)
         }
         ar.controller.onFPS = { [weak self] value in
-            DispatchQueue.main.async { self?.fps = value }
+            DispatchQueue.main.async { self?.live.fps = value }
         }
         ar.controller.onInfo = { [weak self] text in
             DispatchQueue.main.async { self?.cameraInfo = text }
@@ -182,17 +173,17 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(_ snapshot: PipelineSnapshot) {
-        detections = snapshot.detections
-        tracks = snapshot.tracks
-        totals = snapshot.totals
-        frameIndex = snapshot.frameIndex
-        pipelineMode = snapshot.mode
-        plateStatus = snapshot.plateStatus
+        live.detections = snapshot.detections
+        live.tracks = snapshot.tracks
+        live.totals = snapshot.totals
+        live.frameIndex = snapshot.frameIndex
+        if pipelineMode != snapshot.mode { pipelineMode = snapshot.mode }
+        if plateStatus != snapshot.plateStatus { plateStatus = snapshot.plateStatus }
         if rateNotice != snapshot.rateNotice { rateNotice = snapshot.rateNotice }
-        trackerInfo = snapshot.tracker
-        if !debugTracks.isEmpty || !snapshot.debugTracks.isEmpty { debugTracks = snapshot.debugTracks }
-        frameSize = snapshot.frameSize
-        inferenceMs = snapshot.inferenceMs
+        live.trackerInfo = snapshot.tracker
+        if !live.debugTracks.isEmpty || !snapshot.debugTracks.isEmpty { live.debugTracks = snapshot.debugTracks }
+        live.frameSize = snapshot.frameSize
+        live.inferenceMs = snapshot.inferenceMs
         if ar.isActive { ar.locator.update(tracks: snapshot.tracks) }
         feedIntel(snapshot)
         SessionLog.shared.record(snapshot.tracks, intel: { [intel] in intel.vehicles[$0] })
@@ -200,14 +191,14 @@ final class AppModel: ObservableObject {
         detCount += 1
         let now = CACurrentMediaTime()
         if now - detWindowStart >= 1 {
-            detectFPS = Double(detCount) / (now - detWindowStart)
+            live.detectFPS = Double(detCount) / (now - detWindowStart)
             detCount = 0
             detWindowStart = now
         }
     }
 
     func lockTrack(id: Int) {
-        guard let t = tracks.first(where: { $0.id == id }) else { return }
+        guard let t = live.tracks.first(where: { $0.id == id }) else { return }
         if t.category == .veh {
             intel.lock(trackID: t.displayID)
         } else {
@@ -231,8 +222,8 @@ final class AppModel: ObservableObject {
         intel.unlock()
     }
 
-    private var identRequested: Set<Int> = []
-    private var pulsedLockID = -1
+    @ObservationIgnored private var identRequested: Set<Int> = []
+    @ObservationIgnored private var pulsedLockID = -1
 
     private func applyLock(_ state: TargetLockState?) {
         lock = state
@@ -255,10 +246,10 @@ final class AppModel: ObservableObject {
     private let sceneLock = NSLock()
     private var sceneContext: CIContext { Imaging.context }
 
-    private var sceneGrabs: [(CGImage?) -> Void] = []
+    @ObservationIgnored private var sceneGrabs: [(CGImage?) -> Void] = []
 
-    private var gallerySeen: [Int: Int] = [:]
-    private var liveVehicleIDs: [Int: String] = [:]
+    @ObservationIgnored private var gallerySeen: [Int: Int] = [:]
+    @ObservationIgnored private var liveVehicleIDs: [Int: String] = [:]
 
     private func requestSceneFrame(_ deliver: @escaping (CGImage?) -> Void) {
         sceneLock.lock()
@@ -316,7 +307,7 @@ extension AppModel: TargetLockDriving {
 
     @discardableResult
     func lockTrack(displayID: String, watchLabel: String?) -> Bool {
-        guard let t = tracks.first(where: { $0.displayID == displayID }) else { return false }
+        guard let t = live.tracks.first(where: { $0.displayID == displayID }) else { return false }
         pipeline.targetLock.start(
             rect: t.predictedRect(at: CACurrentMediaTime()), track: t,
             origin: watchLabel == nil ? .manual : .watchlist, watchLabel: watchLabel

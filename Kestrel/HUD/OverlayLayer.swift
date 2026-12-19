@@ -79,7 +79,7 @@ struct OverlayLayer: View {
 
     @State var cache = OverlayCache()
     @State var animator = HUDAnimator()
-    @StateObject private var clock = HUDClock()
+    @State private var clock = HUDClock()
 
     var body: some View {
         let now = clock.time > 0 ? clock.time : CACurrentMediaTime()

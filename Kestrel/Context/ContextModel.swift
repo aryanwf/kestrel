@@ -1,18 +1,20 @@
 import Foundation
+import Observation
 import QuartzCore
 
-final class ContextModel: ObservableObject {
-    @Published var location = LocationSnapshot()
-    @Published var weather: WeatherSnapshot?
-    @Published var cameraStats = CameraStats()
+@Observable
+final class ContextModel {
+    var location = LocationSnapshot()
+    var weather: WeatherSnapshot?
+    var cameraStats = CameraStats()
 
     let locationService = LocationService()
     let weatherService = WeatherService()
 
     var egoSpeedMps: Double? { locationService.egoSpeedMps }
 
-    private var started = false
-    private var timer: Timer?
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var timer: Timer?
 
     func start(camera: CameraService) {
         guard !started else { return }

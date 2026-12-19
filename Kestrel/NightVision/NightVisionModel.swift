@@ -1,21 +1,22 @@
 import SwiftUI
 import QuartzCore
 
-final class NightVisionModel: ObservableObject {
-    @Published private(set) var source = CameraSource(position: .back, nightVision: false)
-    @Published private(set) var clusters: [ProjectedCluster] = []
-    @Published private(set) var nearest: Float?
-    @Published private(set) var validFraction: Float = 0
-    @Published private(set) var ambientLight: Float = 1
-    @Published private(set) var suggesting = false
-    @Published private(set) var rendererFailed = false
+@Observable
+final class NightVisionModel {
+    private(set) var source = CameraSource(position: .back, nightVision: false)
+    private(set) var clusters: [ProjectedCluster] = []
+    private(set) var nearest: Float?
+    private(set) var validFraction: Float = 0
+    private(set) var ambientLight: Float = 1
+    private(set) var suggesting = false
+    private(set) var rendererFailed = false
 
     let engine: NightVisionEngine?
     let scan: ScanSession
     let clips: ClipRecorder
 
-    private var darkSamples = 0
-    private var suggestionDismissed = false
+    @ObservationIgnored private var darkSamples = 0
+    @ObservationIgnored private var suggestionDismissed = false
 
     private static let darkThreshold: Float = 0.05
     private static let litThreshold: Float = 0.12

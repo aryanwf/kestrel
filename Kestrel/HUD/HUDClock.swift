@@ -1,8 +1,9 @@
 import SwiftUI
 import QuartzCore
 
-final class HUDClock: ObservableObject {
-    @Published private(set) var time = 0.0
+@Observable
+final class HUDClock {
+    private(set) var time = 0.0
 
     private final class Target: NSObject {
         weak var clock: HUDClock?
@@ -13,7 +14,7 @@ final class HUDClock: ObservableObject {
     }
 
     private let target = Target()
-    private var link: CADisplayLink?
+    @ObservationIgnored private var link: CADisplayLink?
 
     func start() {
         guard link == nil else { return }

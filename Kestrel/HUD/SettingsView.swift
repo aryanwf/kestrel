@@ -3,9 +3,9 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @EnvironmentObject var intel: IntelService
+    @Environment(IntelService.self) private var intel
     @AppStorage(SettingsKey.apiTier) private var apiTier: APITier
-    @ObservedObject private var quota = QuotaManager.shared
+    private var quota: QuotaManager { .shared }
 
     @State private var apiKey = Settings.geminiApiKey
     @AppStorage(SettingsKey.aiProvider) private var aiProvider: VisionProviderID
@@ -27,7 +27,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.followLock) private var followLock: Bool
     @AppStorage(SettingsKey.perfProfile) private var perfProfile: PerfProfile
     @AppStorage(SettingsKey.perfDebug) private var perfDebug: Bool
-    @ObservedObject private var bench = DetectorBenchmark.shared
+    private var bench: DetectorBenchmark { .shared }
     @AppStorage(SettingsKey.units) private var units: MeasurementUnits
     @AppStorage(SettingsKey.cameraLens) private var cameraLens: CameraLens
     @AppStorage(SettingsKey.cleanRecording) private var cleanRecording: Bool
@@ -46,7 +46,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.showUpdateBanner) private var showUpdateBanner: Bool
     @AppStorage(SettingsKey.autoDownloadUpdates) private var autoDownloadUpdates: Bool
     @AppStorage(SettingsKey.updatesWifiOnly) private var updatesWifiOnly: Bool
-    @EnvironmentObject private var updater: UpdateChecker
+    @Environment(UpdateChecker.self) private var updater
     @State private var showInstallSheet = false
 
     @State private var watchlist: [WatchItem] = []
