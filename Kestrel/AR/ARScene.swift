@@ -25,7 +25,7 @@ enum AREffectFlag {
     static let decimate: Float = 4
 }
 
-final class ARScene {
+final class ARScene: @unchecked Sendable {
     let device: MTLDevice
     let dust: ARDustMap
     let planes: ARPlaneStore

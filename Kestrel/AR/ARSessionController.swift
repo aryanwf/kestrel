@@ -2,7 +2,7 @@ import ARKit
 import AVFoundation
 import QuartzCore
 
-final class ARSessionController: NSObject, ARSessionDelegate {
+final class ARSessionController: NSObject, @unchecked Sendable, ARSessionDelegate {
     let session = ARSession()
 
     var onFrame: ((CVPixelBuffer, Double) -> Void)?

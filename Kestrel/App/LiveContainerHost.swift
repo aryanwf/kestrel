@@ -42,6 +42,7 @@ enum LiveContainerHost {
         return bundle
     }
 
+    @MainActor
     static func relaunch(opening bundleName: String, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         guard !isMultitask,
               let hostBundleIdentifier,

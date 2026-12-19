@@ -45,7 +45,7 @@ enum ARTrackingStatus: String {
     }
 }
 
-final class ARWorldState {
+final class ARWorldState: @unchecked Sendable {
     private static let capacity = 16
     private static let fadeSeconds = 0.6
 

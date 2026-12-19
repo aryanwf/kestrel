@@ -77,7 +77,7 @@ struct BestCrop {
     var version: Int
 }
 
-struct Track: Identifiable {
+struct Track: Identifiable, Sendable {
     let id: Int
     let category: TrackCategory
 

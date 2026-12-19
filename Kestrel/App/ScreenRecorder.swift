@@ -4,7 +4,7 @@ import UIKit
 
 @MainActor
 @Observable
-final class ScreenRecorder: NSObject, RPPreviewViewControllerDelegate, RPScreenRecorderDelegate {
+final class ScreenRecorder: NSObject, @preconcurrency RPPreviewViewControllerDelegate, RPScreenRecorderDelegate {
     private(set) var isRecording = false
     private(set) var startDate: Date?
 
@@ -83,7 +83,8 @@ final class ScreenRecorder: NSObject, RPPreviewViewControllerDelegate, RPScreenR
         previewController.dismiss(animated: true)
     }
 
-    func screenRecorder(_ screenRecorder: RPScreenRecorder, didStopRecordingWith previewViewController: RPPreviewViewController?, error: Error?) {
+    nonisolated func screenRecorder(_ screenRecorder: RPScreenRecorder, didStopRecordingWith previewViewController: RPPreviewViewController?, error: Error?) {
+        nonisolated(unsafe) let previewViewController = previewViewController
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isRecording else { return }
             self.finish(preview: previewViewController, failed: error != nil && previewViewController == nil)
