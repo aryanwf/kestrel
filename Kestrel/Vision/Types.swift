@@ -115,7 +115,7 @@ struct Track: Identifiable, Sendable {
 
     var measured: CGRect?
 
-    var featurePrint: VNFeaturePrintObservation?
+    nonisolated(unsafe) var featurePrint: VNFeaturePrintObservation?
 
     var displayable = true
 
