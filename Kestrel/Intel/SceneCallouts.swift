@@ -16,7 +16,6 @@ private struct SceneItem: Decodable {
 }
 
 @Observable
-@Observable
 final class SceneCallouts {
     static let calloutLifetime: CFTimeInterval = 5
     private static var sceneInterval: CFTimeInterval { QuotaManager.shared.isFree ? 18 : 5 }
