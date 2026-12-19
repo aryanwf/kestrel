@@ -2,7 +2,6 @@ import SwiftUI
 import QuartzCore
 
 final class FollowCamera {
-
     static let maxZoom: CGFloat = 2.4
     private static let targetFill: CGFloat = 0.42
     private static let springRate = 4.5

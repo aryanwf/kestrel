@@ -11,7 +11,6 @@ struct WeatherSnapshot {
 }
 
 final class WeatherService {
-
     var onChange: ((WeatherSnapshot) -> Void)?
 
     private var lastFetch: Date?
@@ -86,7 +85,6 @@ final class WeatherService {
     }
 
     private static func snapshot(from reply: Reply) -> WeatherSnapshot {
-
         var chance: Int?
         if let hourly = reply.hourly, reply.current.time.count >= 13 {
             let start = reply.current.time.index(reply.current.time.startIndex, offsetBy: 11)

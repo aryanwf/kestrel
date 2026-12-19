@@ -119,7 +119,6 @@ struct FusedVehicleID: Equatable {
 }
 
 enum ModelCanon {
-
     static func canonical(make: String, model raw: String) -> (model: String, trim: String) {
         var model = raw.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
         while model.contains("  ") { model = model.replacingOccurrences(of: "  ", with: " ") }
@@ -443,7 +442,6 @@ enum VehicleIDFusion {
 }
 
 extension VehicleEvidence {
-
     static func fromClassifier(_ predictions: [ClassifierPrediction]) -> [VehicleEvidence] {
         guard !predictions.isEmpty else { return [] }
         struct Bucket {

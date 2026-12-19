@@ -8,7 +8,6 @@ import os
 let carLog = Logger(subsystem: "app.kestrel", category: "carid")
 
 extension MLMultiArray {
-
     func floatValues() -> [Float] {
         let n = count
         var out = [Float](repeating: 0, count: n)
@@ -36,7 +35,6 @@ extension MLMultiArray {
 }
 
 enum CarMath {
-
     static func logSoftmax(_ x: [Float], excluding: Int? = nil) -> [Float] {
         var peak = -Float.infinity
         for (i, v) in x.enumerated() where i != excluding && v > peak { peak = v }
@@ -162,7 +160,6 @@ final class CarRerankerService {
 }
 
 enum CarFusion {
-
     static func fuse(logA: [[Float]], logS: [[Float]], labels: [String], params p: CarFusionParams, top n: Int = 8) -> [ClassifierPrediction] {
         let a = logA.isEmpty ? nil : CarMath.mean(logA)
         let s = logS.isEmpty ? nil : CarMath.mean(logS)

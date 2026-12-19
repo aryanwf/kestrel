@@ -1,7 +1,6 @@
 import Foundation
 
 enum Format {
-
     static func distance(_ metres: Double, metric: Bool) -> String {
         guard metric else { return "\(Int((metres * 3.280_84).rounded())) ft" }
         return metres < 10 ? String(format: "%.1f m", metres) : "\(Int(metres.rounded())) m"

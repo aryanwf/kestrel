@@ -13,7 +13,6 @@ struct SilhouetteOutline {
 }
 
 final class LockSilhouetteGenerator {
-
     private static let maxDimension: CGFloat = 256
     private static let minArea: CGFloat = 0.002
     private static let cellsAcross = 72

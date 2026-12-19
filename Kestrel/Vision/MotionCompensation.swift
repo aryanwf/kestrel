@@ -149,7 +149,6 @@ final class MotionService {
         if lastT > 0 {
             let dt = t - lastT
             if dt > 0, dt < 0.1 {
-
                 let q = Quat.exp((lastW.0 + r.x) / 2 * dt, (lastW.1 + r.y) / 2 * dt, (lastW.2 + r.z) / 2 * dt)
                 current = (current * q).normalized
             }
@@ -386,7 +385,6 @@ final class MotionCompensator {
             if let r = estimateVisual(buffer, pts: pts, gyroFrom: (from, gyroSpan), intr: intr) {
                 let span = pts - from
                 if r.ok, span > 0.001 {
-
                     tx = r.tx - applied.tx
                     ty = r.ty - applied.ty
                     s = r.s - applied.s
@@ -414,7 +412,6 @@ final class MotionCompensator {
     }
 
     private func gyroTrustedNow() -> Bool {
-
         if gainDenFast > 120 {
             let f = gainNumFast / gainDenFast
             let ok = trusted ? (f > 0.1 && f < 2.5) : (f > 0.4 && f < 1.8)

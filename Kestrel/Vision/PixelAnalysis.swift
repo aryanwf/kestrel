@@ -19,7 +19,6 @@ struct PixelView {
 }
 
 enum PixelAnalysis {
-
     static func withPixels<T>(_ buffer: CVPixelBuffer, _ body: (PixelView) -> T) -> T? {
         guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
         guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
@@ -158,7 +157,6 @@ enum PixelAnalysis {
 }
 
 enum Ranging {
-
     static let plateWidthMetres = 0.305
 
     private enum Dimension { case width, height }

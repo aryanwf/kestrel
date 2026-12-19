@@ -3,7 +3,6 @@ import CoreGraphics
 
 final class VisualMotion {
     struct Result {
-
         var tx: Double
         var ty: Double
         var s: Double

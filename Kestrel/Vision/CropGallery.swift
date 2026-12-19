@@ -172,7 +172,6 @@ final class CropGallery {
     private static func plan(shots: [GalleryShot], bucket: Int, time: Double, score: Float) -> Plan {
         if shots.isEmpty { return .add }
         if shots.count < maxShots {
-
             if let twin = shots.firstIndex(where: { $0.bucket == bucket && abs($0.time - time) < 1.5 }) {
                 return score > shots[twin].score * 1.2 ? .replace(twin) : .reject
             }

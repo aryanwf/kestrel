@@ -10,7 +10,7 @@ enum CameraLens: String {
     }
 
     static var stored: CameraLens {
-        CameraLens(rawValue: UserDefaults.standard.string(forKey: SettingsKey.cameraLens) ?? "") ?? .wide
+        SettingsStore.standard[SettingsKey.cameraLens]
     }
 }
 
@@ -19,7 +19,7 @@ enum CameraPosition: String {
     case front
 
     static var stored: CameraPosition {
-        CameraPosition(rawValue: UserDefaults.standard.string(forKey: NightVisionKey.cameraPosition) ?? "") ?? .back
+        SettingsStore.standard[NightVisionKey.cameraPosition]
     }
 }
 
@@ -76,13 +76,15 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     private var frameCount = 0
     private var windowStart = CACurrentMediaTime()
+    private var settingsObservation: SettingsObservation?
 
     override init() {
         super.init()
         NightVisionSupport.clearFailures()
-        NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { [weak self] _ in
+        settingsObservation = SettingsStore.standard.observe(
+            [NightVisionKey.cameraPosition, NightVisionKey.nightVision, NightVisionKey.failedSensors,
+             SettingsKey.cameraLens, SettingsKey.perfProfile]
+        ) { [weak self] in
             self?.applyStoredSource()
             self?.applyStoredLens()
             self?.applyStoredProfile()
@@ -180,7 +182,7 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private func revertStoredPosition() {
         let position = currentPosition
         DispatchQueue.main.async {
-            UserDefaults.standard.set(position.rawValue, forKey: NightVisionKey.cameraPosition)
+            SettingsStore.standard[NightVisionKey.cameraPosition] = position
         }
     }
 
@@ -388,7 +390,6 @@ final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private func switchLens(to lens: CameraLens) {
         guard let device = AVCaptureDevice.default(lens.deviceType, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device) else {
-
             currentLens = lens
             onError?(lens == .ultraWide ? "Ultra-wide camera not available" : "Wide camera not available")
             return

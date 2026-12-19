@@ -7,8 +7,8 @@ struct HUDRootView: View {
     @EnvironmentObject var updater: UpdateChecker
     @EnvironmentObject var ar: ARModel
     @State private var showSettings = false
-    @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
-    @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
+    @AppStorage(SettingsKey.trackerDebug) private var trackerDebug: Bool
+    @AppStorage(SettingsKey.perfDebug) private var perfDebug: Bool
 
     @State private var follow = FollowCamera()
     @State private var touchStart: CGPoint?
@@ -166,7 +166,6 @@ struct HUDRootView: View {
         lastTapPoint = start
 
         if onLock {
-
             model.unlock()
             return
         }

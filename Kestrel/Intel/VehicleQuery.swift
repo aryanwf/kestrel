@@ -88,7 +88,6 @@ struct GeminiVehicleAnswer: Decodable {
 }
 
 private extension KeyedDecodingContainer {
-
     func text(_ key: Key) -> String? {
         var value: String?
         if let s = try? decodeIfPresent(String.self, forKey: key) {
@@ -124,7 +123,6 @@ enum VehicleTier: String {
 
 enum VehicleQuery {
     struct Context {
-
         var ocrLines: [String] = []
         var modelNumbers: [String] = []
         var classifier: [ClassifierPrediction] = []

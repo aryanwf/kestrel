@@ -119,7 +119,7 @@ struct HostEvidence {
 
 struct HostVehicleCard: View {
     @ObservedObject var intel: IntelService
-    @AppStorage(SettingsKey.hostVehicleMode) private var enabled = false
+    @AppStorage(SettingsKey.hostVehicleMode) private var enabled: Bool
 
     var body: some View {
         if enabled { content(intel.host) }

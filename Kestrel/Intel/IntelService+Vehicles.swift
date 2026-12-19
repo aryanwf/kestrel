@@ -149,7 +149,6 @@ extension IntelService {
         case 1:
             accurate = true
         case 2, 3:
-
             guard best.score >= d.ocrScore * 1.3 else { return }
             accurate = true
         default:
@@ -256,12 +255,10 @@ extension IntelService {
 
         var chosen: VehicleTier?
         if d.calls == 0 {
-
             if best.score >= 0.18 || now - d.created > 1.5 { chosen = .lite }
         } else {
             let escalation = Settings.escalationEnabled && Settings.aiProvider == .gemini
             if escalation, d.strongCalls == 0, wantsEscalation(d, priority: priority) {
-
                 if gallery.shots.count >= 2 || priority || now - d.created > 2.5 { chosen = .strong }
             }
             if chosen == nil, !free || priority, best.score >= d.sentBestScore * 1.5, !d.fused.confirmed || priority {
@@ -307,11 +304,9 @@ extension IntelService {
         d.sentBestScore = best.score
 
         enqueue(Job(kind: kind, routes: routes, ttl: free ? 20 : 25, isStale: { [weak self] in
-
             guard let d = self?.dossiers[trackID] else { return true }
             return d.endedAt != nil || (kind == .escalation && !priority && d.fused.confirmed)
         }, onStale: { [weak self] in
-
             guard let d = self?.dossiers[trackID] else { return }
             d.busy = false
             d.calls = max(0, d.calls - 1)

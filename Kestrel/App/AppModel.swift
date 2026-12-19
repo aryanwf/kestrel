@@ -5,7 +5,6 @@ import CoreImage
 import CoreVideo
 
 final class AppModel: ObservableObject {
-
     @Published var detections: [Detection] = []
 
     @Published var frameSize = CGSize(width: 1080, height: 1920)
@@ -109,7 +108,6 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async { self?.fps = value }
         }
         camera.onInfo = { [weak self] text in
-
             DispatchQueue.main.async {
                 self?.cameraInfo = text
                 self?.statusMessage = self?.modelError

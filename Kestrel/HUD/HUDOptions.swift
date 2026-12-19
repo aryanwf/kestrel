@@ -1,14 +1,13 @@
 import Foundation
 
 extension SettingsKey {
-
-    static let visualStyle = "visualStyle"
-    static let showTrails = "showTrails"
-    static let showSilhouette = "showSilhouette"
-    static let followLock = "followLock"
+    static let visualStyle = SettingKey("visualStyle", default: VisualStyle.futuristic)
+    static let showTrails = SettingKey("showTrails", default: true)
+    static let showSilhouette = SettingKey("showSilhouette", default: true)
+    static let followLock = SettingKey("followLock", default: false)
 }
 
-enum VisualStyle: String, CaseIterable {
+enum VisualStyle: String, CaseIterable, SettingValue {
     case futuristic
     case minimal
 
@@ -20,18 +19,15 @@ struct HUDOptions: Equatable {
     var trails = true
     var silhouette = true
 
-    static func read() -> HUDOptions {
-        let defaults = UserDefaults.standard
-        var options = HUDOptions()
-        if let raw = defaults.string(forKey: SettingsKey.visualStyle), let style = VisualStyle(rawValue: raw) {
-            options.style = style
-        }
-        options.trails = (defaults.object(forKey: SettingsKey.showTrails) as? Bool) ?? true
-        options.silhouette = (defaults.object(forKey: SettingsKey.showSilhouette) as? Bool) ?? true
-        return options
+    static func read(from store: SettingsStore = .standard) -> HUDOptions {
+        HUDOptions(
+            style: store[SettingsKey.visualStyle],
+            trails: store[SettingsKey.showTrails],
+            silhouette: store[SettingsKey.showSilhouette]
+        )
     }
 
     static var followEnabled: Bool {
-        UserDefaults.standard.bool(forKey: SettingsKey.followLock)
+        SettingsStore.standard[SettingsKey.followLock]
     }
 }

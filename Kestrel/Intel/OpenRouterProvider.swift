@@ -23,7 +23,6 @@ struct OpenRouterProvider: VisionLLMProvider {
         self.timeout = timeout
     }
 
-
     private enum Mode: Int {
         case schema = 0
         case object
@@ -55,7 +54,6 @@ struct OpenRouterProvider: VisionLLMProvider {
         stateLock.lock(); defer { stateLock.unlock() }
         reasoningRejected.insert(model)
     }
-
 
     func generate(_ request: VisionRequest, model: String, apiKey: String) async throws -> VisionResponse {
         guard !apiKey.isEmpty else { throw VisionError.noKey }
@@ -137,7 +135,6 @@ struct OpenRouterProvider: VisionLLMProvider {
         return VisionResponse(text: text, usage: usage)
     }
 
-
     private static func body(for request: VisionRequest, model: String, mode: Mode, sendReasoning: Bool) -> JSONValue {
         let schemaRoot = request.schema.map { Self.rootSchema($0) }
 
@@ -197,7 +194,6 @@ struct OpenRouterProvider: VisionLLMProvider {
         return text
     }
 
-
     static func isArrayRoot(_ schema: JSONValue) -> Bool {
         if case .object(let fields) = schema, fields["type"] == JSONValue.string("array") { return true }
         return false
@@ -239,7 +235,6 @@ struct OpenRouterProvider: VisionLLMProvider {
         }
         return text
     }
-
 
     static func classify(code: Int, data: Data, retryAfter: String?, reset: String?, now: Date = Date()) -> VisionError {
         let envelope = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)

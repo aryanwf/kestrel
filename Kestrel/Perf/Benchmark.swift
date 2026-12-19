@@ -126,7 +126,7 @@ final class DetectorBenchmark: ObservableObject {
     private static let seconds = 3.0
 
     init() {
-        if let json = UserDefaults.standard.string(forKey: SettingsKey.benchmarkReport),
+        if let json = SettingsStore.standard.storedValue(SettingsKey.benchmarkReport),
            let data = json.data(using: .utf8),
            let decoded = try? JSONDecoder().decode(BenchReport.self, from: data) {
             report = decoded
@@ -176,7 +176,7 @@ final class DetectorBenchmark: ObservableObject {
         self.report = report
         status = "Done"
         if let data = try? JSONEncoder().encode(report), let json = String(data: data, encoding: .utf8) {
-            UserDefaults.standard.set(json, forKey: SettingsKey.benchmarkReport)
+            SettingsStore.standard[SettingsKey.benchmarkReport] = json
         }
     }
 

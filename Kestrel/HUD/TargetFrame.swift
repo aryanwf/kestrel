@@ -1,7 +1,6 @@
 import SwiftUI
 
 extension HUDStyle {
-
     static let lock = Color(red: 1.0, green: 0.8, blue: 0.4)
     static let lockCore = Color(red: 1.0, green: 0.93, blue: 0.75)
 }
@@ -32,7 +31,6 @@ enum HUDFamily {
 }
 
 enum TargetFrame {
-
     static func armLength(_ rect: CGRect) -> CGFloat {
         min(max(min(rect.width, rect.height) * 0.24, 7), 28)
     }

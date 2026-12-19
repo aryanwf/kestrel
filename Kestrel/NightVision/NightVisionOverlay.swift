@@ -7,7 +7,7 @@ enum NightVisionStyle {
 struct NightVisionOverlay: View {
     @ObservedObject var night: NightVisionModel
     @ObservedObject private var scan: ScanSession
-    @AppStorage(NightVisionKey.nightStabilised) private var stabilised = false
+    @AppStorage(NightVisionKey.nightStabilised) private var stabilised: Bool
     let tracks: [Track]
     let frameSize: CGSize
 
@@ -210,25 +210,25 @@ struct NightVisionOverlay: View {
 }
 
 struct NightVisionSettingsSection: View {
-    @AppStorage(NightVisionKey.nightStyle) private var style = NightStyle.clean.rawValue
-    @AppStorage(NightVisionKey.nightMirrorFront) private var mirrorFront = true
-    @AppStorage(NightVisionKey.nightDensity) private var density = NightDensity.medium.rawValue
-    @AppStorage(NightVisionKey.nightPalette) private var palette = NightPalette.aurora.rawValue
-    @AppStorage(NightVisionKey.nightAutoSuggest) private var autoSuggest = true
-    @AppStorage(NightVisionKey.nightStabilised) private var stabilised = false
+    @AppStorage(NightVisionKey.nightStyle) private var style: NightStyle
+    @AppStorage(NightVisionKey.nightMirrorFront) private var mirrorFront: Bool
+    @AppStorage(NightVisionKey.nightDensity) private var density: NightDensity
+    @AppStorage(NightVisionKey.nightPalette) private var palette: NightPalette
+    @AppStorage(NightVisionKey.nightAutoSuggest) private var autoSuggest: Bool
+    @AppStorage(NightVisionKey.nightStabilised) private var stabilised: Bool
 
     var body: some View {
         Section {
             Picker("Style", selection: $style) {
-                ForEach(NightStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                ForEach(NightStyle.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             Picker("Density", selection: $density) {
-                ForEach(NightDensity.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                ForEach(NightDensity.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             Picker("Colours", selection: $palette) {
-                ForEach(NightPalette.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                ForEach(NightPalette.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             if NightVisionSupport.installed.contains(.trueDepth) {
@@ -254,8 +254,8 @@ private struct NightVisionOrientationRows: View {
 
     init(position: CameraPosition) {
         self.position = position
-        _turns = AppStorage(wrappedValue: 0, NightVisionKey.extraRotation(position))
-        _flipped = AppStorage(wrappedValue: false, NightVisionKey.extraFlip(position))
+        _turns = AppStorage(NightVisionKey.extraRotation(position))
+        _flipped = AppStorage(NightVisionKey.extraFlip(position))
     }
 
     private var name: String { position == .front ? "Front" : "Rear" }

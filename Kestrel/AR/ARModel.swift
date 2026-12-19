@@ -20,7 +20,7 @@ final class ARModel: ObservableObject {
 
     private var started = false
     private var boxesEnabled = true
-    private var observer: NSObjectProtocol?
+    private var settingsObservation: SettingsObservation?
 
     init() {
         let world = ARWorldState()
@@ -35,15 +35,11 @@ final class ARModel: ObservableObject {
         controller.onFailure = { [weak self] text in
             DispatchQueue.main.async { self?.fail(text) }
         }
-        observer = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        settingsObservation = SettingsStore.standard.observeOnMain(
+            ARKey.all + [NightVisionKey.nightVision, NightVisionKey.cameraPosition]
+        ) { [weak self] in
             self?.refresh()
         }
-    }
-
-    deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
     var statusTag: String { isActive ? world.trackingStatus.tag : "OFF" }

@@ -2,14 +2,11 @@ import SwiftUI
 import QuartzCore
 
 extension SettingsKey {
-
-    static let boxSmoothing = "boxSmoothing"
-
-    static let boxLatencyMs = "boxLatencyMs"
+    static let boxSmoothing = SettingKey("boxSmoothing", default: true)
+    static let boxLatencyMs = SettingKey("boxLatencyMs", default: HUDAnimator.defaultLatencyMs)
 }
 
 enum HUDEase {
-
     static func out(_ x: Double) -> Double {
         let k = 1 - min(max(x, 0), 1)
         return 1 - k * k * k
@@ -38,7 +35,6 @@ struct DisplayTrack {
 }
 
 final class DisplayState {
-
     struct Params {
         var centreBase = 5.0
         var centreSpeed = 14.0
@@ -200,7 +196,6 @@ final class DisplayState {
         return (1 + (overshoot + 1) * k * k * k + overshoot * k * k) * (1 - HUDEase.out(hide))
     }
     var tabAlpha: Double {
-
         HUDEase.out((appear * appearSeconds - 0.06) / 0.12) * (1 - min(1, hide / 0.6))
     }
     var tabSlide: Double { (1 - HUDEase.out((appear * appearSeconds - 0.06) / 0.12)) * 4 }
@@ -245,7 +240,6 @@ final class DisplayState {
 }
 
 final class HUDAnimator {
-
     static let defaultLatencyMs = 40
 
     var params = DisplayState.Params()
@@ -265,11 +259,11 @@ final class HUDAnimator {
     private func refreshSettings(now: Double) {
         guard now - settingsRead > 0.5 else { return }
         settingsRead = now
-        let defaults = UserDefaults.standard
-        smoothing = (defaults.object(forKey: SettingsKey.boxSmoothing) as? Bool) ?? true
-        let ms = (defaults.object(forKey: SettingsKey.boxLatencyMs) as? Int) ?? Self.defaultLatencyMs
+        let store = SettingsStore.standard
+        smoothing = store[SettingsKey.boxSmoothing]
+        let ms = store[SettingsKey.boxLatencyMs]
         latency = Double(min(max(ms, 0), 150)) / 1000
-        options = HUDOptions.read()
+        options = HUDOptions.read(from: store)
     }
 
     private var appearSeconds: Double { options.style == .futuristic ? 0.34 : 0.2 }

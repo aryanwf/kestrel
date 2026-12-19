@@ -82,7 +82,6 @@ struct OverlayLayer: View {
     @StateObject private var clock = HUDClock()
 
     var body: some View {
-
         let now = clock.time > 0 ? clock.time : CACurrentMediaTime()
         Canvas { context, size in
             let token = PerfStats.shared.begin(.hud)
@@ -165,7 +164,6 @@ struct OverlayLayer: View {
             case .veh:
                 drawBox(&tc, d, rect: rect, colour: HUDStyle.boxVehicle, hidden: hidden, now: now)
                 if !hidden {
-
                     queueLabel(&tc, d, base: base, wide: rect.width >= 70, dot: nil, emphasis: 1, bounds: size, now: now)
                 }
 
@@ -342,7 +340,6 @@ struct OverlayLayer: View {
                 cache.slots[r.id] = OverlayCache.LabelSlot(index: chosen.index, alpha: alpha, rect: chosen.rect)
                 drawQueued(&context, r, tab: chosen.rect, index: chosen.index, alpha: alpha)
             } else if let old {
-
                 let alpha = old.alpha * (1 - blend)
                 cache.slots[r.id] = OverlayCache.LabelSlot(index: old.index, alpha: alpha, rect: old.rect)
                 if alpha > 0.02 { drawQueued(&context, r, tab: old.rect, index: old.index, alpha: alpha) }
@@ -498,7 +495,6 @@ struct OverlayLayer: View {
 }
 
 extension OverlayLayer {
-
     func drawLock(_ context: inout GraphicsContext, lock: TargetLockState, rect: CGRect, size: CGSize, now: Double) {
         guard lock.phase != .lost else { return }
         let centre = CGPoint(x: rect.midX, y: rect.midY)

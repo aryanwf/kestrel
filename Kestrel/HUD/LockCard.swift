@@ -51,7 +51,7 @@ struct LockCard: View {
 
     var lock: TargetLockState?
 
-    @AppStorage(SettingsKey.followLock) private var followLock = false
+    @AppStorage(SettingsKey.followLock) private var followLock: Bool
 
     var body: some View {
         if lock != nil {

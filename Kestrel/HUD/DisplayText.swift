@@ -1,7 +1,6 @@
 import Foundation
 
 enum DisplayText {
-
     static func sentence(_ text: String) -> String {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let first = value.first else { return "" }

@@ -1,7 +1,6 @@
 import SwiftUI
 
 enum HUDStyle {
-
     static let panelRefresh = 1.0 / 15
 
     static let fg = Color.white

@@ -3,7 +3,6 @@ import CoreVideo
 import Vision
 
 enum FeaturePrint {
-
     static func distance(_ a: VNFeaturePrintObservation, _ b: VNFeaturePrintObservation) -> Float? {
         var d: Float = 0
         do {

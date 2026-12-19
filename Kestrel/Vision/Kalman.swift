@@ -38,7 +38,6 @@ struct KalmanAxis {
 }
 
 struct BoxKalman {
-
     static let measurementSigma = 0.05
 
     static let sizeMeasurementSigma = 0.10
@@ -123,7 +122,6 @@ struct BoxKalman {
 }
 
 enum Hungarian {
-
     static func solve(cost: [Double], rows: Int, cols: Int) -> [Int] {
         guard rows > 0, cols > 0 else { return [Int](repeating: -1, count: rows) }
         if rows <= cols {

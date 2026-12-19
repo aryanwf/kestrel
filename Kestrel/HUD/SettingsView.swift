@@ -4,48 +4,48 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @EnvironmentObject var intel: IntelService
-    @AppStorage(SettingsKey.apiTier) private var apiTier = APITier.free.rawValue
+    @AppStorage(SettingsKey.apiTier) private var apiTier: APITier
     @ObservedObject private var quota = QuotaManager.shared
 
     @State private var apiKey = Settings.geminiApiKey
-    @AppStorage(SettingsKey.aiProvider) private var aiProvider = VisionProviderID.gemini.rawValue
-    @AppStorage(SettingsKey.openRouterModel) private var openRouterModel = Settings.defaultOpenRouterModel
+    @AppStorage(SettingsKey.aiProvider) private var aiProvider: VisionProviderID
+    @AppStorage(SettingsKey.openRouterModel) private var openRouterModel: String
     @State private var openRouterKey = Settings.openRouterApiKey
     @State private var openRouterFallback = Settings.openRouterFallback
     @State private var openRouterTestResult: String?
     @State private var openRouterTesting = false
-    @AppStorage(SettingsKey.geminiModel) private var geminiModel = Settings.defaultGeminiModel
-    @AppStorage(SettingsKey.escalationEnabled) private var escalationEnabled = true
-    @AppStorage(SettingsKey.escalationModel) private var escalationModel = Settings.defaultEscalationModel
-    @AppStorage(SettingsKey.intelEnabled) private var intelEnabled = true
-    @AppStorage(SettingsKey.sceneCalloutsEnabled) private var sceneCallouts = false
-    @AppStorage(SettingsKey.showPlates) private var showPlates = true
-    @AppStorage(SettingsKey.maskPlates) private var maskPlates = false
-    @AppStorage(SettingsKey.visualStyle) private var visualStyle = VisualStyle.futuristic.rawValue
-    @AppStorage(SettingsKey.showTrails) private var showTrails = true
-    @AppStorage(SettingsKey.showSilhouette) private var showSilhouette = true
-    @AppStorage(SettingsKey.followLock) private var followLock = false
-    @AppStorage(SettingsKey.perfProfile) private var perfProfile = PerfProfile.balanced.rawValue
-    @AppStorage(SettingsKey.perfDebug) private var perfDebug = false
+    @AppStorage(SettingsKey.geminiModel) private var geminiModel: String
+    @AppStorage(SettingsKey.escalationEnabled) private var escalationEnabled: Bool
+    @AppStorage(SettingsKey.escalationModel) private var escalationModel: String
+    @AppStorage(SettingsKey.intelEnabled) private var intelEnabled: Bool
+    @AppStorage(SettingsKey.sceneCalloutsEnabled) private var sceneCallouts: Bool
+    @AppStorage(SettingsKey.showPlates) private var showPlates: Bool
+    @AppStorage(SettingsKey.maskPlates) private var maskPlates: Bool
+    @AppStorage(SettingsKey.visualStyle) private var visualStyle: VisualStyle
+    @AppStorage(SettingsKey.showTrails) private var showTrails: Bool
+    @AppStorage(SettingsKey.showSilhouette) private var showSilhouette: Bool
+    @AppStorage(SettingsKey.followLock) private var followLock: Bool
+    @AppStorage(SettingsKey.perfProfile) private var perfProfile: PerfProfile
+    @AppStorage(SettingsKey.perfDebug) private var perfDebug: Bool
     @ObservedObject private var bench = DetectorBenchmark.shared
-    @AppStorage(SettingsKey.units) private var units = "metric"
-    @AppStorage(SettingsKey.cameraLens) private var cameraLens = "wide"
-    @AppStorage(SettingsKey.cleanRecording) private var cleanRecording = false
-    @AppStorage(SettingsKey.recordMic) private var recordMic = false
-    @AppStorage(SettingsKey.hostVehicleMode) private var hostVehicleMode = false
-    @AppStorage(SettingsKey.motionShutter) private var motionShutter = true
-    @AppStorage(SettingsKey.trackerDebug) private var trackerDebug = false
-    @AppStorage(SettingsKey.boxSmoothing) private var boxSmoothing = true
-    @AppStorage(SettingsKey.boxLatencyMs) private var boxLatencyMs = HUDAnimator.defaultLatencyMs
-    @AppStorage(SettingsKey.watchlist) private var watchlistJSON = "[]"
-    @AppStorage(SettingsKey.strictDisplay) private var strictDisplay = true
-    @AppStorage(SettingsKey.displayThreshold) private var displayThreshold = Settings.defaultDisplayThreshold
-    @AppStorage(SettingsKey.vehicleIDThreshold) private var vehicleIDThreshold = Settings.defaultVehicleIDThreshold
-    @AppStorage(SettingsKey.ignoreTiny) private var ignoreTiny = true
-    @AppStorage(SettingsKey.autoUpdateCheck) private var autoUpdateCheck = true
-    @AppStorage(SettingsKey.showUpdateBanner) private var showUpdateBanner = true
-    @AppStorage(SettingsKey.autoDownloadUpdates) private var autoDownloadUpdates = true
-    @AppStorage(SettingsKey.updatesWifiOnly) private var updatesWifiOnly = true
+    @AppStorage(SettingsKey.units) private var units: MeasurementUnits
+    @AppStorage(SettingsKey.cameraLens) private var cameraLens: CameraLens
+    @AppStorage(SettingsKey.cleanRecording) private var cleanRecording: Bool
+    @AppStorage(SettingsKey.recordMic) private var recordMic: Bool
+    @AppStorage(SettingsKey.hostVehicleMode) private var hostVehicleMode: Bool
+    @AppStorage(SettingsKey.motionShutter) private var motionShutter: Bool
+    @AppStorage(SettingsKey.trackerDebug) private var trackerDebug: Bool
+    @AppStorage(SettingsKey.boxSmoothing) private var boxSmoothing: Bool
+    @AppStorage(SettingsKey.boxLatencyMs) private var boxLatencyMs: Int
+    @AppStorage(SettingsKey.watchlist) private var watchlistJSON: String
+    @AppStorage(SettingsKey.strictDisplay) private var strictDisplay: Bool
+    @AppStorage(SettingsKey.displayThreshold) private var displayThreshold: Double
+    @AppStorage(SettingsKey.vehicleIDThreshold) private var vehicleIDThreshold: Double
+    @AppStorage(SettingsKey.ignoreTiny) private var ignoreTiny: Bool
+    @AppStorage(SettingsKey.autoUpdateCheck) private var autoUpdateCheck: Bool
+    @AppStorage(SettingsKey.showUpdateBanner) private var showUpdateBanner: Bool
+    @AppStorage(SettingsKey.autoDownloadUpdates) private var autoDownloadUpdates: Bool
+    @AppStorage(SettingsKey.updatesWifiOnly) private var updatesWifiOnly: Bool
     @EnvironmentObject private var updater: UpdateChecker
     @State private var showInstallSheet = false
 
@@ -63,7 +63,7 @@ struct SettingsView: View {
                 if ARSupport.isAvailable { ARSettingsSection() }
                 carIDSection
                 openRouterSection
-                if apiTier == APITier.free.rawValue, usesGemini { limitsSection }
+                if apiTier == .free, usesGemini { limitsSection }
                 if openRouterBucket == QuotaManager.openRouterFreeKey { openRouterLimitsSection }
                 usageSection
                 watchlistSection
@@ -103,7 +103,7 @@ struct SettingsView: View {
     private var detectionSection: some View {
         Section {
             Picker("Profile", selection: $perfProfile) {
-                ForEach(PerfProfile.allCases, id: \.rawValue) { Text($0.title.capitalized).tag($0.rawValue) }
+                ForEach(PerfProfile.allCases, id: \.self) { Text($0.title.capitalized).tag($0) }
             }
             .pickerStyle(.segmented)
             Toggle("Only show confident detections", isOn: $strictDisplay)
@@ -119,8 +119,8 @@ struct SettingsView: View {
                 Toggle("Ignore tiny, far away objects", isOn: $ignoreTiny)
             }
             Picker("Camera", selection: $cameraLens) {
-                Text("Wide 1×").tag("wide")
-                Text("Ultra wide 0.5×").tag("ultraWide")
+                Text("Wide 1×").tag(CameraLens.wide)
+                Text("Ultra wide 0.5×").tag(CameraLens.ultraWide)
             }
             .pickerStyle(.segmented)
         } header: {
@@ -133,17 +133,17 @@ struct SettingsView: View {
     private var displaySection: some View {
         Section {
             Picker("Visual style", selection: $visualStyle) {
-                ForEach(VisualStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                ForEach(VisualStyle.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             Toggle("Motion trails", isOn: $showTrails)
-                .disabled(visualStyle == VisualStyle.minimal.rawValue)
+                .disabled(visualStyle == .minimal)
             Toggle("Target silhouette", isOn: $showSilhouette)
-                .disabled(visualStyle == VisualStyle.minimal.rawValue)
+                .disabled(visualStyle == .minimal)
             Toggle("Follow locked target", isOn: $followLock)
             Picker("Units", selection: $units) {
-                Text("Metric").tag("metric")
-                Text("Imperial").tag("imperial")
+                Text("Metric").tag(MeasurementUnits.metric)
+                Text("Imperial").tag(MeasurementUnits.imperial)
             }
             .pickerStyle(.segmented)
             Toggle("Outline licence plates", isOn: $showPlates)
@@ -162,8 +162,8 @@ struct SettingsView: View {
                     .foregroundColor(HUDStyle.amber)
             }
             Picker("AI provider", selection: $aiProvider) {
-                Text("Gemini").tag(VisionProviderID.gemini.rawValue)
-                Text("OpenRouter").tag(VisionProviderID.openRouter.rawValue)
+                Text("Gemini").tag(VisionProviderID.gemini)
+                Text("OpenRouter").tag(VisionProviderID.openRouter)
             }
             .pickerStyle(.segmented)
             if usesGemini {
@@ -171,11 +171,11 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Picker("API tier", selection: $apiTier) {
-                    Text("Free").tag(APITier.free.rawValue)
-                    Text("Paid").tag(APITier.paid.rawValue)
+                    Text("Free").tag(APITier.free)
+                    Text("Paid").tag(APITier.paid)
                 }
                 .pickerStyle(.segmented)
-                if apiTier == APITier.free.rawValue {
+                if apiTier == .free {
                     Text("Free tier: Google may use submitted images to improve its products.")
                         .font(.footnote)
                         .foregroundColor(.secondary)
@@ -388,7 +388,7 @@ struct SettingsView: View {
         }
     }
 
-    private var free: Bool { apiTier == APITier.free.rawValue }
+    private var free: Bool { apiTier == .free }
 
     private func visible(_ models: [String], selected: String) -> [String] {
         let list = free ? models.filter { !Settings.paidOnlyModels.contains($0) || $0 == selected } : models
@@ -407,7 +407,7 @@ struct SettingsView: View {
         Settings.geminiModels.filter { !Settings.paidOnlyModels.contains($0) }
     }
 
-    private var usesGemini: Bool { aiProvider != VisionProviderID.openRouter.rawValue }
+    private var usesGemini: Bool { aiProvider != .openRouter }
 
     private var openRouterBucket: String? {
         let key = QuotaManager.openRouterKey(for: Settings.openRouterModel)

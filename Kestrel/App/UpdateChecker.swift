@@ -86,8 +86,8 @@ final class UpdateChecker: ObservableObject {
 struct UpdateBanner: View {
     @EnvironmentObject var updater: UpdateChecker
     @State private var showInstallSheet = false
-    @AppStorage(SettingsKey.showUpdateBanner) private var showBanner = true
-    @AppStorage(SettingsKey.dismissedUpdateBuild) private var dismissedBuild = 0
+    @AppStorage(SettingsKey.showUpdateBanner) private var showBanner: Bool
+    @AppStorage(SettingsKey.dismissedUpdateBuild) private var dismissedBuild: Int
 
     var body: some View {
         if showBanner, let update = updater.updateAvailable, dismissedBuild < update.build {

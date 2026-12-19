@@ -89,6 +89,7 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
     private var motionBaseline = SIMD2<Float>(0, 0)
     private var aspect: Float = 0.5
     private var observers: [NSObjectProtocol] = []
+    private var settingsObservation: SettingsObservation?
 
     init?(view: MTKView, engine: NightVisionEngine) {
         guard let queue = engine.device.makeCommandQueue(),
@@ -161,14 +162,14 @@ final class NightVisionRenderer: NSObject, MTKViewDelegate {
             self?.thermal = ProcessInfo.processInfo.thermalState
             self?.applyFrameRate()
         })
-        observers.append(NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        settingsObservation = SettingsStore.standard.observeOnMain(
+            [NightVisionKey.nightDensity, NightVisionKey.nightStyle, NightVisionKey.nightPalette, NightVisionKey.nightStabilised]
+        ) { [weak self] in
             self?.density = NightVisionSettings.density
             self?.style = NightVisionSettings.style
             self?.palette = NightVisionSettings.palette
             self?.stabilised = NightVisionSettings.stabilised
-        })
+        }
         startMotion()
     }
 

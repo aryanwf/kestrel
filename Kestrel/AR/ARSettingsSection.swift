@@ -1,13 +1,13 @@
 import SwiftUI
 
 struct ARSettingsSection: View {
-    @AppStorage(ARKey.boxes3D) private var boxes3D = true
-    @AppStorage(ARKey.dustMap) private var dustMap = false
-    @AppStorage(ARKey.dotsOnly) private var dotsOnly = false
-    @AppStorage(ARKey.grid) private var grid = true
-    @AppStorage(ARKey.autoPulse) private var autoPulse = false
-    @AppStorage(ARKey.pulseInterval) private var pulseInterval = 10.0
-    @AppStorage(ARKey.intensity) private var intensity = 0.7
+    @AppStorage(ARKey.boxes3D) private var boxes3D: Bool
+    @AppStorage(ARKey.dustMap) private var dustMap: Bool
+    @AppStorage(ARKey.dotsOnly) private var dotsOnly: Bool
+    @AppStorage(ARKey.grid) private var grid: Bool
+    @AppStorage(ARKey.autoPulse) private var autoPulse: Bool
+    @AppStorage(ARKey.pulseInterval) private var pulseInterval: Double
+    @AppStorage(ARKey.intensity) private var intensity: Double
 
     var body: some View {
         Section {
