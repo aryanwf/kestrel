@@ -249,7 +249,7 @@ enum DetectorChoice: String, CaseIterable {
     var title: String { "YOLO26" + letter }
 }
 
-struct PipelineSnapshot {
+struct PipelineSnapshot: Sendable {
     var detections: [Detection]
     var tracks: [Track]
     var totals: SessionTotals

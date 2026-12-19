@@ -25,7 +25,7 @@ struct LocationSnapshot {
     var timestamp: Date?
 }
 
-final class LocationService: NSObject, CLLocationManagerDelegate {
+final class LocationService: NSObject, @unchecked Sendable, CLLocationManagerDelegate {
     var onChange: ((LocationSnapshot) -> Void)?
 
     private let manager = CLLocationManager()

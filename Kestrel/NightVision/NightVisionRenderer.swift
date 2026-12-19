@@ -44,13 +44,13 @@ struct ProjectedCluster: Equatable, Identifiable {
     var imageRect: CGRect
 }
 
-final class NightVisionRenderer: NSObject, MTKViewDelegate {
+final class NightVisionRenderer: NSObject, @unchecked Sendable, MTKViewDelegate {
     static let maxParticles = 60_000
     private static let particleStride = 48
     private static let pivotMetres: Float = 1.5
     private static let fieldOfView: Float = 66 * .pi / 180
 
-    var onProjected: (([ProjectedCluster]) -> Void)?
+    var onProjected: (@MainActor ([ProjectedCluster]) -> Void)?
     var scan: ScanSession?
     var stabiliser: StabilisedView?
 

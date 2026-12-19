@@ -2,6 +2,7 @@ import Observation
 import ReplayKit
 import UIKit
 
+@MainActor
 @Observable
 final class ScreenRecorder: NSObject, RPPreviewViewControllerDelegate, RPScreenRecorderDelegate {
     private(set) var isRecording = false

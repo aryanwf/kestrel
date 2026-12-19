@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import QuartzCore
 
+@MainActor
 @Observable
 final class ContextModel {
     var location = LocationSnapshot()
@@ -11,7 +12,7 @@ final class ContextModel {
     let locationService = LocationService()
     let weatherService = WeatherService()
 
-    var egoSpeedMps: Double? { locationService.egoSpeedMps }
+    nonisolated var egoSpeedMps: Double? { locationService.egoSpeedMps }
 
     @ObservationIgnored private var started = false
     @ObservationIgnored private var timer: Timer?

@@ -98,7 +98,7 @@ extension ScanKeyframeSet {
     }
 }
 
-final class ScanKeyframeRecorder {
+final class ScanKeyframeRecorder: @unchecked Sendable {
     static let normalCapacity = 40
     static let reducedCapacity = 24
 

@@ -6,7 +6,7 @@ enum ScanKind: String, Codable {
     case clip
 }
 
-struct ScanRecord: Codable, Identifiable, Hashable {
+struct ScanRecord: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var name: String
     var date: Date

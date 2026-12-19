@@ -31,7 +31,7 @@ final class IntelService {
     }
 
     @ObservationIgnored private let monitor = NWPathMonitor()
-    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored nonisolated(unsafe) private var timer: Timer?
 
     init(quota: QuotaManager = .shared) {
         self.quota = quota
